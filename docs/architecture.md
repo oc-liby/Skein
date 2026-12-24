@@ -305,7 +305,7 @@ host.import
 - 节点主动出站连接用户自部署协调服务器；候选地址交换后尝试 UDP 打洞/QUIC 直连，失败自动回退中继；中继路径内再建立节点间 E2E TLS 1.3 mTLS，中继仅转发密文。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
 - 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`vela network`/`vela node`/`vela vip` 提供 AI CLI；`vela node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 与 macOS utun 为代码路径 + 交叉编译，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），真实网卡/IP/路由/清理因当前无管理员权限未实机；macOS utun 为代码路径 + 交叉编译，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
 
 ### 6.3 P2P 服务转发（M4 已实现）
 

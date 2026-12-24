@@ -1,6 +1,6 @@
 # Vela 设计文档
 
-本目录描述 Vela 的目标架构与当前落地契约。代码与文档保持同步：每一项标记“已实现”的能力都能在 workspace 中找到实现与测试；“计划中”的能力明确写出归属里程碑，不暗示已经可用。当前代码处于 **M6 桌面产品收尾（桌面生命周期、服务安装器、崩溃恢复、打包发布、签名更新方案与逐条需求追踪）+ M5 生产化 + M4 P2P 服务级端口转发 + M3 虚拟局域网核心 + M2 阶段三 + M1 运维基础 + 桌面 GUI**：SSH/PTY/SFTP、跳板/代理、主机证书 CA、虚拟局域网、服务/端口转发、GUI、单实例与多实例协调/中继、节点多端点故障切换、端到端加密中继、共享 SQLite 弱状态、区域感知中继调度、证书/票据轮换、OTLP/HTTP 追踪导出、Docker/Compose/systemd/launchd/WinSW/K8s 资产、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包签名模板均已落地。未在本环境实机验证的 Docker/K8s、`cargo audit`、Windows/macOS 原生运行/安装、签名公证、跨主机外部共享状态适配器与自动安装更新器在里程碑与验收文档中明确标注。
+本目录描述 Vela 的目标架构与当前落地契约。代码与文档保持同步：每一项标记“已实现”的能力都能在 workspace 中找到实现与测试；“计划中”的能力明确写出归属里程碑，不暗示已经可用。当前代码处于 **M6 桌面产品收尾（桌面生命周期、服务安装器、崩溃恢复、打包发布、签名更新方案与逐条需求追踪）+ M5 生产化 + M4 P2P 服务级端口转发 + M3 虚拟局域网核心 + M2 阶段三 + M1 运维基础 + 桌面 GUI**：SSH/PTY/SFTP、跳板/代理、主机证书 CA、虚拟局域网、服务/端口转发、GUI、单实例与多实例协调/中继、节点多端点故障切换、端到端加密中继、共享 SQLite 弱状态、区域感知中继调度、证书/票据轮换、OTLP/HTTP 追踪导出、Docker/Compose/systemd/launchd/WinSW/K8s 资产、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包签名模板均已落地。Windows 10 x64 原生已完成构建/测试、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe/令牌 ACL 与 `vela-agent`/`vela-server`/daemon `--no-tun` 验证（见 `docs/operations/windows-acceptance.md`）；仍未实机验证的 Docker/K8s、`cargo audit`、真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine` 安装、Windows/macOS 签名公证、macOS 原生运行/安装、跨主机外部共享状态适配器与自动安装更新器在里程碑与验收文档中明确标注。
 
 ## 阅读路径
 

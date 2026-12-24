@@ -1,5 +1,7 @@
 # M6 验收记录（2026-12-24）
 
+> Windows 原生实机验收（2026-12-25）另见 `docs/operations/windows-acceptance.md`；本文 Linux 验收记录保持不变。
+
 ## 1. 环境
 
 - 主机：Linux x86_64（WSL2 内核 `6.18.58.1-microsoft-standard-WSL2`），Kali GNU/Linux Rolling；
@@ -121,7 +123,7 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 ## 9. 未验证/未交付项（诚实声明）
 
-1. Windows 原生安装（NSIS/MSI）、Wintun 加载、WebView2 引导、Named Pipe 运行时 ACL、Windows Service/WinSW 与 Authenticode 签名未实机；
+1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证；仍未验证：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
 2. macOS 原生 dmg/pkg、LaunchAgent、utun、Developer ID 签名与 notarization 未实机（仅脚本/模板与 YAML 校验）；
 3. `cargo audit` 本机未完成真实扫描（CI 已配置；受镜像/网络限制）；
 4. Docker/K8s 部署资产未在真实运行时拉起；

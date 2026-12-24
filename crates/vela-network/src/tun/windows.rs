@@ -201,8 +201,9 @@ fn create_adapter(api: &WintunApi, name: &str) -> VelaResult<Handle> {
 
 async fn ensure_no_conflicting_route(name: &str, cidr: &Ipv4Net) -> VelaResult<()> {
     let script = format!(
-        "$routes = Get-NetRoute -DestinationPrefix '{}' -ErrorAction SilentlyContinue | Where-Object {{ $_.InterfaceAlias -ne '{}' }}; \
-         if ($routes) {{ Write-Error 'VELA_ROUTE_CONFLICT'; exit 3 }}",
+        "$routes = @(Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | \
+         Where-Object {{ $_.DestinationPrefix -eq '{}' -and $_.InterfaceAlias -ne '{}' }}); \
+         if ($routes.Count -gt 0) {{ Write-Error 'VELA_ROUTE_CONFLICT'; exit 3 }}; exit 0",
         cidr, name
     );
     run_powershell(&script).await?;
@@ -225,6 +226,7 @@ async fn configure_interface(options: &VirtualInterfaceOptions) -> VelaResult<()
 async fn run_powershell(script: &str) -> VelaResult<String> {
     let output = tokio::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env_remove("PSModulePath")
         .output()
         .await
         .map_err(|error| VelaError::unavailable(format!("run powershell: {error}")))?;
@@ -310,6 +312,7 @@ impl WindowsTun {
         );
         let _ = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .env_remove("PSModulePath")
             .status();
     }
 
@@ -366,24 +369,22 @@ impl VirtualInterface for WindowsTun {
 
     async fn read_packet(&self, buffer: &mut [u8]) -> VelaResult<usize> {
         let mut receiver = self.packets.lock().await;
-        loop {
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(VelaError::unavailable("Wintun interface is closed"));
-            }
-            match receiver.recv().await {
-                Some(packet) => {
-                    if packet.len() > buffer.len() {
-                        return Err(VelaError::internal(format!(
-                            "Wintun packet {} bytes exceeds buffer {}",
-                            packet.len(),
-                            buffer.len()
-                        )));
-                    }
-                    buffer[..packet.len()].copy_from_slice(&packet);
-                    return Ok(packet.len());
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(VelaError::unavailable("Wintun interface is closed"));
+        }
+        match receiver.recv().await {
+            Some(packet) => {
+                if packet.len() > buffer.len() {
+                    return Err(VelaError::internal(format!(
+                        "Wintun packet {} bytes exceeds buffer {}",
+                        packet.len(),
+                        buffer.len()
+                    )));
                 }
-                None => return Err(VelaError::unavailable("Wintun reader stopped")),
+                buffer[..packet.len()].copy_from_slice(&packet);
+                Ok(packet.len())
             }
+            None => Err(VelaError::unavailable("Wintun reader stopped")),
         }
     }
 
@@ -424,5 +425,18 @@ impl VirtualInterface for WindowsTun {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn route_conflict_check_succeeds_when_no_route_exists() {
+        let cidr: Ipv4Net = "203.0.113.0/24".parse().expect("test cidr");
+        ensure_no_conflicting_route("Vela", &cidr)
+            .await
+            .expect("no conflict should be reported for an unused test subnet");
     }
 }

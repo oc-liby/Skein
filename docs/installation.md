@@ -120,9 +120,9 @@ $XDG_CONFIG_HOME/autostart/vela.desktop（默认 ~/.config/autostart/vela.deskto
 发布流水线产出 NSIS（`.exe`）与 MSI（`.msi`）安装包，以及便携 `.zip`：
 
 - NSIS/MSI 配置位于 `crates/vela-gui/tauri.conf.json` 与 `scripts/package-windows.ps1`；
-- WebView2 使用 `downloadBootstrapper` 引导（需要联网；可改为 `offlineInstaller` 以支持离线安装）；
+- WebView2 使用 `downloadBootstrapper` 引导（需要联网；本机已预装 WebView2 159.0.4402.78，安装器会跳过引导步骤，离线/无 WebView2 环境的引导安装未实机验证）；
 - Tauri sidecar 会把 `vela-daemon.exe` 与 `vela.exe` 安装到应用目录；GUI 在应用同目录查找 daemon；
-- Wintun：`scripts/fetch-wintun.ps1` 下载官方 Wintun 0.14.1、固定校验 ZIP 与 `amd64/wintun.dll` 的 SHA-256，打包脚本把 `wintun.dll` 和许可证作为资源放在资源根目录（即安装后 `vela-gui.exe` 同目录），因此 `LoadLibraryW("wintun.dll")` 可直接加载；`deploy/windows/nsis-hooks.nsh` 也兼容复制 `resources\wintun.dll`。
+- Wintun：`scripts/fetch-wintun.ps1` 下载官方 Wintun 0.14.1、固定校验 ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256，打包脚本把 `wintun.dll` 和许可证作为资源放在资源根目录（即安装后 `vela-gui.exe` 同目录），因此 `LoadLibraryW("wintun.dll")` 可直接加载；`deploy/windows/nsis-hooks.nsh` 也兼容复制 `resources\wintun.dll`。
 
 ```powershell
 .\scripts\package-windows.ps1
@@ -132,7 +132,7 @@ $XDG_CONFIG_HOME/autostart/vela.desktop（默认 ~/.config/autostart/vela.deskto
 .\scripts\package-windows.ps1 -SkipWintun
 ```
 
-本仓库未在原生 Windows 上实际运行安装器；需在 Windows CI/发行环境验证。
+已在 Windows 10 x64 原生（非管理员）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL；`vela-agent`/`vela-server`/daemon `--no-tun` 原生运行通过。MSI 为 `perMachine`，实际安装需管理员权限（当前仅验证 `msiexec /a` 载荷提取）；真实 Wintun 网卡/路由清理与 WinSW 服务生命周期仍需管理员权限验证；Authenticode 签名需配置证书。详见 `docs/operations/windows-acceptance.md`。
 
 ### 3.2 启动与自启
 
@@ -154,9 +154,11 @@ $env:WINSW_EXE = "C:\tools\WinSW-x64.exe"  # 验证过哈希的 WinSW v2
 
 模板 `deploy/windows/vela-daemon-service.xml` 配置自动启动、失败重启、日志轮转和 `LocalSystem` 账户。服务数据目录与当前桌面用户默认数据目录不同；客户端需要显式设置同一 `VELA_DATA_DIR` 和端点，或优先使用用户级自启。
 
+WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通过；实际服务安装、启动、停止与卸载需要管理员权限，尚未在本次非管理员会话中执行。
+
 ### 3.4 卸载
 
-通过“设置 → 应用”卸载 NSIS/MSI；卸载保留 `%APPDATA%\Vela\Vela\data` 与用户保险库。需要彻底清理时，在确认备份后删除该目录及 `C:\ProgramData\Vela\Daemon`。
+通过“设置 → 应用”卸载 NSIS/MSI；卸载保留 `%APPDATA%\Vela\Vela\data` 与用户保险库。NSIS 静默卸载已在 Windows 实测（安装目录、注册表项与快捷方式清理，数据目录保留）；MSI 为 `perMachine`，实际卸载需管理员权限。需要彻底清理时，在确认备份后删除该目录及 `C:\ProgramData\Vela\Daemon`。
 
 ## 4. macOS
 

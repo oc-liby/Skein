@@ -95,7 +95,7 @@
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
 
-1. Windows 原生命名管道 DACL/跨用户隔离、Wintun 加载与 NSIS/MSI 安装未在本机实测；
+1. Windows 原生已验证命名管道 DACL（仅当前用户）、令牌 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期与 `vela-agent`/`vela-server`/daemon `--no-tun` 运行；仍未验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导安装、跨用户拒绝访问（需多用户/管理员）与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
 3. 真实 OS Keychain 桌面环境端到端验证（无头环境使用加密文件后备）；
 4. 凭据/DEK 轮换、跨机加密迁移；

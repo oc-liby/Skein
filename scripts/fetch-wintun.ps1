@@ -8,8 +8,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Version = "0.14.1"
 $Uri = "https://www.wintun.net/builds/wintun-$Version.zip"
-$ZipSha256 = "07c256185d6ee3652e09fa55c0b673e2624b5646f43f32289612b5d24c0b1dd0"
-$DllSha256 = "e5da8447dc55a58a21444e312b24f5b2e90462890e19a338f386ffa9c816a44f"
+$ZipSha256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+$DllSha256 = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
 
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 $DllPath = Join-Path $OutDir "wintun.dll"
@@ -34,9 +34,9 @@ try {
         throw "Wintun archive SHA-256 mismatch: expected $ZipSha256, got $zipHash"
     }
     Expand-Archive -LiteralPath $ZipPath -DestinationPath $TempDir -Force
-    $DownloadedDll = Join-Path $TempDir "amd64\wintun.dll"
+    $DownloadedDll = Join-Path $TempDir "wintun\bin\amd64\wintun.dll"
     if (-not (Test-Path -LiteralPath $DownloadedDll)) {
-        throw "Wintun archive did not contain amd64\wintun.dll"
+        throw "Wintun archive did not contain wintun\bin\amd64\wintun.dll"
     }
     $dllHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $DownloadedDll).Hash.ToLowerInvariant()
     if ($dllHash -ne $DllSha256) {
@@ -44,7 +44,7 @@ try {
     }
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
     Copy-Item -Force -LiteralPath $DownloadedDll -Destination $DllPath
-    $DownloadedLicense = Join-Path $TempDir "LICENSE.txt"
+    $DownloadedLicense = Join-Path $TempDir "wintun\LICENSE.txt"
     if (Test-Path -LiteralPath $DownloadedLicense) {
         Copy-Item -Force -LiteralPath $DownloadedLicense -Destination $LicensePath
     }

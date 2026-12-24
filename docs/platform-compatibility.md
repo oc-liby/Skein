@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | Linux | x86_64（后续 arm64） | 主流发行版（glibc 2.31+；WebKitGTK 4.1） | 已在本机（Kali rolling / Rust 1.100.1）完整编译、测试（148 项 Rust + 26 项前端）、运行 daemon/CLI/GUI；M3 TUN、M4 双节点转发、M6 崩溃恢复、deb/tar 构建安装与 Xvfb GUI 冒烟通过 |
 | macOS | Apple Silicon / Intel | macOS 13+ | `vela-network`/`vela-agent` 交叉检查通过；M6 提供 dmg/pkg、LaunchAgent、签名/公证脚本与 macOS CI；**未在 macOS 原生环境运行/安装/签名** |
-| Windows | x64（后续 arm64） | Windows 10/11 | 完整 workspace 交叉检查通过；命名管道 DACL/拒绝远程客户端单测；M6 提供 NSIS/MSI、WebView2 引导、Wintun 安装与签名模板；**未在 Windows 原生环境运行/安装** |
+| Windows | x64（后续 arm64） | Windows 10/11 | 已在 Windows 10 19045 x64 原生（非管理员）验证：Rust 1.100.1 + MSVC 14.44 + Win11 SDK 10.0.22621 构建；`cargo fmt/test/clippy` 与前端 26 项测试通过；`package-windows.ps1` 产出 NSIS/MSI/便携 zip；NSIS 安装/覆盖升级/卸载、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe DACL 与令牌 ACL、`vela-agent`/`vela-server`/daemon（`--no-tun`）原生运行通过。**未验证（无管理员/签名证书）**：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名；详见 `docs/operations/windows-acceptance.md` |
 
 Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操作、真实 OpenSSH `sshd` 集成测试与远程 PTY/exec；跨平台代码通过条件编译模块实现（Unix Socket / Windows Named Pipe、Unix 权限 / Windows 目录 ACL、OS Keychain 平台存储），但**不把未实际运行的目标称为已验证**。
 
@@ -34,21 +34,21 @@ Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操�
 | 本地 IPC 传输 | Unix Domain Socket | Unix Domain Socket | Named Pipe |
 | IPC 对端身份 | `SO_PEERCRED` UID 比较 | `SO_PEERCRED` UID 比较 | 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS` + HMAC 握手 |
 | 令牌文件权限 | 0600（mode 检查、拒绝非普通文件/符号链接） | 同 Linux | 创建时应用仅当前用户 DACL（禁用继承）；读取时校验有效 DACL 仅当前用户允许 ACE 且为普通文件 |
-| SFTP（M2） | `russh-sftp` 流式分块、校验、续传、进度、取消，Linux 实测 | 同实现（待 macOS 实测） | 同实现（待 Windows 实测） |
-| 代理/跳板（M2） | SOCKS5/HTTP CONNECT、两跳 ProxyJump，Linux 实测 | 同实现（待 macOS 实测） | 同实现（待 Windows 实测） |
-| GUI 渲染与前端 | WebKitGTK 4.1 + Vite/React/TS/xterm.js，Xvfb 实测 | WKWebView，同前端产物（待原生实测） | WebView2，同前端产物（待原生实测） |
-| 系统托盘与窗口 | libayatana-appindicator / StatusNotifier；托盘/关闭到托盘/单实例/窗口状态逻辑已实现，Xvfb 启动与窗口几何实测，真实托盘点击待桌面验收 | 菜单栏托盘，同实现（待实测） | 系统托盘，同实现（待实测） |
+| SFTP（M2） | `russh-sftp` 流式分块、校验、续传、进度、取消，Linux 实测 | 同实现（待 macOS 实测） | 同实现（Windows 原生未做真实 sshd/SFTP 端到端） |
+| 代理/跳板（M2） | SOCKS5/HTTP CONNECT、两跳 ProxyJump，Linux 实测 | 同实现（待 macOS 实测） | 同实现（Windows 原生未做真实代理/跳板端到端） |
+| GUI 渲染与前端 | WebKitGTK 4.1 + Vite/React/TS/xterm.js，Xvfb 实测 | WKWebView，同前端产物（待原生实测） | WebView2 原生实测：窗口渲染、daemon 连接、托盘、关闭到托盘、单实例激活、`--minimized`、自启 |
+| 系统托盘与窗口 | libayatana-appindicator / StatusNotifier；托盘/关闭到托盘/单实例/窗口状态逻辑已实现，Xvfb 启动与窗口几何实测，真实托盘点击待桌面验收 | 菜单栏托盘，同实现（待实测） | 系统托盘原生实测：`tray_icon_app` 托盘窗口注册、关闭到托盘、单实例激活、`--minimized`；托盘菜单点击与多显示器未自动化 |
 | 导出保存 | Tauri 后端写入系统下载目录，自动避免重名，Linux 实测 | 同实现（待实测） | 同实现（待实测） |
-| 远程 PTY（M2） | `russh` `request_pty` + `request_shell`，Linux 实测 | 同实现（待 macOS 实测） | 同实现（待 Windows 实测） |
+| 远程 PTY（M2） | `russh` `request_pty` + `request_shell`，Linux 实测 | 同实现（待 macOS 实测） | 同实现（Windows 原生未做真实 sshd PTY 端到端） |
 | 本机 PTY shell | `portable-pty`（openpty，未实现） | `portable-pty`（未实现） | `portable-pty`（ConPTY，未实现） |
 | 终端编码（M2） | 统一 Rust 编解码层（UTF-8/GBK/GB18030/Big5/Shift_JIS/EUC-JP/Latin-1/Windows-1252），Linux 实测 | 同实现 | 同实现（控制台代码页交互在 GUI/本机 PTY 落地时验证） |
 | 凭据保险库（M2） | OS Secret Service 优先 + 0600 加密文件后备；无 D-Bus 后备已验证 | macOS Keychain 优先 + 0600 文件后备 | Windows Credential Manager 优先 + 0600 文件后备 |
-| 虚拟网卡（M3） | TUN `/dev/net/tun` + `ip`，**已真实运行测试**（`/32` 地址、虚拟网段路由、MTU/metric、退出清理） | utun `com.apple.net.utun_control` + `/sbin/ifconfig`/`/sbin/route`，代码已实现并通过交叉检查；**未实机** | Wintun 动态加载 `wintun.dll` + PowerShell 配置地址/MTU/metric/路由；代码已实现并通过交叉检查；**未实机** |
-| TUN 权限 | `CAP_NET_ADMIN`/root | 管理员授权/网络扩展 | 管理员安装驱动/服务 |
-| 节点 Agent / 服务器（M3） | `vela-agent`/`vela-server` 已真实运行测试（协调/中继/部署/配额） | `vela-network`/`vela-agent` 交叉检查通过，运行待实测 | 全 workspace（含 `vela-agent`/`vela-server`）交叉检查通过，运行待实测 |
-| 系统服务（M6） | daemon：systemd user/system 模板 + `install-daemon.sh`（临时 unit 目录幂等与 `systemd-analyze verify` 已测）；Agent：`node.install-command`/`node.deploy` 支持 systemd user/system | daemon：LaunchAgent 模板 + `install-daemon.sh`（脚本已实现，未实机）；Agent：LaunchAgent 生成，远程部署未实现 | daemon：WinSW 模板 + `install-daemon.ps1`（未实机）；Agent：`sc.exe` 安装命令模板，远程 SSH 部署未实现 |
-| 安装包（M6） | Tauri bundle 配置 + `package-linux.sh`；**deb/tar.gz 已实际构建安装**；rpm spec/AppImage 入口存在但本机无工具未产出 | dmg/pkg 构建、sidecar、LaunchAgent、签名/公证脚本模板（未实机） | NSIS/MSI 配置、sidecar、WebView2 引导、Wintun 固定哈希下载/资源安装、Authenticode 签名模板（未实机） |
-| 桌面自启（M6） | XDG `~/.config/autostart/vela.desktop`，`--minimized`，路径转义单测通过 | `~/Library/LaunchAgents/dev.vela.ssh-manager.autostart.plist`，`--minimized`，XML 转义单测通过 | `HKCU\...\Run\Vela` = `"<exe>" --minimized`（未实机） |
+| 虚拟网卡（M3） | TUN `/dev/net/tun` + `ip`，**已真实运行测试**（`/32` 地址、虚拟网段路由、MTU/metric、退出清理） | utun `com.apple.net.utun_control` + `/sbin/ifconfig`/`/sbin/route`，代码已实现并通过交叉检查；**未实机** | Wintun 0.14.1 已打包并可动态加载；路由冲突检查已修复并新增 Windows 单测；非管理员下 `WintunCreateAdapter` 返回 error 5；**真实 Wintun 适配器/IP/路由/清理未实机（需管理员）** |
+| TUN 权限 | `CAP_NET_ADMIN`/root | 管理员授权/网络扩展 | 管理员安装驱动/服务（本次会话无管理员权限，未执行真实网卡创建） |
+| 节点 Agent / 服务器（M3） | `vela-agent`/`vela-server` 已真实运行测试（协调/中继/部署/配额） | `vela-network`/`vela-agent` 交叉检查通过，运行待实测 | `vela-server init/run`、健康/指标/令牌、`vela-agent` 入网、daemon 内嵌节点 `--no-tun` 双节点直连 QUIC 与 VIP 分配已在 Windows 原生验证；TUN 模式待管理员 |
+| 系统服务（M6） | daemon：systemd user/system 模板 + `install-daemon.sh`（临时 unit 目录幂等与 `systemd-analyze verify` 已测）；Agent：`node.install-command`/`node.deploy` 支持 systemd user/system | daemon：LaunchAgent 模板 + `install-daemon.sh`（脚本已实现，未实机）；Agent：LaunchAgent 生成，远程部署未实现 | daemon：WinSW 模板 + `install-daemon.ps1`；`-DryRun` 渲染与 XML 校验通过；实际服务 `install/start/stop/uninstall` 需管理员，未实机；Agent：`sc.exe` 安装命令模板，远程 SSH 部署未实现 |
+| 安装包（M6） | Tauri bundle 配置 + `package-linux.sh`；**deb/tar.gz 已实际构建安装**；rpm spec/AppImage 入口存在但本机无工具未产出 | dmg/pkg 构建、sidecar、LaunchAgent、签名/公证脚本模板（未实机） | NSIS currentUser 已实际构建并验证安装/覆盖升级/卸载；MSI 已构建并 `msiexec /a` 提取载荷（`perMachine` 实际安装需管理员）；便携 zip 已验证；WebView2 引导；Authenticode 签名未执行 |
+| 桌面自启（M6） | XDG `~/.config/autostart/vela.desktop`，`--minimized`，路径转义单测通过 | `~/Library/LaunchAgents/dev.vela.ssh-manager.autostart.plist`，`--minimized`，XML 转义单测通过 | `HKCU\...\Run\Vela` = `"<exe>" --minimized`，原生实测写入/移除通过 |
 
 ## 4. 构建依赖与环境
 
@@ -94,18 +94,19 @@ cargo check -p vela-network -p vela-agent -p vela-core -p vela-store \
 ### 4.4 Windows
 
 - Rust MSVC 工具链（推荐 `x86_64-pc-windows-msvc`）+ Visual Studio Build Tools（C++）；Tauri 2 使用系统 WebView2 Runtime（Windows 11 预装，Windows 10 需引导安装）。
-- 当前已在 Linux 上使用 `x86_64-w64-mingw32-gcc` 与 `x86_64-pc-windows-gnu` 目标完成**整个 workspace**（含 `vela-daemon`、`vela-store`/SQLite、`vela-cli`、`vela-network` 的 Wintun 代码路径、`vela-agent`、`vela-server`、`vela-gui`/WebView2 依赖）的 `cargo check --workspace --all-targets`。
-- 完整 workspace（`rusqlite` bundled、Tauri 资源、daemon 服务）需在 Windows 原生 CI 运行 `cargo check/test`；本环境未声称完成。
-- Windows 已实现：Named Pipe 显式仅当前用户 SID DACL、`PIPE_REJECT_REMOTE_CLIENTS`、令牌文件当前用户 ACL 校验；仍待完成：
-  1. 原生 Windows CI 上运行 ACL/跨用户拒绝访问与完整 workspace 测试；
-  2. 数据库文件 ACL 的额外运行时校验（当前依赖用户数据目录 ACL）；
-  3. Windows Service 安装器、Wintun 驱动安装/卸载与真实 Wintun 虚拟网卡验证；
-  4. 托盘、关闭到托盘、单实例与开机自启的真实桌面验证。
+- 当前已在 Windows 10 19045 x64 原生（非管理员会话）完成：Rust 1.100.1 + MSVC 14.44 + Windows 11 SDK 10.0.22621 + Node 26.12.1；`cargo fmt/test/clippy`、前端 26 项测试与 Vite 构建、`scripts/package-windows.ps1`（NSIS/MSI/便携 zip）全部通过（详见 `docs/operations/windows-acceptance.md`）。
+- 已验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/一键启动 daemon/已运行 daemon 自动连接、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe 仅当前用户 DACL 与令牌文件受保护 ACL、`vela-server`/`vela-agent`/daemon `--no-tun` 双节点直连 QUIC 与 VIP 分配。
+- 仍待完成（需管理员权限或签名证书）：
+  1. 真实 Wintun 网卡创建、虚拟 IP、虚拟网段路由、MTU/metric 与退出清理（非管理员下 `WintunCreateAdapter` 返回 `GetLastError=5`；路由冲突检查已修复并单测）；
+  2. WinSW 服务 `install/start/stop/uninstall` 与 `LocalSystem` 下 Wintun/数据目录访问（本次仅验证 `-DryRun` 模板渲染与 XML）；
+  3. MSI `perMachine` 实际安装/卸载（本次验证 `msiexec /a` 载荷提取，非管理员 `msiexec /i` 返回 1603）；
+  4. 数据库文件 ACL 的额外运行时校验（当前依赖用户数据目录 ACL）；
+  5. 远程 Windows SSH 节点部署（目前仅安装命令模板）与 Authenticode 签名产物。
 
 ## 5. 文件权限与安全差异
 
 - Unix：`AppPaths::ensure_directories` 将数据目录与 `run/` 设为 `0700`；Socket 与令牌设为 `0600`；读取令牌时拒绝组/其他用户权限位；`SO_PEERCRED` 校验同 UID。
-- Windows：命名管道创建时以当前用户 SID 构造显式 DACL（仅允许当前用户 `GENERIC_READ|GENERIC_WRITE`），启用 `PIPE_REJECT_REMOTE_CLIENTS`；令牌文件在创建 temp 阶段应用仅当前用户 DACL 并禁用继承，读取时枚举有效 ACL 的允许 ACE，拒绝符号链接/特殊文件或包含其他主体的权限。原生 Windows 运行时验证仍待 CI。
+- Windows：命名管道创建时以当前用户 SID 构造显式 DACL（仅允许当前用户 `GENERIC_READ|GENERIC_WRITE`），启用 `PIPE_REJECT_REMOTE_CLIENTS`；令牌文件在创建 temp 阶段应用仅当前用户 DACL 并禁用继承，读取时枚举有效 ACL 的允许 ACE，拒绝符号链接/特殊文件或包含其他主体的权限。已在 Windows 原生运行时验证：daemon 管道 SDDL 为 `D:(A;;0x12019f;;;S-1-5-21-2482107046-953068915-3310415373-1001)`（仅当前用户），令牌文件 `AreAccessRulesProtected=True` 且仅当前用户 ACE；数据库文件 ACL 仍依赖用户数据目录 ACL，未额外校验。
 - macOS 与 Linux 共享 Unix 传输代码与权限模型。
 
 ## 6. 平台相关行为差异（设计决策）
@@ -116,7 +117,7 @@ cargo check -p vela-network -p vela-agent -p vela-core -p vela-store \
 4. **命名管道**：管道名由数据目录绝对路径哈希派生，避免不同数据目录冲突；`first_pipe_instance` 防双 daemon。
 5. **GUI 托盘**：Linux 依赖桌面状态栏扩展；若托盘不可用，可通过单实例再次启动显示窗口，或使用托盘/设置中的退出；开机自启默认 `--minimized`，可在设置页关闭。
 6. **编码**：主机/会话编码由统一 Rust 编解码层按连接配置处理，不假设系统区域设置；`session read` 保证字符边界，`session send` 拒绝不可映射字符。
-7. **TUN 路由**：三个平台都只添加虚拟网段路由，不修改默认路由；Linux 实测使用 `ip addr add <vip>/32` + `ip route add <cidr> dev <iface> metric <m>`，Windows 代码使用 `New-NetIPAddress -PrefixLength 32` + `New-NetRoute`，macOS 代码使用 `ifconfig`/`route`。Windows metric 与 Linux metric 语义不同，配置层保留统一整数并映射到平台接口；Windows/macOS 路径未实机验证。
+7. **TUN 路由**：三个平台都只添加虚拟网段路由，不修改默认路由；Linux 实测使用 `ip addr add <vip>/32` + `ip route add <cidr> dev <iface> metric <m>`，Windows 代码使用 `New-NetIPAddress -PrefixLength 32` + `New-NetRoute`，macOS 代码使用 `ifconfig`/`route`。Windows metric 与 Linux metric 语义不同，配置层保留统一整数并映射到平台接口；Windows Wintun 路由冲突检查已修复并加入单测，真实网卡/IP/路由/清理因当前会话无管理员权限未实机验证；macOS 未实机。
 8. **本地转发**：`vela-core::forward` 使用 Tokio 跨平台 TCP/UDP 套接字，默认仅绑定 `127.0.0.1`；实际拨号目标虚拟 IP 依赖 OS 虚拟网卡路由。Linux 已通过双 TUN/netns 真实端到端验证；Windows/macOS 复用同一转发引擎与 Wintun/utun 路由，但转发路径尚未实机验证，且要求本地与目标节点均启用虚拟网卡（目标节点声明 `tun` 能力）。
 
 ## 7. 验证矩阵（M0–M6 实际执行）
@@ -201,6 +202,27 @@ systemd-analyze verify /usr/lib/systemd/user/vela-daemon.service
 - **未验证**：Windows/macOS 原生安装与 GUI、Wintun/utun、Windows ACL、真实签名/公证、RPM/AppImage 实际产出（缺少 `rpmbuild`/`appimagetool`）、Docker/K8s 实机、`cargo audit` 本机扫描。
 
 详见 `docs/operations/m6-acceptance.md`。
+
+### Windows 原生实测补充（2026-12-25，Windows 10 19045 x64，非管理员）
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+npm ci --prefix crates\vela-gui\frontend
+npm test --prefix crates\vela-gui\frontend
+npm run typecheck --prefix crates\vela-gui\frontend
+npm run build --prefix crates\vela-gui\frontend
+.\scripts\package-windows.ps1
+```
+
+结果：
+
+- `cargo fmt`/`cargo clippy -D warnings`/`cargo test --workspace` 全部通过（Windows 下可运行 Rust 测试 131 项；Linux 专属的 `sshd`/TUN/netns 集成测试按 `cfg` 编译为空）；前端 26 项测试、类型检查与构建通过；
+- `scripts\package-windows.ps1` 产出 NSIS（7.06 MiB）、en-US/zh-CN MSI（约 10 MiB）与便携 zip（16.08 MiB），`SHA256SUMS.txt` 全量校验通过；未配置签名证书，产物未签名；
+- NSIS 安装/覆盖升级/卸载、GUI 启动与一键启动 daemon、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe DACL（仅当前用户）与令牌 ACL 均在本机实测通过；
+- `vela-server init/run`、`/livez`/`/readyz`/`/status`/`/metrics`、`vela-agent` 入网、daemon `network connect --no-tun` 双节点直连 QUIC 与 VIP 分配/断开在 Windows 原生通过；
+- 未验证/阻塞：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名（均需管理员权限或签名证书），以及本机 PTY shell、SFTP 目录浏览、目标端 `127.0.0.1` 代理等功能缺口。完整证据见 `docs/operations/windows-acceptance.md`。
 
 ## 8. CI 计划
 

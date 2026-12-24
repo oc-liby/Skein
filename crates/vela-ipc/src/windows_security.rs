@@ -30,7 +30,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 pub(crate) fn create_pipe_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
     with_current_user_sid(|sid| {
-        let pacl = build_acl(sid, (GENERIC_READ | GENERIC_WRITE) as u32)?;
+        let pacl = build_acl(sid, GENERIC_READ | GENERIC_WRITE)?;
         let result = (|| {
             let mut descriptor: SECURITY_DESCRIPTOR = unsafe { zeroed() };
             let descriptor_ptr = &mut descriptor as *mut _ as PSECURITY_DESCRIPTOR;

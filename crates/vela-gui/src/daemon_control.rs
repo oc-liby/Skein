@@ -316,7 +316,7 @@ pub fn update_tray_status(app: &AppHandle, connected: bool, state: &str, daemon_
 }
 
 pub fn autostart_status() -> VelaResult<AutostartStatus> {
-    let Some(path) = autostart_path()? else {
+    let Some(_path) = autostart_path()? else {
         return Ok(AutostartStatus {
             enabled: false,
             supported: false,
@@ -326,23 +326,23 @@ pub fn autostart_status() -> VelaResult<AutostartStatus> {
     };
     #[cfg(target_os = "linux")]
     {
-        let enabled = path.is_file()
-            && fs::read_to_string(&path)
+        let enabled = _path.is_file()
+            && fs::read_to_string(&_path)
                 .map(|contents| !contents.lines().any(|line| line.trim() == "Hidden=true"))
                 .unwrap_or(false);
         Ok(AutostartStatus {
             enabled,
             supported: true,
-            path: path.display().to_string(),
+            path: _path.display().to_string(),
             message: None,
         })
     }
     #[cfg(target_os = "macos")]
     {
         Ok(AutostartStatus {
-            enabled: path.is_file(),
+            enabled: _path.is_file(),
             supported: true,
-            path: path.display().to_string(),
+            path: _path.display().to_string(),
             message: Some("changes take effect at the next login".to_owned()),
         })
     }
@@ -364,7 +364,6 @@ pub fn autostart_status() -> VelaResult<AutostartStatus> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
-        let _ = path;
         Ok(AutostartStatus {
             enabled: false,
             supported: false,
@@ -631,6 +630,7 @@ fn current_executable() -> VelaResult<PathBuf> {
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let key = "USERPROFILE";
@@ -786,6 +786,7 @@ fn write_private_file(path: &Path, contents: &[u8], private: bool) -> VelaResult
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_succeeds(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)

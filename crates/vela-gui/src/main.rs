@@ -233,6 +233,11 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+fn is_lock_contended(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
+        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+}
+
 fn acquire_single_instance(data_dir: &Path) -> VelaResult<InstanceAcquisition> {
     fs::create_dir_all(data_dir).map_err(|error| {
         VelaError::internal(format!(
@@ -242,7 +247,7 @@ fn acquire_single_instance(data_dir: &Path) -> VelaResult<InstanceAcquisition> {
     })?;
     let lock_path = data_dir.join(INSTANCE_LOCK_FILE);
     let mut options = OpenOptions::new();
-    options.create(true).read(true).write(true);
+    options.create(true).read(true).write(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -263,7 +268,7 @@ fn acquire_single_instance(data_dir: &Path) -> VelaResult<InstanceAcquisition> {
                 activation_path,
             }))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+        Err(error) if is_lock_contended(&error) => {
             write_activation_signal(&activation_path, "activate");
             Ok(InstanceAcquisition::AlreadyRunning)
         }
@@ -579,5 +584,31 @@ mod tests {
             Some("hosts-1.json")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_single_instance_lock_contention() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let lock_path = dir.path().join(INSTANCE_LOCK_FILE);
+        let first = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open lock");
+        first.try_lock_exclusive().expect("first lock");
+        let second = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open second handle");
+        let error = second.try_lock_exclusive().expect_err("second lock fails");
+        assert!(is_lock_contended(&error));
+        assert!(!is_lock_contended(&std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied"
+        )));
     }
 }

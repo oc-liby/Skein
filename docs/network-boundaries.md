@@ -191,7 +191,7 @@ vela network direct-mode auto|relay-only
 
 | 平台 | 虚拟网卡 | 权限/路由 | 验证状态与备注 |
 | --- | --- | --- | --- |
-| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 `wintun.dll` + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric），全 workspace `x86_64-pc-windows-gnu` 交叉检查通过；**未在 Windows 实机运行** |
+| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；非管理员下 `WintunCreateAdapter` 返回 error 5，**真实网卡/IP/路由/清理需管理员，未实机** |
 | Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变 |
 | macOS | utun | 需要管理员授权（未来可评估 Network Extension） | 代码路径已实现（`com.apple.net.utun_control` + `ifconfig`/`route`），`x86_64-apple-darwin` 交叉检查通过；**未在 macOS 实机运行** |
 
@@ -217,10 +217,10 @@ vela network direct-mode auto|relay-only
 | `network/node/virtual_ip/forward/service` 类型与资源命名 | 已定型 | M0 |
 | Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
 | 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过 | M3 |
-| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows/macOS 代码路径通过交叉编译、未实机 | M3 |
+| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡/路由未实机（需管理员）；macOS 代码路径通过交叉编译、未实机 | M3 |
 | CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
 | 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
 | GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |
-| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | 代码路径/CI 编译，未实机 | M6 实机验证 |
+| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已完成 NSIS/GUI/Named Pipe/agent-server `--no-tun` 实机验证（`docs/operations/windows-acceptance.md`）；Wintun 真实网卡/路由与 WinSW 服务、macOS 原生运行待管理员/原生环境 | M6 实机验证 |

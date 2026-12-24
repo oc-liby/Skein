@@ -257,7 +257,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M6：完整桌面产品、打包与发布
 
-> **当前状态（已交付；Windows/macOS 原生安装与签名待对应环境验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux 实测；Windows/macOS 原生桌面、NSIS/MSI/dmg/pkg、Wintun/utun、Developer ID/Authenticode 签名与公证未在本机验证，详见 `docs/operations/m6-acceptance.md`。
+> **当前状态（已交付；Windows 原生已验，Wintun 真实网卡/WinSW/MSI 管理员路径与签名待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux 实测；Windows 10 x64 原生（非管理员）已验证构建/测试、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、`vela-agent`/`vela-server`/daemon `--no-tun` 运行（见 `docs/operations/windows-acceptance.md`）；真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证仍未验证。
 
 ### 交付
 

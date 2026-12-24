@@ -22,6 +22,19 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 $OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
 Set-Location $RootDir
 
+if ([string]::IsNullOrWhiteSpace($env:VCTOOLS_REDIST_DIR)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere) {
+        $vsInstall = (& $vswhere -latest -products * -property installationPath 2>$null | Select-Object -First 1)
+        if (-not [string]::IsNullOrWhiteSpace($vsInstall)) {
+            $redistDir = Join-Path $vsInstall.Trim() "VC\Redist\MSVC"
+            if (Test-Path -LiteralPath $redistDir) {
+                $env:VCTOOLS_REDIST_DIR = $redistDir
+            }
+        }
+    }
+}
+
 if (-not $SkipBuild) {
     $Frontend = Join-Path $RootDir "crates\vela-gui\frontend"
     if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
@@ -68,6 +81,9 @@ if (-not $SkipWintun) {
 
 $OverridePath = Join-Path $RootDir "target\tauri.windows.override.json"
 $Override = @{
+    build = @{
+        beforeBuildCommand = $null
+    }
     bundle = @{
         externalBin = @("binaries/vela-daemon", "binaries/vela")
     }
@@ -84,9 +100,9 @@ $Override | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 -LiteralPath $
 
 $Tauri = Get-Command tauri -ErrorAction SilentlyContinue
 if ($null -ne $Tauri) {
-    & $Tauri.Source build --config $OverridePath --bundles nsis,msi
+    & $Tauri.Source build --config $OverridePath --bundles "nsis,msi"
 } else {
-    cargo tauri build --config $OverridePath --bundles nsis,msi
+    cargo tauri build --config $OverridePath --bundles "nsis,msi"
 }
 if ($LASTEXITCODE -ne 0) { throw "Tauri build failed" }
 

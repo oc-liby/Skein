@@ -74,14 +74,14 @@ $env:VELA_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 
 1. 构建前端与 release 二进制；
 2. 将 `vela-daemon.exe`、`vela.exe` 以 Tauri sidecar 形式暂存（目标 triple 后缀），GUI 可在同目录发现 daemon/CLI；
-3. 通过 `fetch-wintun.ps1` 固定校验 Wintun ZIP 与 `amd64/wintun.dll` 的 SHA-256；以 Tauri resource 映射放到安装目录资源根（可执行文件同目录），`LoadLibraryW("wintun.dll")` 可命中；
+3. 通过 `fetch-wintun.ps1` 固定校验 Wintun ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256；以 Tauri resource 映射放到安装目录资源根（可执行文件同目录），`LoadLibraryW("wintun.dll")` 可命中；
 4. `cargo/tauri build --config <override> --bundles nsis,msi`：
    - NSIS：`currentUser`、中英语言选择、WebView2 `downloadBootstrapper`（静默）、`deploy/windows/nsis-hooks.nsh`；
    - MSI：WiX `en-US`/`zh-CN`，`allowDowngrades=false`；
 5. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`；
 6. 生成便携 zip 与 `dist/windows/SHA256SUMS.txt`。
 
-未在 Windows 实机验证的部分：NSIS/MSI 安装、Wintun 加载、WebView2 引导、Authenticode 验签；需在 Windows Runner/实机执行后更新验收记录。
+Windows 原生已实际执行并验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期（见 `docs/operations/windows-acceptance.md`）。仍未在 Windows 实机验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导器真实下载安装（本机已预装 WebView2）与 Authenticode 验签（无签名证书）。
 
 ## 5. macOS 打包
 

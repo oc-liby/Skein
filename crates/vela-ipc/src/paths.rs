@@ -346,13 +346,18 @@ mod tests {
     #[test]
     fn resolves_explicit_data_dir_and_endpoint() {
         let dir = tempdir().unwrap();
-        let paths = AppPaths::resolve(Some(dir.path()), Some("/tmp/custom-vela.sock")).unwrap();
+        let endpoint = if cfg!(windows) {
+            r"\\.\pipe\vela-test"
+        } else {
+            "/tmp/custom-vela.sock"
+        };
+        let paths = AppPaths::resolve(Some(dir.path()), Some(endpoint)).unwrap();
         assert_eq!(paths.data_dir, dir.path());
         assert_eq!(paths.database_path, dir.path().join("vela.db"));
-        assert_eq!(
-            paths.endpoint,
-            Endpoint::Path(PathBuf::from("/tmp/custom-vela.sock"))
-        );
+        #[cfg(windows)]
+        assert_eq!(paths.endpoint, Endpoint::NamedPipe(endpoint.to_owned()));
+        #[cfg(not(windows))]
+        assert_eq!(paths.endpoint, Endpoint::Path(PathBuf::from(endpoint)));
     }
 
     #[test]

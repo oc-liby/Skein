@@ -97,13 +97,24 @@ pub fn assert_secret_absent_in_tree(root: &Path, secret: &[u8]) {
     let mut files = Vec::new();
     collect_files(root, &mut files);
     for path in files {
-        let bytes = std::fs::read(&path).unwrap();
+        if is_runtime_lock_file(&path) {
+            continue;
+        }
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
         assert!(
             !bytes.windows(secret.len()).any(|window| window == secret),
             "secret leaked into {}",
             path.display()
         );
     }
+}
+
+fn is_runtime_lock_file(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("daemon.lock" | "node.lock" | "gui.lock")
+    )
 }
 
 fn collect_files(root: &Path, output: &mut Vec<PathBuf>) {
