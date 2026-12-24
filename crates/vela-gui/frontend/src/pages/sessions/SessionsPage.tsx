@@ -19,6 +19,10 @@ import { useI18n } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { useTheme } from "../../state/theme";
 import { newIdempotencyKey } from "../../utils/ids";
+import {
+  isLocalSession,
+  sessionTargetLabel,
+} from "../../utils/sessionTarget";
 import { OpenSessionDialog } from "./OpenSessionDialog";
 import { TerminalView } from "./TerminalView";
 
@@ -148,7 +152,7 @@ export function SessionsPage({ active }: { active: boolean }) {
   const sessionInfo = activeSession
     ? [
         activeSession.id,
-        `${activeSession.username}@${activeSession.hostname}:${activeSession.port}`,
+        sessionTargetLabel(activeSession),
         `status=${activeSession.status}`,
         `encoding=${activeSession.encoding}`,
         `size=${activeSession.cols}x${activeSession.rows}`,
@@ -188,7 +192,7 @@ export function SessionsPage({ active }: { active: boolean }) {
             aria-selected={activeSession?.id === session.id}
             className={`session-tab${activeSession?.id === session.id ? " active" : ""}`}
             onClick={() => setActiveSessionId(session.id)}
-            title={`${session.username}@${session.hostname}:${session.port}`}
+            title={sessionTargetLabel(session)}
           >
             <span className={`bridge-dot ${sessionDotClass(session.status)}`} />
             <span className="session-tab-name">{session.title}</span>
@@ -233,8 +237,11 @@ export function SessionsPage({ active }: { active: boolean }) {
               <strong>{activeSession.title}</strong>
             </span>
             <span className="info-item mono">
-              {activeSession.username}@{activeSession.hostname}:{activeSession.port}
+              {sessionTargetLabel(activeSession)}
             </span>
+            {isLocalSession(activeSession) ? (
+              <span className="mini-tag">{t("sessions.targetLocal")}</span>
+            ) : null}
             <StatusBadge
               tone={statusTone(activeSession.status)}
               dot
@@ -352,8 +359,7 @@ export function SessionsPage({ active }: { active: boolean }) {
             <div>
               <div>{t("sessions.closeBody")}</div>
               <div className="mono muted" style={{ marginTop: 8, fontSize: 10.5 }}>
-                {closeTarget.id} · {closeTarget.username}@{closeTarget.hostname}:
-                {closeTarget.port}
+                {closeTarget.id} · {sessionTargetLabel(closeTarget)}
               </div>
             </div>
           }

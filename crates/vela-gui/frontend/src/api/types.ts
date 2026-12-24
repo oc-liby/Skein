@@ -298,13 +298,17 @@ export type SessionStatus =
   | "closed"
   | "failed";
 
+export type SessionKind = "ssh" | "local";
+
 export interface Session {
   id: string;
-  host_id: string;
+  kind: SessionKind;
+  host_id?: string | null;
   host_name: string;
   hostname: string;
   port: number;
   username: string;
+  shell?: string | null;
   title: string;
   status: SessionStatus;
   encoding: string;
@@ -329,7 +333,11 @@ export interface Session {
 }
 
 export interface SessionOpenParams {
-  host_id: string;
+  kind?: SessionKind;
+  host_id?: string | null;
+  shell?: string | null;
+  args?: string[];
+  cwd?: string | null;
   cols?: number;
   rows?: number;
   term?: string;

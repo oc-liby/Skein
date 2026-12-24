@@ -6,7 +6,7 @@ use vela_types::{
     AuditList, BatchResult, CredentialList, CredentialMetadata, CredentialStatus, DeleteResult,
     Diagnosis, ExecResult, ForwardList, ForwardStatusSnapshot, ForwardView, Group, GroupList,
     Health, Host, Operation, OperationList, Page, Response, ServiceList, ServiceSpec, Session,
-    SessionList, SessionReadResult, SessionSendResult, SettingItem, SettingsList,
+    SessionKind, SessionList, SessionReadResult, SessionSendResult, SettingItem, SettingsList,
     SftpTransferResult, VersionInfo,
 };
 
@@ -349,17 +349,14 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                 }
                 println!(
                     "{:<38} {:<13} {:<24} {:<9} {:<17} TITLE",
-                    "SESSION ID", "STATUS", "HOST", "PTY", "OUTPUT"
+                    "SESSION ID", "STATUS", "TARGET", "PTY", "OUTPUT"
                 );
                 for session in &list.items {
                     println!(
                         "{:<38} {:<13} {:<24} {:<9} {:<17} {}",
                         session.id,
                         session.status.as_str(),
-                        truncate(
-                            &format!("{}@{}:{}", session.username, session.hostname, session.port),
-                            24
-                        ),
+                        truncate(&session_target(session), 24),
                         format!("{}x{}", session.cols, session.rows),
                         format!(
                             "{}/{}",
@@ -848,12 +845,19 @@ fn print_credential(metadata: &CredentialMetadata) {
 
 fn print_session(session: &Session) {
     println!("ID: {}", session.id);
+    println!("Kind: {}", session.kind.as_str());
     println!("Title: {}", session.title);
     println!("Status: {}", session.status.as_str());
-    println!(
-        "Host: {}@{}:{} ({})",
-        session.username, session.hostname, session.port, session.host_name
-    );
+    match session.kind {
+        SessionKind::Ssh => println!(
+            "Host: {}@{}:{} ({})",
+            session.username, session.hostname, session.port, session.host_name
+        ),
+        SessionKind::Local => {
+            println!("Shell: {}", session.shell.as_deref().unwrap_or("-"));
+            println!("User: {} ({})", session.username, session.host_name);
+        }
+    }
     println!(
         "PTY: {}x{}  term: {}  encoding: {}",
         session.cols, session.rows, session.term, session.encoding
@@ -886,6 +890,13 @@ fn print_session(session: &Session) {
     }
     println!("Created: {}", session.created_at.to_rfc3339());
     println!("Updated: {}", session.updated_at.to_rfc3339());
+}
+
+fn session_target(session: &Session) -> String {
+    match session.kind {
+        SessionKind::Local => format!("local:{}", session.shell.as_deref().unwrap_or("-")),
+        SessionKind::Ssh => format!("{}@{}:{}", session.username, session.hostname, session.port),
+    }
 }
 
 fn print_exec_result(exec: &ExecResult) {

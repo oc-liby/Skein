@@ -108,14 +108,14 @@ SQLite `credentials` 表只保存：
 
 ### 4.3 授权与审计
 
-- 使用 `credential_ref` 建立 SSH 会话属于敏感动作：每次使用必须写入审计（actor、方法、目标主机、凭据引用、结果、请求 ID），但不记录秘密。
+- 使用 `credential_ref` 建立 SSH 会话属于敏感动作：`session.open` 审计记录 actor、方法、目标主机、会话 ID/类型、结果与请求 ID，但不记录秘密；主机凭据只以 `credential_ref` 形式出现在配置与元数据中。
 - 未来可增加“AI 会话策略”：要求显式用户确认、限制可用凭据范围或时间段；该策略属于 daemon 内部授权层，不由 AI 自证。
 
 ## 5. 威胁模型与对策
 
 | 威胁 | 对策 |
 | --- | --- |
-| 同机其他用户读取配置/令牌/数据库 | 数据目录 `0700`、令牌/Socket/数据库 `0600`、Unix peer UID 校验、IPC HMAC；Windows 发布前补齐 DACL |
+| 同机其他用户读取配置/令牌/数据库 | 数据目录 `0700`、令牌/Socket/数据库 `0600`、Unix peer UID 校验、IPC HMAC；Windows 命名管道使用仅当前用户 SID DACL、令牌文件使用受保护仅当前用户 ACL（Windows 原生实测），数据库文件 ACL 仍依赖数据目录 ACL（后续补齐） |
 | AI/日志/崩溃报告泄露秘密 | 请求模型拒绝秘密字段；LLM 上下文中只出现 `credential_ref`；日志默认不打印参数与秘密；审计只记元数据 |
 | 数据库备份泄露秘密 | 秘密信封加密，`KEK` 优先在 OS Keychain、后备 0600 文件；明文秘密永不入库 |
 | 密文跨凭据挪用 | AEAD AAD 绑定 `credential_ref` 与 `kind` |
@@ -123,7 +123,7 @@ SQLite `credentials` 表只保存：
 | 凭据引用被误删导致连接失败 | 删除前引用计数检查；运行中会话持有已解析引用并审计 |
 | OS Keychain 不可用 | `auto` 回退到 0600 主密钥 + 信封加密文件并记录状态；显式 `VELA_VAULT_BACKEND=os_keychain` 时返回 `unavailable`，绝不降级为明文 |
 | 内存转储/交换泄露 | 短生命周期 `Zeroizing`、尽快释放、生产环境限制转储与评估 `mlock` |
-| 主机密钥伪造（MITM） | 已实现 known_hosts 校验（默认 TOFU）+ `host_key_pin` + strict/insecure 策略；SSH 主机证书 CA 校验尚未实现 |
+| 主机密钥伪造（MITM） | 已实现 known_hosts 校验（默认 TOFU）+ `host_key_pin` + strict/insecure 策略；M6 已实现 `@cert-authority`/`@revoked` 主机证书 CA 校验（主体/有效期/CA 签名/critical options） |
 
 ## 6. 接口与代码映射
 

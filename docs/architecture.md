@@ -144,7 +144,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 连接生命周期：同 UID 校验 → 握手 → 每连接写任务、事件泵、请求任务集合（允许管道化/并发请求）→ 断连清理 → 关闭时 1 秒优雅排空后中止；每连接 32 在途请求信号量、10 秒获取超时（超限 `rate_limited`）、150 秒/等待宽限硬超时与出站队列背压。
 - 事件总线：`tokio::sync::broadcast`；每连接维护独立主题过滤器，事件帧使用连接协商后的协议版本。
 - `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文。
-- `SessionManager`：每会话 actor 管理 SSH 连接、远程 PTY、有界环形输出缓冲、流式解码、20ms/16KiB 分块事件、断线检测与指数退避重连、会话关闭与 daemon 关闭清理。
+- `SessionManager`：每会话 actor 管理 SSH 连接/远程 PTY（断线检测与指数退避重连）或本机 PTY（`portable-pty`/ConPTY，含 `ESC[6n]` 自动应答、子进程退出检测与终止）；两者共用有界环形输出缓冲、流式解码、20ms/16KiB 分块事件、resize、关闭与 daemon 关闭清理；仅 SSH 会话写 `sessions` 崩溃恢复检查点。
 - 操作管理：持久化状态机、取消信号 `oneshot`、等待轮询（50 ms）、终态事件、重启中断标记；支持 `host.test_connection`（直连 TCP 或代理/跳板真实 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`。
 - `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `vela-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。
 - `ForwardManager`：管理 `services`/`forwards` 生命周期，串行化变更与 250ms 对账循环；对账网络运行态、虚拟网卡/路由、目标节点/VIP/TUN 能力与 peer 路径，驱动 `active/degraded/failed` 转换、自动重启监听、`forward.state` 持久事件与 `forward.traffic` ephemeral 事件；支持 dry-run、幂等、乐观锁、运行中更新回滚与 daemon 关闭清理。
@@ -284,6 +284,7 @@ host.import
 
 - `russh` 0.66 负责 SSH 传输、认证、通道与会话；密码、公钥（含带口令私钥 JSON 信封）、`ssh-agent` 认证；known_hosts（TOFU/strict/insecure）与主机密钥 pin；算法偏好、连接超时与 keepalive。
 - 远程 PTY：`request_pty` + `request_shell`，`SessionId` 管理多会话，状态机 `created → connecting → authenticating → connected → reconnecting → closed/failed`。
+- 本机 PTY：`portable-pty` 在 daemon 内创建本地 PTY 并启动 shell（`SessionKind::Local`，可选 shell/args/cwd，默认 Windows `powershell.exe -NoLogo`、Unix `$SHELL` 或 `/bin/sh`），复用同一 `session.*` 事件/读取/发送/resize/关闭契约；Windows ConPTY 自动应答 `ESC[6n`；本机会话不写检查点、不重连、不暴露 SSH channel/SFTP，shell 继承 daemon OS 权限。
 - 终端输出按事件流推送（分块限流、绝对 offset + 每会话 seq），支持 `session read/send/resize/close`；输出环形缓冲可配置上限；`session.output` 为 ephemeral 事件不落盘。
 - 非交互 exec 使用独立 SSH channel，返回结构化 `exit_status/stdout/stderr/duration_ms/truncation`，作为异步 operation 支持 wait/cancel/timeout/输出上限。
 - 断线检测（通道关闭/keepalive）与指数退避重连；重连耗尽进入 `failed`；用户主动退出 shell 不重连。
@@ -293,9 +294,8 @@ host.import
 - 跳板与代理：ProxyJump 多跳链（递归/环检测/删除引用保护）、认证 SOCKS5 与 HTTP CONNECT；代理密码只经 `proxy_credential_ref`（或敏感设置 `proxy.default_credential_ref`）引用保险库。
 - 运维面：主机导入/导出（无秘密、dry-run、冲突策略、原子事务）、设置管理、审计查询/NDJSON 脱敏导出、事件游标重放/保留策略、`system.diagnose` 脱敏诊断。
 
-尚未实现（M2 后续）：
+尚未实现（后续增强）：
 
-- `portable-pty` 本机交互 shell（`network_node_id` 经虚拟 IP 目标解析已由 M3 交付）；
 - 凭据轮换/DEK 轮换/跨机加密迁移；
 - SSH 主机证书 CA 信任校验已在 M6 交付：支持 known_hosts `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验；未配置可信 CA 时返回 `host_key_unknown`。
 
@@ -305,7 +305,7 @@ host.import
 - 节点主动出站连接用户自部署协调服务器；候选地址交换后尝试 UDP 打洞/QUIC 直连，失败自动回退中继；中继路径内再建立节点间 E2E TLS 1.3 mTLS，中继仅转发密文。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
 - 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`vela network`/`vela node`/`vela vip` 提供 AI CLI；`vela node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），真实网卡/IP/路由/清理因当前无管理员权限未实机；macOS utun 为代码路径 + 交叉编译，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），真实网卡/IP/路由/清理因当前无管理员权限未实机（已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填）；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
 
 ### 6.3 P2P 服务转发（M4 已实现）
 
@@ -344,7 +344,7 @@ host.import
 - **能力发现**：`system.version` 返回支持的方法列表与功能能力集；客户端按能力降级而不是硬编码版本号。
 - **事件扩展**：主题命名 `<domain>.<action>`，新增主题不破坏旧订阅者；支持精确匹配与尾部 `*` 前缀匹配。
 - **存储演进**：迁移按版本顺序执行并校验 SHA-256；只增不改历史迁移；破坏性迁移要求先备份并提升 schema 版本。
-- **传输扩展**：`vela-ipc` 把帧编解码、握手与平台传输分离；未来加入 QUIC 本地传输或 Windows ACL 安全描述符不需要改 RPC 层。
+- **传输扩展**：`vela-ipc` 把帧编解码、握手与平台传输分离（Unix Socket / Windows Named Pipe + 命名管道 DACL 与令牌 ACL）；未来加入 QUIC 本地传输不需要改 RPC 层。
 - **网络扩展**：`ServerEndpoints` 完全由用户填写；未来如需内置官方服务器，应作为独立可选配置/能力加入，不改变现有“用户自填”默认行为与协议结构。
 
 ## 9. 关键架构决策
@@ -360,6 +360,6 @@ host.import
 | 网络层 | 虚拟局域网统一数据面，转发层复用 | 避免双 TUN/双路由/双打洞与中继冲突 |
 | 节点身份 | Ed25519 + Node CA 签发 X.509 + 一次性短期令牌 | 长期身份为本机私钥，短期令牌只用于准入；Admin CA 独立隔离管理面 |
 | 端到端加密 | 外层 mTLS/QUIC + 中继路径内层 TLS 1.3 mTLS | 复用 rustls/quinn 成熟实现；中继只做透明字节转发，测试断言不可见明文 |
-| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测、Windows Wintun/macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
+| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡需管理员（`scripts/verify-windows-admin.ps1`）；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
 | 服务器状态（M3/M5） | SQLite 持久状态 + `WeakState` 共享弱状态（默认共享 SQLite，可替换外部后端）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；M5 已实现多实例弱状态共享、热加载、灰度与区域调度；外部后端适配器待后续 |
 | 参考项目 | 只借鉴架构，不复制 GPL/AGPL 源码 | 许可兼容与 Rust 统一技术栈 |

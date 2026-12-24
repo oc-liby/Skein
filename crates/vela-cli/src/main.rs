@@ -1170,7 +1170,20 @@ async fn build_forward_update(
 
 fn build_session_open(args: &SessionOpenArgs) -> Value {
     let mut params = Map::new();
-    params.insert("host_id".to_owned(), json!(args.host_id));
+    if args.local {
+        params.insert("kind".to_owned(), json!("local"));
+        if let Some(shell) = &args.shell {
+            params.insert("shell".to_owned(), json!(shell));
+        }
+        if let Some(cwd) = &args.cwd {
+            params.insert("cwd".to_owned(), json!(cwd));
+        }
+        if !args.args.is_empty() {
+            params.insert("args".to_owned(), json!(args.args));
+        }
+    } else if let Some(host_id) = &args.host_id {
+        params.insert("host_id".to_owned(), json!(host_id));
+    }
     params.insert("cols".to_owned(), json!(args.cols));
     params.insert("rows".to_owned(), json!(args.rows));
     params.insert("term".to_owned(), json!(args.term));

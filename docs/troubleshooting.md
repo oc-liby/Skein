@@ -89,7 +89,8 @@ scripts/install-daemon.sh uninstall --mode user
 - **coalesce/乱码**：确认 `encoding` 为服务器实际编码（如 `gbk`）；流式解码边界不会拆多字节字符；
 - **`requested output offset ... beyond latest`**：会话输出缓冲在 daemon 重启/新会话后会从 0 开始；崩溃恢复只重建连接，不恢复旧输出；重新从 `offset=0` 读取或使用事件流；
 - **会话一直 `reconnecting`**：检查主机 `reconnect_*` 参数、网络与远端 sshd；重连耗尽会进入 `failed`，可 `session close` 后重开；
-- **daemon 重启后会话恢复失败**：原远端 shell 进程已随旧 SSH 连接终止；新 daemon 会尽量用同一会话 ID 重新建立 PTY。若主机/网络暂时不可用，该会话会显示 `failed`，需要重新打开；
+- **daemon 重启后会话恢复失败**：仅 SSH 会话写检查点；原远端 shell 进程已随旧 SSH 连接终止，新 daemon 会尽量用同一会话 ID 重新建立 PTY。若主机/网络暂时不可用，该会话会显示 `failed`，需要重新打开；本机 PTY 会话（`kind=local`）不写检查点、不跨 daemon 重启恢复，需要重新执行 `session open --local`；
+- **本机 PTY 无法启动或立即关闭**：检查 `--shell` 路径是否可执行、`--cwd` 是否为已存在目录；Windows 默认 `powershell.exe -NoLogo`，Unix 默认 `$SHELL` 或 `/bin/sh`；`exec --session`/`sftp --session` 指向本机会话会返回 `invalid_request`，这是预期边界；本机 shell 以 daemon 运行账户权限执行，若 daemon 是管理员/系统服务请确认权限预期；
 - **执行/传输超时**：使用 `operation get` 查看 `error`；带幂等键重新提交写操作。
 
 ## 6. SFTP 传输
@@ -103,7 +104,7 @@ scripts/install-daemon.sh uninstall --mode user
 
 | 现象 | 排查 |
 | --- | --- |
-| `permission_denied` / TUN 创建失败 | 需要 `/dev/net/tun` 与 `CAP_NET_ADMIN`；Linux 用户服务通常无此权限，改用系统服务或管理员授权；Windows 确认 `wintun.dll` 在应用目录；macOS 检查 utun 权限 |
+| `permission_denied` / TUN 创建失败 | 需要 `/dev/net/tun` 与 `CAP_NET_ADMIN`；Linux 用户服务通常无此权限，改用系统服务或管理员授权；Windows 确认 `wintun.dll` 在应用目录，并以管理员身份运行（非管理员下 `WintunCreateAdapter` 返回 error 5；提权验收用 `scripts\verify-windows-admin.ps1`）；macOS 检查 utun 权限 |
 | 节点离线/无 VIP | 检查协调地址、CA、注册令牌是否被使用/过期；`vela network status` 的 `last_error`；`vela node list` |
 | 路径一直 `relayed` | 候选地址/NAT/防火墙阻断 UDP；查看 `candidate_addrs` 与 `direct_addr`；`vela network direct-mode auto` 重试直连 |
 | 路径 `unreachable` | 对端节点/中继不可达；检查用户自建服务器健康与中继配额 |

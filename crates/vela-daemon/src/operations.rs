@@ -21,9 +21,9 @@ use vela_core::{
 use vela_types::{
     ErrorCode, EventEnvelope, EventId, ExecResult, ExecStartParams, Host, HostId,
     NetworkConnectParams, NodeDeployParams, NodeDeployResult, Operation, OperationId,
-    OperationList, OperationListQuery, OperationStatus, RequestId, SessionId, SessionStatus,
-    SftpGetParams, SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult,
-    TransferDirection, TransferVerifyMode, VelaError, VelaResult,
+    OperationList, OperationListQuery, OperationStatus, RequestId, SessionId, SessionKind,
+    SessionStatus, SftpGetParams, SftpProgress, SftpPutParams, SftpTransferPreview,
+    SftpTransferResult, TransferDirection, TransferVerifyMode, VelaError, VelaResult,
     events::topics,
     operations::kinds,
     version::{
@@ -308,6 +308,11 @@ impl OperationManager {
             )
         } else if let Some(session_id) = &params.session_id {
             let session = runtime.sessions.get(session_id)?;
+            if session.kind == SessionKind::Local {
+                return Err(VelaError::invalid_request(
+                    "exec --session cannot target a local shell session; local shell sessions do not expose SSH channels",
+                ));
+            }
             if session.status != SessionStatus::Connected {
                 return Err(VelaError::unavailable(format!(
                     "session {session_id} is {} and cannot run commands",
@@ -389,6 +394,11 @@ impl OperationManager {
                 .unwrap_or_else(|| host.encoding.clone())
         } else if let Some(session_id) = &params.session_id {
             let session = runtime.sessions.get(session_id)?;
+            if session.kind == SessionKind::Local {
+                return Err(VelaError::invalid_request(
+                    "exec --session cannot target a local shell session; local shell sessions do not expose SSH channels",
+                ));
+            }
             if session.status != SessionStatus::Connected {
                 return Err(VelaError::unavailable(format!(
                     "session {session_id} is {} and cannot run commands",
@@ -1568,6 +1578,11 @@ fn resolve_transfer_target(
         ));
     };
     let session = runtime.sessions.get(session_id)?;
+    if session.kind == SessionKind::Local {
+        return Err(VelaError::invalid_request(
+            "SFTP transfers cannot target a local shell session; local shell sessions do not expose SSH SFTP channels",
+        ));
+    }
     if session.status != SessionStatus::Connected {
         return Err(VelaError::unavailable(format!(
             "session {session_id} is {} and cannot transfer files",

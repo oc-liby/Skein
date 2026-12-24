@@ -260,10 +260,14 @@ vela credential delete <CRED_ID>
 - `credential.import` 不支持幂等键；`credential.update/delete` 支持。`credential.import --dry-run` 只做校验与指纹预览，不写保险库/元数据、不发事件。
 - `vela credential status` 返回当前保险库后端（`os_keychain` 或 `encrypted_file`）、可用性与说明。
 
-### 2.8 会话与远程 PTY
+### 2.8 会话、远程 PTY 与本机 PTY
 
 ```bash
 vela session open <HOST_ID> [--cols 80] [--rows 24] [--term xterm-256color] \
+                  [--encoding ENC] [--buffer-bytes 262144] \
+                  [--pixel-width N] [--pixel-height N]
+vela session open --local [--shell PATH] [--cwd DIR] [-- ...ARGS] \
+                  [--cols 80] [--rows 24] [--term xterm-256color] \
                   [--encoding ENC] [--buffer-bytes 262144] \
                   [--pixel-width N] [--pixel-height N]
 vela session list
@@ -276,14 +280,15 @@ vela session close <SESSION_ID>
 
 别名：`list=ls`，`get=show`，`close=rm`。
 
-- `session open`：同步建立 SSH 连接、认证、请求远程 PTY 与 shell，成功后返回 `Session`（`status=connected`）。`--dry-run` 返回 `status=created` 的预览且不连接；带 `--idempotency-key` 重试时，若会话仍存在则返回当前快照并标记 `meta.idempotent_replay=true`，若已关闭则重新打开并更新记录。
-- `Session` 快照包含 `id`、主机信息、状态（`created/connecting/authenticating/connected/reconnecting/closed/failed`）、编码、`term`、`cols/rows`、`output_buffer_bytes`、`output_start_offset`、`output_end_offset`、`output_buffered_bytes`、`output_dropped_bytes`、`output_seq`、重连次数、时间戳、`last_error`、`host_key_fingerprint` 与 `credential_ref`（不含秘密）。
+- `session open <HOST_ID>`：同步建立 SSH 连接、认证、请求远程 PTY 与 shell，成功后返回 `Session`（`kind=ssh`、`status=connected`）；SSH 会话不接受 `--shell/--cwd/-- args`。
+- `session open --local`：由 daemon 在本机创建 PTY 并启动本地 shell，不需要配置主机；`--host_id` 与 `--local` 互斥。`--shell` 为空时采用平台默认（Windows `powershell.exe -NoLogo`，Unix `$SHELL` 或 `/bin/sh`）；`--cwd` 必须是已存在目录；`-- args...` 原样作为 shell 参数；编码未指定时默认 `utf-8`。本机 shell 以 daemon 运行账户的 OS 权限执行，不经过 SSH、不读取主机凭据。SSH 与本地 shell 均支持 `--dry-run`（返回 `status=created` 预览且不建连/不启动进程）与 `--idempotency-key`（会话仍存在时返回当前快照并标记 `meta.idempotent_replay=true`，已关闭则重新打开并更新记录）。
+- `Session` 快照包含 `id`、`kind`（`ssh`/`local`）、`host_id`（本机会话省略）、主机或本地 shell 信息（`host_name`/`hostname`/`port`/`username`/`shell`）、状态（`created/connecting/authenticating/connected/reconnecting/closed/failed`）、编码、`term`、`cols/rows`、`output_buffer_bytes`、`output_start_offset`、`output_end_offset`、`output_buffered_bytes`、`output_dropped_bytes`、`output_seq`、重连次数、时间戳、`last_error`、`host_key_fingerprint` 与 `credential_ref`（不含秘密；本机会话的 `credential_ref`/`host_key_fingerprint` 为空）。
 - 输出环形缓冲按 **绝对字节 offset** 管理（从 0 递增），容量 4096–16777216 字节（默认 262144）。`session read` 不传 `--offset` 时从最旧保留字节读取；`--max-bytes` 1–1048576（默认 65536）。若请求 offset 已早于保留窗口，返回 `conflict`（退出码 5，`details.oldest_offset/latest_offset`）。
 - `session read` 返回解码后的 `data`、实际消费字节 `bytes`、`next_offset`（保证落在字符边界）、`oldest_offset/latest_offset` 与 `truncated`（仍有更晚输出未返回）。调用方按 `next_offset` 轮询即可连续读取。
 - `session send` 将 UTF-8 文本严格编码为会话编码（1 MiB 上限）；不可映射字符返回 `validation_failed`，不会静默替换。审计与事件只记录字节数，不记录输入内容。`session send` 不支持幂等键。
-- `session resize` 更新远程 PTY 尺寸并返回快照（`cols/rows` 1–1000，像素尺寸 ≤100000）；`session close` 优雅关闭 shell/连接、发送 `session.status` 关闭事件并移除活动会话。
-- 断线检测：SSH 通道关闭或 keepalive 耗尽后自动进入 `reconnecting`，按 host 配置做指数退避重连并重新请求相同尺寸 PTY；成功发 `session.status`（`reason=reconnected`），耗尽最大次数进入 `failed`。用户主动 `exit` shell（收到退出状态且连接仍存活）按正常关闭处理，不自动重连。
-- **daemon 崩溃恢复（v7）**：运行中的会话元数据保存为 `sessions` 检查点（不保存输出/输入/秘密）。daemon 重启后，对启动瞬间存在的检查点按原 `SessionId` 重新连接并请求相同 PTY 尺寸/编码/缓冲配置：先发 `session.status`（`reason=daemon_restart`，`status=reconnecting`），成功后发 `reason=reconnected`；连接失败则留下 `failed` 会话快照（可 `session close`）并清理检查点。原远端 shell 进程与历史输出不会恢复，新会话从输出 offset 0 开始；启动后新开的会话不会被重启恢复任务二次打开。
+- `session resize` 更新远程或本机 PTY 尺寸并返回快照（`cols/rows` 1–1000，像素尺寸 ≤100000）；`session close` 关闭远程连接或终止本机 shell 进程、发送 `session.status` 关闭事件并移除活动会话。本机 shell 自然退出（`exit` 或命令结束）进入 `closed`（`reason=shell_exit`）。
+- 断线检测（仅 SSH）：SSH 通道关闭或 keepalive 耗尽后自动进入 `reconnecting`，按 host 配置做指数退避重连并重新请求相同尺寸 PTY；成功发 `session.status`（`reason=reconnected`），耗尽最大次数进入 `failed`。用户主动 `exit` shell（收到退出状态且连接仍存活）按正常关闭处理，不自动重连。本机会话不重连，子进程退出即关闭。
+- **daemon 崩溃恢复（v7，仅 SSH）**：运行中的 SSH 会话元数据保存为 `sessions` 检查点（不保存输出/输入/秘密）；本机 PTY 会话为临时会话，不写检查点、不跨 daemon 重启恢复。daemon 重启后，对启动瞬间存在的 SSH 检查点按原 `SessionId` 重新连接并请求相同 PTY 尺寸/编码/缓冲配置：先发 `session.status`（`reason=daemon_restart`，`status=reconnecting`），成功后发 `reason=reconnected`；连接失败则留下 `failed` 会话快照（可 `session close`）并清理检查点。原远端 shell 进程与历史输出不会恢复，新会话从输出 offset 0 开始；启动后新开的会话不会被重启恢复任务二次打开。
 
 ### 2.9 非交互命令执行
 
@@ -296,6 +301,7 @@ vela exec (--host <HOST_ID> | --session <SESSION_ID>) \
 
 - `--command` 原样作为 SSH exec 命令发送；`-- <args...>` 将参数以单个空格连接后发送（不做 shell 转义，适合由调用方自行构造完整命令）。两者互斥且必须提供其一。
 - `--host` 每次新建独立 SSH 连接并在结束时断开；`--session` 复用已有会话的 SSH 连接打开新 channel，不影响 PTY shell。
+- `--session` 目标必须为 `kind=ssh` 的已连接会话；对本机 shell 会话返回 `invalid_request`（本机 shell 不提供 SSH channel）。
 - `exec.start` 立即返回 `Operation` 与顶层 `operation_id`（kind=`exec`）。默认 CLI 随后调用 `operation.wait` 并返回终态 `Operation`；`--no-wait` 立即返回，可由调用方 `operation get/wait/cancel`。
 - 命令超时 `--exec-timeout-ms`：1–86400000 ms；超时后发送 `SIGKILL` 并关闭 channel，operation 进入 `failed`，`error.code=timeout`。外部 `operation cancel` 会发送 `SIGTERM` 并标记 `cancelled`。
 - `--max-output-bytes`：1024–2097152（默认 1048576），是 stdout 与 stderr **合计**的捕获上限；超限后继续排空远程输出但不再缓存，结果中设置 `stdout_truncated`/`stderr_truncated`/`truncated` 并保留实际流字节数 `stdout_bytes`/`stderr_bytes`。
@@ -320,7 +326,7 @@ vela sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_P
               [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
 ```
 
-- 目标必须是 `--host` 或 `--session` 之一；`--host` 新建独立 SSH 连接并打开 SFTP 子系统；`--session` 复用已有会话连接，不影响 PTY shell。目标会话必须处于 `connected`。
+- 目标必须是 `--host` 或 `--session` 之一；`--host` 新建独立 SSH 连接并打开 SFTP 子系统；`--session` 复用已有 SSH 会话连接，不影响 PTY shell。目标会话必须处于 `connected`；本机 shell 会话（`kind=local`）返回 `invalid_request`。
 - 传输是流式分块的，不使用单个 IPC 大帧：`--chunk-bytes` 4096–4194304（默认读取设置 `transfer.chunk_size_bytes`，初始 32768）；`--max-bytes` 1–68719476736（默认读取 `transfer.max_file_bytes`，初始 536870912）；`--rate-limit-bps` 1024–10737418240。
 - `--verify size|sha256`：默认读取 `transfer.verify_mode`（初始 `size`）。`size` 校验目标字节数；`sha256` 在传输期间计算 SHA-256 并在完成后重新读取目标文件比对，任何不一致返回 `integrity_mismatch`。
 - **staging 与原子性**：非续传上传写 `<REMOTE>.vela-tmp-<pid>-<nonce>`，下载写 `<LOCAL>.vela-tmp-<pid>-<nonce>`，校验成功后安装到目标；取消或失败时清理临时文件。`--no-overwrite`（即 `overwrite=false`，默认允许覆盖）在目标已存在时返回 `conflict`。
@@ -599,7 +605,7 @@ vela forward status [FORWARD_ID]
 
 - `host list`、`group list`、`operation list` 输出对齐的表格；
 - `host get/create/update`、`group get/create/update`、`operation get/wait/cancel` 输出关键字段；`exec` 操作额外分行显示 exit status、耗时与 stdout/stderr；
-- `credential` 输出元数据（不输出秘密）；`session list` 输出状态/PTY/输出 offset 表；`session read` 原样输出解码文本；
+- `credential` 输出元数据（不输出秘密）；`session list` 输出目标（SSH `user@host:port` 或本机 `local:<shell>`）/状态/PTY/输出 offset 表，`session get/open/resize/close` 显示 `Kind`、SSH `Host` 或本机 `Shell`；`session read` 原样输出解码文本；
 - `network status/list`、`node list`、`vip list` 输出节点/路径/虚拟网卡摘要表；`node install-command` 分行输出安装命令、服务定义与卸载命令；`network token create` 与 `node deploy` 仅输出必要结果且不打印私钥；
 - 错误写 stderr，退出码与 JSON 模式一致；
 - 不输出 ANSI 转义序列，便于重定向与日志采集。

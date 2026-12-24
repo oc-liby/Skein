@@ -1,4 +1,4 @@
-//! SSH session, PTY, and non-interactive exec contracts.
+//! SSH/local PTY session, and non-interactive exec contracts.
 
 use std::fmt;
 
@@ -44,16 +44,38 @@ impl SessionStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    #[default]
+    Ssh,
+    Local,
+}
+
+impl SessionKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Local => "local",
+        }
+    }
+}
+
 /// Point-in-time session snapshot. Output bytes stay in a bounded in-memory
 /// ring buffer; this snapshot only reports offsets and counters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: SessionId,
-    pub host_id: HostId,
+    #[serde(default)]
+    pub kind: SessionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<HostId>,
     pub host_name: String,
     pub hostname: String,
     pub port: u16,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
     pub title: String,
     pub status: SessionStatus,
     pub encoding: String,
@@ -102,7 +124,19 @@ fn default_output_buffer_bytes() -> u32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionOpenParams {
-    pub host_id: HostId,
+    #[serde(default)]
+    pub kind: SessionKind,
+    #[serde(default)]
+    pub host_id: Option<HostId>,
+    /// Local-only shell executable. Empty/omitted selects the platform default.
+    #[serde(default)]
+    pub shell: Option<String>,
+    /// Local-only shell arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Local-only working directory; must exist and be a directory.
+    #[serde(default)]
+    pub cwd: Option<String>,
     #[serde(default = "default_cols")]
     pub cols: u16,
     #[serde(default = "default_rows")]
@@ -230,4 +264,85 @@ pub struct ExecResult {
     pub encoding: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_session_params_default_to_utf8_pty_and_allow_no_host() {
+        let params: SessionOpenParams = serde_json::from_value(serde_json::json!({
+            "kind": "local",
+            "shell": "powershell.exe",
+            "args": ["-NoLogo"],
+            "cwd": "C:\\work"
+        }))
+        .unwrap();
+        assert_eq!(params.kind, SessionKind::Local);
+        assert!(params.host_id.is_none());
+        assert_eq!(params.shell.as_deref(), Some("powershell.exe"));
+        assert_eq!(params.args, vec!["-NoLogo"]);
+        assert_eq!(params.cwd.as_deref(), Some("C:\\work"));
+        assert_eq!(params.cols, DEFAULT_SESSION_COLS);
+        assert_eq!(params.rows, DEFAULT_SESSION_ROWS);
+        assert_eq!(params.term, DEFAULT_SESSION_TERM);
+        assert!(params.encoding.is_none());
+    }
+
+    #[test]
+    fn ssh_params_default_kind_for_backward_compatibility() {
+        let params: SessionOpenParams = serde_json::from_value(serde_json::json!({
+            "host_id": "host_0193c5e0d4b27f3a8b1c5e9f6a2d4b70"
+        }))
+        .unwrap();
+        assert_eq!(params.kind, SessionKind::Ssh);
+        assert_eq!(
+            params.host_id.unwrap().as_str(),
+            "host_0193c5e0d4b27f3a8b1c5e9f6a2d4b70"
+        );
+        assert!(params.shell.is_none());
+        assert!(params.args.is_empty());
+        assert!(params.cwd.is_none());
+    }
+
+    #[test]
+    fn session_serializes_optional_local_fields_without_nulls() {
+        let session = Session {
+            id: SessionId::new(),
+            kind: SessionKind::Local,
+            host_id: None,
+            host_name: "Local shell".to_owned(),
+            hostname: "localhost".to_owned(),
+            port: 0,
+            username: "tester".to_owned(),
+            shell: Some("/bin/sh".to_owned()),
+            title: "Local shell".to_owned(),
+            status: SessionStatus::Connected,
+            encoding: "utf-8".to_owned(),
+            term: DEFAULT_SESSION_TERM.to_owned(),
+            cols: 80,
+            rows: 24,
+            output_buffer_bytes: DEFAULT_SESSION_OUTPUT_BUFFER_BYTES,
+            output_start_offset: 0,
+            output_end_offset: 0,
+            output_buffered_bytes: 0,
+            output_dropped_bytes: 0,
+            output_seq: 0,
+            reconnect_attempts: 0,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            connected_at: None,
+            disconnected_at: None,
+            closed_at: None,
+            last_error: None,
+            host_key_fingerprint: None,
+            credential_ref: None,
+        };
+        let value = serde_json::to_value(&session).unwrap();
+        assert_eq!(value["kind"], "local");
+        assert!(value.get("host_id").is_none());
+        assert_eq!(value["shell"], "/bin/sh");
+        assert!(value.get("credential_ref").is_none());
+    }
 }

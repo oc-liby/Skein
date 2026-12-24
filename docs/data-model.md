@@ -508,8 +508,8 @@ CREATE TABLE sessions (
 
 | 领域 | 当前 | 后续计划 |
 | --- | --- | --- |
-| 主机 | CRUD、分组、标签、编码/超时/keepalive/重连、SSH 算法偏好、主机密钥策略/pin、`@cert-authority`/`@revoked` 主机证书 CA、credential_ref、network_node_id、ProxyJump 链、SOCKS5/HTTP 代理、JSON 导入/导出 | `@cert-authority` 通过 known_hosts 管理，无独立主机 CA 列；本机 PTY shell 未实现 |
-| 会话/终端 | 运行时输出缓冲在内存；`sessions` 检查点（v7）支持 daemon 重启后按原 ID 重连；`session.status`/`session.resized` 落库 | 会话输出不落盘；本机 PTY shell（portable-pty）未实现 |
+| 主机 | CRUD、分组、标签、编码/超时/keepalive/重连、SSH 算法偏好、主机密钥策略/pin、`@cert-authority`/`@revoked` 主机证书 CA、credential_ref、network_node_id、ProxyJump 链、SOCKS5/HTTP 代理、JSON 导入/导出 | `@cert-authority` 通过 known_hosts 管理，无独立主机 CA 列；本机 PTY 会话不关联主机记录 |
+| 会话/终端 | 运行时输出缓冲在内存；SSH 会话写 `sessions` 检查点（v7）支持 daemon 重启后按原 ID 重连；本机 PTY 会话（`kind=local`）为临时会话、仅存内存；`session.status`/`session.resized` 落库 | 会话输出不落盘；本机 PTY 会话不写检查点、不跨 daemon 重启恢复；本机会话无 `credential_ref`/`host_key_fingerprint` |
 | 凭据 | 元数据表已启用、信封加密保险库、引用存在性校验、单向 CLI 导入 | 轮换/迁移、OS Keychain 桌面端实测 |
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*` | 归档/压缩与哈希链（后续） |

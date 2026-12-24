@@ -1149,7 +1149,9 @@ impl Dispatcher {
                 Some(preview.id.as_str()),
                 AuditOutcome::DryRun,
                 Some(json!({
+                    "kind": preview.kind.as_str(),
                     "host_id": preview.host_id,
+                    "shell": preview.shell,
                     "cols": preview.cols,
                     "rows": preview.rows,
                 })),
@@ -1165,7 +1167,9 @@ impl Dispatcher {
                 Some(session.id.as_str()),
                 AuditOutcome::Success,
                 Some(json!({
+                    "kind": session.kind.as_str(),
                     "host_id": session.host_id,
+                    "shell": session.shell,
                     "cols": session.cols,
                     "rows": session.rows,
                 })),

@@ -17,7 +17,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 
 - Cargo workspace 与模块划分：`types / core / store / ipc / daemon / cli / agent / server / gui`
 - SQLite v7 持久化、校验和迁移器、WAL、主机与分组 CRUD、标签、搜索、乐观锁、SSH 算法/主机密钥/重连/代理/跳板配置，以及 M3 `network_configs`（v6 含故障切换端点）、M4 `services`/`forwards`（目标策略、监听配置、启停意图、状态/错误、版本与引用约束）、M6 `sessions` 会话崩溃恢复检查点
-- 本地 IPC：Unix Domain Socket / Windows Named Pipe，16 字节二进制帧头，HMAC-SHA256 双向认证与版本协商；Windows 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`，Unix/Windows 令牌文件权限/ACL 校验
+- 本地 IPC：Unix Domain Socket / Windows Named Pipe，16 字节二进制帧头，HMAC-SHA256 双向认证与版本协商；Windows 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`，Unix/Windows 令牌文件权限/ACL 校验（Windows 原生已实测管道 SDDL 仅当前用户 SID 与令牌受保护 ACL）
 - 常驻 daemon：单实例锁、私有令牌文件（0600/当前用户 ACL）、优雅关闭、结构化日志、每连接 32 个在途请求上限、排队背压与请求硬超时、120+ 并发请求测试
 - CLI 通过本地 IPC 连接 daemon（绝不直接访问数据库），输出结构化 JSON
 - 凭据保险库：OS Keychain 优先 + 加密文件后备（0600 主密钥）；逐凭据 DEK + XChaCha20-Poly1305 信封加密，AAD 绑定 `credential_ref`/类型；明文不进入 SQLite、日志、事件和响应
@@ -27,23 +27,24 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - 非交互执行：`vela exec` 支持主机或会话目标，结构化退出状态/stdout/stderr/耗时/截断；异步 operation 支持 get/wait/cancel、超时与输出上限
 - SFTP 文件传输：`vela sftp put/get` 支持主机或会话目标、流式分块、`sftp.progress` 事件、可取消 operation、大小上限、SHA-256 完整性校验、限速与基于前缀校验的断点续传
 - 远程 PTY：`vela session open/list/get/read/send/resize/close`；绝对 offset 环形缓冲、多编码流式解码、断线检测与指数退避重连、重连耗尽进入 `failed`；daemon 被强杀重启后按原 `SessionId` 自动重连（不恢复旧 shell 进程/历史输出）
+- 本机 PTY shell：`vela session open --local [--shell PATH] [--cwd DIR] [-- args...]`，由 daemon 以 `portable-pty 0.9.0` 启动本地 shell（Windows 默认 `powershell.exe -NoLogo`，Unix 默认 `$SHELL`/`/bin/sh`），复用 `session.*` 读取/发送/resize/关闭与事件/审计/幂等契约；Windows ConPTY 自动应答 `ESC[6n]`；不写崩溃恢复检查点、不暴露 SSH channel/SFTP、不读取主机凭据
 - 实时事件与重放：`event.replay { after_seq, topics?, limit? }`、可配置保留策略、`vela events --after-seq` 先订阅再回放并按 seq 去重；缺口通过 `resync_required` 显式要求快照回退。`session.output`/`sftp.progress`/`forward.traffic` 为 ephemeral 事件
 - 主机导入/导出：版本化 `vela.hosts` JSON（分组、标签、全部连接参数、`credential_ref`/`proxy_credential_ref`，绝不含秘密），支持过滤、dry-run、`fail|skip|overwrite|rename` 冲突策略、ID/名称映射、跳板环校验与原子事务
 - 设置管理：`settings get/set/list`，强 schema、默认值、敏感项只接受 `credential_ref` 或 `null`、拒绝明文秘密、变更事件与审计、重启持久化
 - 审计与诊断：`audit list/export`（过滤、NDJSON、自动递归脱敏）；`vela diagnose --json` 输出脱敏的版本、daemon、SQLite、凭据后端、事件保留与最近日志摘要
-- 测试：真实自包含 OpenSSH `sshd` 覆盖密码/公钥/Agent、exec、SFTP 二进制/空文件/取消/续传、两跳 ProxyJump、认证 SOCKS5/HTTP 代理、PTY/重连/主机密钥；以及导入导出、设置/审计/诊断、事件重放、并发控制面与凭据无泄漏断言
+- 测试：真实自包含 OpenSSH `sshd` 覆盖密码/公钥/Agent、exec、SFTP 二进制/空文件/取消/续传、两跳 ProxyJump、认证 SOCKS5/HTTP 代理、PTY/重连/主机密钥；Windows 原生本机 PTY 端到端覆盖显式 `cmd.exe`/默认 PowerShell/输入/resize/关闭/事件/审计/幂等与 `exec/sftp` 拒绝；以及导入导出、设置/审计/诊断、事件重放、并发控制面与凭据无泄漏断言
 - 桌面 GUI（阶段四）：Tauri 2 + Vite 8 + React 19 + TypeScript + xterm.js，全部本地打包、不依赖 CDN；构建产物由 `frontendDist`（`crates/vela-gui/frontend/dist`）加载
 - GUI 本地桥接：共享长连接 RPC（只读方法可安全重连重试，写操作仅在带幂等键时重试）、独立事件长连接（订阅 + 游标 `event.replay` 补齐 + 缺口 resync 通知 + 退避重连）、统一错误模型与 daemon 离线提示
 - GUI 页面：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板链、SOCKS5/HTTP 代理、主机密钥/算法/重连、连通性测试、导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（输出订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 上传/下载（演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；虚拟局域网（网卡/路由/服务器角色/节点/对端路径与指标/中继配额/路径事件、连接与自动/仅中继切换、注册令牌/安装命令/从 SSH 部署）；P2P 端口转发（服务与转发 CRUD、启停、状态/路径/连接数/流量/事件）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断
 - GUI 体验：中/英切换、浅色/深色/跟随系统、单实例激活（二次启动显示已有窗口）、关闭到托盘、托盘状态与菜单（状态、显示窗口、启动守护进程、重新连接、开机自启、重置窗口位置、退出）、窗口尺寸/位置/最大化持久化
 - 桌面生命周期（M6）：GUI 检测 daemon/系统服务/可执行文件，离线时提供“启动守护进程”并自动重连；开机自启开关（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）默认以 `--minimized` 进入托盘；提供 systemd user/system、launchd、WinSW 模板与 `install-daemon.sh`/`.ps1`
-- 前端测试：Vitest + Testing Library 共 26 项，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n 与桌面控制 API 错误模型；Rust 全量测试 148 项（32 个测试二进制 + 8 个 doc-test 目标，含真实 sshd/TUN/netns 与 M6 崩溃恢复）
+- 前端测试：Vitest + Testing Library 共 **11 个文件 / 32 项**，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、浅色终端调色板与主题 token 对比度；Rust 在 Windows 10 原生本轮通过 **140 项**可运行测试（`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空；Linux M6 阶段全量 148 项为历史记录，本轮未在 Linux 重跑）
 - 无头 GUI 冒烟（Linux Xvfb + D-Bus）：真实启动 daemon 与 GUI，验证 IPC 连接、CLI 写入后 GUI 实时同步、主机 CRUD 与连通性测试、凭据单向写入且数据库/保险库无明文、真实 `sshd` 终端交互与 resize、SFTP 512 KiB 上传及 SHA-256 校验、事件/审计展示、主题与语言切换、单实例与窗口状态保持
 - **M3 节点身份与准入**：Ed25519 节点密钥、CSR + PoP、Node CA 与 Admin CA 分离、证书签发/续期/吊销；一次性短期注册令牌（SHA-256 哈希存储、原子消费、恒定时间比较、统一错误）；自建服务器由 `vela-server init` 生成 CA/证书/票据密钥
 - **M3 协调服务器**：`vela-server` 的 `signaling_only` / `signaling_and_relay` 角色；QUIC 优先 + TLS/TCP 回退；注册后强制 mTLS；地址交换、`cone|unknown` 启发式 NAT 标注、能力/版本 `[1,1]` 协商、短期 Ed25519 中继票据、离线检测、吊销通知、独立 Admin CA 管理面
 - **M3 中继与端到端加密**：节点主动出站连接中继，验签/配对后透明字节转发；节点间内层 TLS 1.3 mTLS（中继不可见明文，集成测试抓取密文断言）；每节点带宽/并发/时长/字节配额、连接限流、allow/deny、认证失败封禁；Prometheus `/metrics`、`/livez`、`/readyz` 与优雅排水
 - **M3 节点运行时与路径状态**：候选地址收集与交换、同端口 UDP mux 打洞 + QUIC 直连、直连失败自动回退中继、中继→直连滞回升级、地址变化重协商、信令重连与证书续期；RTT/抖动/丢包/吞吐、直连地址、NAT、中继会话/配额、MTU/metric 状态
-- **M3 虚拟网卡**：`VirtualInterface` 抽象；Linux TUN `/dev/net/tun` 真实测试（仅安装 `/32` 地址与虚拟网段路由，MTU/metric，退出清理，默认路由不变）；Windows Wintun `wintun.dll` + PowerShell 与 macOS utun `com.apple.net.utun_control` + `ifconfig`/`route` 代码路径通过交叉编译（未实机）；单活动网络
+- **M3 虚拟网卡**：`VirtualInterface` 抽象；Linux TUN `/dev/net/tun` 真实测试（仅安装 `/32` 地址与虚拟网段路由，MTU/metric，退出清理，默认路由不变）；Windows Wintun 0.14.1 已打包/加载、路由冲突检查单测通过，非管理员下 `WintunCreateAdapter` 返回 error 5，真实网卡/IP/路由/清理需管理员并已纳入 `scripts/verify-windows-admin.ps1`（待运行回填、未验证）；macOS utun 代码路径通过交叉检查（未实机）；单活动网络
 - **M3 实时事件与 CLI**：`network.node.state`、`network.path.changed` 持久化事件；`vela network status|connect|disconnect|token create`、`vela node list|enroll|deploy|install-command|revoke`、`vela vip list`；`network.connect`/`node.deploy` 异步 operation（wait/cancel）、`network.token.create` 禁止 batch、令牌/私钥不落 daemon 数据库/审计
 - **M3 SSH 虚拟 IP 与部署入口**：SSH connect 时 `network_node_id` 解析为节点当前虚拟 IP；`vela node deploy` 经已知 SSH 主机（复用 M2 exec/SFTP）上传 Agent、校验 SHA-256、0600 临时令牌 enroll 后删除、支持 `systemd-user`/`systemd-system`/`user-process`/`files-only`；`install-command` 生成 Linux/macOS/Windows 正规安装命令，服务单元不含令牌
 - **M3 集成测试**：真实 Linux TUN 内核 ICMP 往返、双节点直连不经中继、强制中继/密文抓取、中继→直连升级、路径事件、身份/续期/吊销/Admin 隔离、配额/限流/健康指标、真实 `sshd` 部署/取消/审计/无令牌残留、CLI 端到端与秘密卫生；M3 交付时全 workspace 116 项 Rust 测试通过（M4 后为 119 项）
@@ -61,12 +62,11 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M6 崩溃/重启恢复**：SQLite v7 `sessions` 检查点；`m6_recovery.rs` 真实 kill `vela-daemon` 后验证未完成 operation 标记 `interrupted`、活动会话按原 ID 重连并可继续输入、关闭会话不复活、锁/套接字清理；M4 集成测试验证 daemon 重启后网络 auto-connect 与活动转发自动恢复
 - **M6 主机证书 CA**：`vela-core::ssh` 自实现 known_hosts 解析，支持 `@cert-authority`/`@revoked`、主机证书类型/主体/有效期/签名/critical options 校验，保留 `strict`/`accept_new`/`insecure` 与 pin 语义；新增 3 项单元测试
 - **M6 桌面与系统服务**：`vela-gui` 探测/启动 daemon、托盘状态、开机自启；`deploy/systemd/*`、`deploy/launchd/*`、`deploy/windows/vela-daemon-service.xml`；脚本支持安装/卸载/状态/幂等与临时 unit 目录验证
-- **M6 打包发布**：Tauri bundle 正式配置（Linux deb/rpm、Windows NSIS/MSI + WebView2 引导 + Wintun 安装、macOS dmg/pkg + LaunchAgent）；Linux `.deb`/`.tar.gz` 已实际构建、安装、验证；Windows/macOS 打包与签名/公证脚本及 `.github/workflows/release.yml` 已提供
+- **M6 打包发布**：Tauri bundle 正式配置（Linux deb/rpm、Windows NSIS/MSI + WebView2 引导 + Wintun 安装、macOS dmg/pkg + LaunchAgent）；Linux `.deb`/`.tar.gz` 与 Windows NSIS/便携 zip 已实际构建、安装/运行验证；Windows MSI 已构建并验证载荷提取（`perMachine` 实际安装、WinSW 服务、Wintun 实网卡由 `scripts/verify-windows-admin.ps1` 覆盖，待管理员运行回填）；Windows 产物未签名（Authenticode 需证书）；macOS 打包与签名/公证脚本及 `.github/workflows/release.yml` 已提供
 - **M6 更新与供应链**：`vela.update.v1` 签署清单、Ed25519 校验器（`scripts/verify-update.py`）、SHA-256/校验和、默认关闭自动安装、无官方服务器、回滚文档；Wintun 下载固定 ZIP/DLL SHA-256
 
 尚未实现（已在里程碑中明确，不表述为已完成）：
 
-- 本机 PTY shell（当前为远程 PTY；技术选型中的 `portable-pty` 本机 shell 尚未实现）
 - 凭据轮换/DEK 轮换/跨机加密迁移
 - 远端 SFTP 目录浏览（当前 GUI 通过路径输入完成上传/下载；远端目录浏览器留待后续增强）
 - OS Keychain 的真实桌面环境端到端验证（无头环境使用加密文件后备并已验证）
@@ -77,11 +77,11 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - Docker / Kubernetes 实机验证：资产已交付并静态校验，但本开发环境无 Docker/K8s 运行时，未实际拉起集群验收
 - 本机 `cargo audit` 结果：CI 已配置；本机受 crates.io 镜像 502/504 与 GitHub 下载超时限制未完成（见 `docs/operations/benchmarks.md`）
 - 真实 Wi-Fi/蜂窝切换与 QUIC 连接迁移未在物理网卡验证；NAT 类型为 `cone|unknown` 启发式，真实对称 NAT 探测待后续
-- Windows Wintun 与 macOS utun 仅交叉编译通过，未在实机运行；远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）
-- Windows/macOS 的真实桌面托盘、命名管道运行时 ACL、Wintun/utun、NSIS/MSI/dmg/pkg 安装、Developer ID/Authenticode 签名与公证尚未在本机验收（脚本/模板/CI 已提供，必须在对应原生环境验证后才能标为“已实测”）
+- Windows Wintun 真实网卡/IP/路由/清理与 WinSW 服务生命周期、MSI `perMachine` 实际安装需管理员权限，已提供 `scripts/verify-windows-admin.ps1`，当前会话 `IsAdmin=False` 未运行、保持未验证，待主人以管理员身份运行后回填；macOS utun 未实机；远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）
+- Windows 10 原生（非管理员）已实测：构建/测试（140 项可运行 Rust + 32 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`；仍未实测：真实 Wintun 转发、WinSW 服务、MSI `perMachine`、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
 - 本机 Linux 只实际构建并验证了 deb/tar.gz；RPM/AppImage 的配置与 CI 入口已提供，但本机无 `rpmbuild`/`appimagetool`，未实际产出
 - 自动更新仅交付方案、签署清单与本地验证器；默认关闭、没有官方更新源，自动下载/安装 UI 未启用
-- 进程崩溃后的会话恢复只重建 SSH/PTY 连接，不恢复远端 shell 进程与历史输出
+- 进程崩溃后的会话恢复只重建 SSH/PTY 连接，不恢复远端 shell 进程与历史输出；本机 PTY 会话不写检查点、不跨 daemon 重启恢复
 
 ## 快速开始
 
@@ -142,6 +142,14 @@ $VELA session open host_<id> --cols 120 --rows 36
 $VELA session send ses_<id> --data "printf 'hello\n'\n"
 $VELA session read ses_<id> --max-bytes 65536
 $VELA session resize ses_<id> --cols 140 --rows 40
+
+# 本机 PTY shell（无需主机；Windows 默认 PowerShell，Unix 默认 $SHELL 或 /bin/sh）
+$VELA session open --local --cols 120 --rows 36
+$VELA session send ses_<id> --data "echo local-ok\n"
+$VELA session read ses_<id> --max-bytes 65536
+$VELA session resize ses_<id> --cols 140 --rows 40
+$VELA session close ses_<id>
+
 $VELA events --topic "host.*"
 $VELA events --after-seq 120 --limit 50
 
@@ -163,7 +171,7 @@ $VELA diagnose --json
 VELA_DATA_DIR=/tmp/vela-demo ./target/debug/vela-gui
 ```
 
-GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例而不是打开第二个窗口。当前 GUI 使用路径输入完成 SFTP 操作（无远端目录浏览器），导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
+GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例而不是打开第二个窗口。会话页支持 SSH 主机与本机终端切换（本机 shell 由 daemon 运行账户执行并显示权限提示）；浅色主题使用完整浅色侧边栏/表面/状态色/终端调色板，深色与跟随系统保持不变。当前 GUI 使用路径输入完成 SFTP 操作（无远端目录浏览器），导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
 
 桌面生命周期、系统服务与打包说明见 `docs/installation.md`、`docs/release-process.md`；CLI/AI 用法见 `docs/cli-ai-guide.md`；崩溃恢复与验收记录见 `docs/operations/m6-acceptance.md`。
 

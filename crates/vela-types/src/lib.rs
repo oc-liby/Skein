@@ -71,9 +71,9 @@ pub use rpc::{
     Response, ResponseMeta, VersionInfo,
 };
 pub use session::{
-    ExecResult, ExecStartParams, Session, SessionIdParams, SessionList, SessionOpenParams,
-    SessionReadParams, SessionReadResult, SessionResizeParams, SessionSendParams,
-    SessionSendResult, SessionStatus,
+    ExecResult, ExecStartParams, Session, SessionIdParams, SessionKind, SessionList,
+    SessionOpenParams, SessionReadParams, SessionReadResult, SessionResizeParams,
+    SessionSendParams, SessionSendResult, SessionStatus,
 };
 pub use settings::{SettingItem, SettingsGetParams, SettingsList, SettingsSetParams};
 pub use sftp::{

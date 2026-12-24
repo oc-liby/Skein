@@ -11,7 +11,7 @@
 3. **P2P 转发负责服务/端口互通**：`forward` / `service` / `local_port` 命名空间只把本机端口映射到虚拟局域网内节点的服务端口，复用已有连通性，不重复打洞、不重复中继、不创建虚拟网卡或默认路由。
 4. **服务器由用户提供**：客户端不内置任何官方协调/中继服务器地址；用户手动填写协调服务器地址，以及可选的中继服务器地址。后续若增加官方服务器，只能是独立可选能力，不改变当前配置模型与协议。
 
-> 当前状态（M4）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows/macOS 虚拟网卡与转发引擎为代码路径/交叉编译验证。客户端仍不内置任何官方服务器。
+> 当前状态（M4）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载与路由冲突检查已实测（非管理员下创建网卡返回 error 5，真实网卡/IP/路由/清理需管理员，已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填），macOS utun 与 Windows 转发引擎仍为代码路径/交叉检查。客户端仍不内置任何官方服务器。
 
 ## 2. 资源命名空间
 
@@ -177,7 +177,7 @@ vela network direct-mode auto|relay-only
 - 生成注册令牌/安装命令：`vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）与 `vela node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
 - 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
 - 从已知 SSH 主机部署：`vela node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
-- 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS/MSI 与 macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
+- 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS currentUser 已构建并实测安装/覆盖升级/卸载，MSI 已构建并验证载荷提取，`perMachine` 实际安装、WinSW 服务与真实 Wintun 网卡已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填；macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
 - AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
 - Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
 
@@ -191,7 +191,7 @@ vela network direct-mode auto|relay-only
 
 | 平台 | 虚拟网卡 | 权限/路由 | 验证状态与备注 |
 | --- | --- | --- | --- |
-| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；非管理员下 `WintunCreateAdapter` 返回 error 5，**真实网卡/IP/路由/清理需管理员，未实机** |
+| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；非管理员下 `WintunCreateAdapter` 返回 error 5，**真实网卡/IP/路由/清理需管理员，已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填，当前未验证** |
 | Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变 |
 | macOS | utun | 需要管理员授权（未来可评估 Network Extension） | 代码路径已实现（`com.apple.net.utun_control` + `ifconfig`/`route`），`x86_64-apple-darwin` 交叉检查通过；**未在 macOS 实机运行** |
 
@@ -208,7 +208,7 @@ vela network direct-mode auto|relay-only
 - 目标策略拒绝：目标不在虚拟网段、被 `denied_cidrs/denied_ports` 命中、或未命中 `allowed_cidrs/allowed_ports` 时返回 `permission_denied`（退出码 4），`details.reason` 为稳定原因码，并写失败审计。
 - 运行中更新：修改绑定端口、协议、关联服务或目标/限制时，先停止旧监听、尝试绑定新配置；失败时回滚并恢复旧监听，数据库保持旧定义。运行状态启停不推进配置 `revision`。
 - 异常退出/重启：daemon 关闭时主动停止全部转发监听；进程异常退出由内核释放套接字。重启后 `enabled=true` 的转发在 daemon 启动与虚拟局域网重连后由 250ms 对账循环自动恢复；`enabled` 与最近状态/错误持久化在 SQLite，运行中流量不落盘。
-- 卸载/退出：停止节点运行时、删除虚拟网段路由、关闭虚拟网卡、释放节点会话；Linux TUN 退出清理已由集成测试验证；Windows/macOS 清理路径仅交叉编译。
+- 卸载/退出：停止节点运行时、删除虚拟网段路由、关闭虚拟网卡、释放节点会话；Linux TUN 退出清理已由集成测试验证；Windows Wintun 清理路径已实现但需管理员实机验证（已纳入 `scripts/verify-windows-admin.ps1`，当前未验证）；macOS 清理路径仅交叉检查。
 
 ## 8. 交付状态与后续里程碑
 
@@ -217,10 +217,10 @@ vela network direct-mode auto|relay-only
 | `network/node/virtual_ip/forward/service` 类型与资源命名 | 已定型 | M0 |
 | Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
 | 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过 | M3 |
-| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡/路由未实机（需管理员）；macOS 代码路径通过交叉编译、未实机 | M3 |
+| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡/路由需管理员（`scripts/verify-windows-admin.ps1`，待回填、未验证）；macOS 代码路径通过交叉检查、未实机 | M3 |
 | CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
 | 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
 | GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |
-| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已完成 NSIS/GUI/Named Pipe/agent-server `--no-tun` 实机验证（`docs/operations/windows-acceptance.md`）；Wintun 真实网卡/路由与 WinSW 服务、macOS 原生运行待管理员/原生环境 | M6 实机验证 |
+| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已完成 NSIS/GUI/Named Pipe/令牌 ACL/本机 PTY/agent-server `--no-tun` 实机验证（`docs/operations/windows-acceptance.md`）；Wintun 真实网卡/路由与 WinSW 服务、MSI `perMachine` 待管理员运行 `scripts/verify-windows-admin.ps1` 后回填；macOS 原生运行待原生环境 | M6 实机验证 |

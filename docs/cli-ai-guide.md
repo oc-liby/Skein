@@ -178,7 +178,20 @@ vela --json session send "$ses" --data "uname -a\n"
 vela --json session read "$ses" --offset 0 --max-bytes 65536
 vela --json session resize "$ses" --cols 160 --rows 44
 vela --json session close "$ses"
+
+# 本机 PTY shell（无需 host_id；Windows 默认 powershell.exe -NoLogo，Unix 默认 $SHELL 或 /bin/sh）
+local_ses=$(vela --json session open --local --cols 120 --rows 36 | jq -r .result.id)
+vela --json session list
+vela --json session send "$local_ses" --data "echo local-ok\n"
+vela --json session read "$local_ses" --offset 0 --max-bytes 65536
+vela --json session resize "$local_ses" --cols 160 --rows 44
+vela --json session close "$local_ses"
+
+# 指定本机 shell、已存在工作目录与 shell 参数（参数放在 `--` 后）
+vela --json session open --local --shell cmd.exe --cwd C:\work -- /C "echo local-ok"
 ```
+
+本机会话 `kind=local`、`host_id` 为空、`shell` 记录实际 shell，不暴露主机凭据（`credential_ref` 为空），不写 `sessions` 崩溃恢复检查点；以 daemon 运行账户权限执行，管理员/系统服务 daemon 会继承高权限。`session send` 的换行按平台约定：Windows ConPTY 通常用 `\r\n`，Unix PTY 用 `\n`。本机会话不支持 `exec --session` 与 `sftp --session`（返回 `invalid_request`）。
 
 ### 8.3 非交互命令
 
@@ -188,6 +201,7 @@ vela --json exec --session "$ses" --command "df -h /"
 ```
 
 返回 `exit_status`、`signal`、`stdout`、`stderr`、`duration_ms`、`truncated`、`route` 等字段。
+`--session` 目标必须是 `kind=ssh` 的已连接会话；本机 PTY 会话请直接在 shell 内执行命令，不要传给 `exec`/`sftp`。
 
 ### 8.4 SFTP
 
@@ -252,4 +266,4 @@ python3 scripts/backup-data.py backup --data-dir <dir> --output backup.tar.gz
 5. **事件**：长任务订阅具体 topic；处理 `resync_required` 时重新拉取权威快照；输出流按 `offset` 断点读取。
 6. **危险操作**：非回环绑定、覆盖导入、删除、设备/转发变更先 `--dry-run`，再结合 `--json` 的 `details`/审计确认。
 7. **不要**依赖 GUI 点击、屏幕坐标、本地 SQLite 文件或未声明的内部路径。
-8. **平台**：Linux 已验证；Windows/macOS CLI 逻辑与编译/单测覆盖存在，但原生桌面与 TUN 需在对应平台验收。
+8. **平台**：Linux 已验证；Windows 原生非管理员范围已实测 CLI/会话（含本机 PTY）/GUI/NSIS/命名管道 ACL，真实 Wintun、WinSW 服务与 MSI `perMachine` 已纳入 `scripts\verify-windows-admin.ps1`，待管理员运行后回填；macOS 尚未原生验证。

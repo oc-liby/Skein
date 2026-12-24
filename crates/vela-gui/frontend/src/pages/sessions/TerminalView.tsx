@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { Terminal } from "@xterm/xterm";
 import { errorMessage } from "../../api/client";
 import { daemonApi } from "../../api/daemon";
 import type { Session } from "../../api/types";
@@ -8,35 +8,7 @@ import { useI18n } from "../../i18n";
 import { sessionOutputHub } from "../../state/sessionOutputHub";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { SessionOutputTracker } from "../../utils/sessionOutput";
-
-function terminalTheme(theme: "light" | "dark"): ITheme {
-  const dark = theme === "dark";
-  return {
-    background: dark ? "#071019" : "#fbfdff",
-    foreground: dark ? "#dbeaf4" : "#16232e",
-    cursor: dark ? "#35d6c4" : "#0b8075",
-    cursorAccent: dark ? "#071019" : "#fbfdff",
-    selectionBackground: dark
-      ? "rgba(53, 214, 196, 0.28)"
-      : "rgba(11, 128, 117, 0.18)",
-    black: dark ? "#0b1722" : "#1d2935",
-    red: dark ? "#ff7e7e" : "#c0392b",
-    green: dark ? "#5ee2a0" : "#1f8a4c",
-    yellow: dark ? "#f3b562" : "#a55e08",
-    blue: dark ? "#66aefc" : "#2563eb",
-    magenta: dark ? "#b59cff" : "#7c3aed",
-    cyan: dark ? "#35d6c4" : "#0b8075",
-    white: dark ? "#d7e6f2" : "#4c6072",
-    brightBlack: dark ? "#4f6679" : "#7b8fa0",
-    brightRed: dark ? "#ff9a9a" : "#d65a4a",
-    brightGreen: dark ? "#8af0bb" : "#34a865",
-    brightYellow: dark ? "#ffd08a" : "#c57a17",
-    brightBlue: dark ? "#95c4ff" : "#3b82f6",
-    brightMagenta: dark ? "#cbb8ff" : "#8b5cf6",
-    brightCyan: dark ? "#72e8db" : "#12a594",
-    brightWhite: dark ? "#f5fbff" : "#10202d",
-  };
-}
+import { terminalTheme } from "../../utils/terminalTheme";
 
 export function TerminalView({
   session,

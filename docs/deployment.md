@@ -375,5 +375,5 @@ deploy/scripts/load-test.sh   > /tmp/vela-load.json
 - **管理面 TLS 热替换**：`admin-server` 证书轮换需要重启管理监听；数据面协调/中继 TLS 可热替换。
 - **OTLP**：仅支持 OTLP/HTTP JSON，不支持 gRPC；HTTPS 需自备 CA 文件。
 - **cargo audit**：CI 已集成 `cargo audit`；本次本地环境因 crates.io 镜像（rsproxy）返回 502/504 且 GitHub Release 下载超时，未能在本机完成真实 advisory 扫描（详见 `docs/operations/benchmarks.md` 的“未验证项”）。
-- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测，但本阶段未在真实 Windows/macOS 桌面或集群上验证服务器多实例故障切换。
+- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测；Windows 10 原生非管理员已验证 `vela-server init/run`、健康/指标/令牌、`vela-agent` 入网与 daemon `--no-tun` 双节点直连（`docs/operations/windows-acceptance.md`），但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。
 - **大规模/真实公网带宽基准**：本地 loopback 小样本结果不代表生产容量；请在目标硬件与网络环境用 `load-test.sh` 重新测量。

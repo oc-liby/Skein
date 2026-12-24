@@ -62,7 +62,8 @@
 
 - GUI 与 CLI 只经本地 IPC 操作 daemon；不直接访问数据库；
 - 托盘退出/关闭到托盘、单实例锁、窗口状态校验；一键启动 daemon 不提升权限、不执行任意 shell；
-- 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；
+- 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；Windows HKCU Run 写入/移除已在原生环境实测；
+- 本机 PTY shell 仅在已认证本地 IPC 下通过 `session.open kind=local` 创建，以 daemon 当前 OS 账户权限运行，不经过 SSH、不读取主机凭据（`credential_ref` 为空）；GUI 对话框与文档明确提示：管理员/`LocalSystem` daemon 会让本机 shell 继承高权限；
 - 更新清单版本化（`vela.update.v1`），要求 Ed25519 签名；资产按 SHA-256/大小校验；默认不启用自动安装、无官方服务器、不静默安装；
 - 发布流水线：`cargo fmt/clippy/test`、前端 typecheck/test/build、SBOM（CycloneDX 1.5）、第三方许可证清单、`cargo audit` CI、校验和与可选签名；
 - 安装包与包内文档不包含签名私钥或明文凭据；Wintun 下载脚本固定官方 ZIP 与 DLL 的 SHA-256。
@@ -73,6 +74,7 @@
 | --- | --- | --- |
 | 本机其他用户连接 daemon | Unix 0700/0600、token HMAC；Windows 显式 DACL + 拒绝远程客户端 | 拥有当前用户会话/调试权限的攻击者可访问进程内存（OS 层问题） |
 | 恶意本地程序读取秘密 | 秘密只在 daemon 内存短暂出现；IPC 只传引用；不写 SQLite/日志/事件 | 内存转储/root 权限不在本产品防护范围 |
+| 本机 shell 权限继承 | 本机 PTY 由 daemon OS 身份启动、不接触主机凭据、仅经认证 IPC 开放；普通用户态 daemon 仅具当前用户权限 | 以管理员或 `LocalSystem` 服务运行 daemon 时，本机 shell 同样高权限 |
 | 中间人攻击 SSH | known_hosts/pin/CA + `strict` 默认推荐 | 用户显式选 `insecure` 会降级 |
 | 中继窃听/篡改 | 节点间内层 TLS 1.3 mTLS + 证书身份绑定 | 流量分析（长度/时序）无法完全消除 |
 | 未授权节点入网 | 一次性短期令牌 + CSR/PoP + CA 签发 + 吊销 + mTLS | 令牌在安装命令中短暂出现，需按秘密处理 |
@@ -89,13 +91,14 @@
 | 原实现直接拒绝所有 SSH 主机证书 | M6 已实现 `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验，并补单测 |
 | 原实现 daemon 重启后会话丢失 | M6 新增 SQLite v7 `sessions` 检查点与启动恢复；修复“启动后新会话被错误二次恢复”竞态，并加真实崩溃测试 |
 | GUI 离线时只能手动重连 | M6 增加 daemon/服务检测、一键启动、自动重连、托盘状态；自启仅写当前用户配置 |
-| 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows/macOS 打包脚本/CI 模板 |
+| 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows NSIS/便携 zip 实际构建并验证安装/覆盖升级/卸载，MSI 实际构建并验证载荷提取（`perMachine` 实际安装、WinSW 服务与 Wintun 实网卡由 `scripts/verify-windows-admin.ps1` 待管理员运行后回填）；macOS 打包脚本/CI 模板 |
+| 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
 | 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
 
-1. Windows 原生已验证命名管道 DACL（仅当前用户）、令牌 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期与 `vela-agent`/`vela-server`/daemon `--no-tun` 运行；仍未验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导安装、跨用户拒绝访问（需多用户/管理员）与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
+1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell 与 `vela-agent`/`vela-server`/daemon `--no-tun` 运行；仍未验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人提权后回填）、WebView2 引导安装、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
 3. 真实 OS Keychain 桌面环境端到端验证（无头环境使用加密文件后备）；
 4. 凭据/DEK 轮换、跨机加密迁移；
@@ -104,7 +107,7 @@
 7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；
 8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；
 9. 目标端 `127.0.0.1` 服务代理（当前目标服务需监听 VIP 或受控 `0.0.0.0`）；
-10. 本机 PTY shell（`portable-pty`）与远程 SFTP 目录浏览器。
+10. 远程 SFTP 目录浏览器（本机 PTY shell 已补齐并在 Windows 原生实测；Linux/macOS 共享 Unix `openpty` 路径未原生运行）。
 
 ## 6. 发布前检查清单
 
@@ -115,7 +118,7 @@
 - [ ] `python3 scripts/generate-supply-chain.py --check`
 - [ ] CI `cargo audit` 通过（或记录有依据的忽略项）
 - [ ] Linux `.deb`/`.tar.gz` 构建、安装、启动冒烟与 `SHA256SUMS` 校验
-- [ ] Windows/macOS 在对应原生 Runner 构建；可选签名/公证；无证书时产物明确标注未签名
+- [ ] Windows 原生已完成（非管理员范围，140 项可运行 Rust + 32 项前端测试）；macOS 在对应原生 Runner 构建；可选签名/公证；无证书时产物明确标注未签名
 - [ ] 更新清单经 Ed25519 签名，发布目录 `SHA256SUMS` 经校验；无私钥进入产物
 - [ ] 未把未验证平台写入“已实测”
 - [ ] 变更未引入明文秘密/日志泄漏；新增字段经过脱敏检查

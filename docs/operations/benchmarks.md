@@ -147,4 +147,4 @@ PROFILE=debug deploy/scripts/load-test.sh
 
    并同时用 Prometheus 记录 `vela_relay_bytes_forwarded_total`、`vela_relay_active_sessions`、`vela_coordination_request_duration_seconds` 与 CPU/带宽上限。
 4. **跨区域共享状态**：SQLite 共享仅验证了同机多实例（单文件、多连接）。跨主机/多区域需引入外部 `WeakState` 适配器后再做故障与延迟测试。
-5. **真实桌面（Windows/macOS）**：CI 配置了跨平台编译与单测，但本环境无法执行对应运行时验证。
+5. **真实桌面（Windows/macOS）**：以上为 Linux M6 压测记录；Windows 10 原生非管理员范围后续已完成构建/测试、NSIS/GUI、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 验收（见 `docs/operations/windows-acceptance.md`），真实 Wintun 转发/网卡与 WinSW/MSI 管理员项待 `scripts\verify-windows-admin.ps1` 回填；macOS 未原生运行；本轮未在 Windows/macOS 重新做 release 大流量基准。

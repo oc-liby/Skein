@@ -20,7 +20,7 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 - 服务端使用显式仅当前用户 SID 的 DACL，并启用 `PIPE_REJECT_REMOTE_CLIENTS` 与 `first_pipe_instance(true)`；首个及后续管道实例均使用该安全属性。
 - 每个连接完成后预先创建下一个管道实例；客户端使用 `ClientOptions::new().open(name)` 连接。
 - 共享令牌 + HMAC 握手始终生效。
-- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；真实 Windows 运行时 ACL 与其他用户拒绝访问测试、CI 三平台矩阵仍属 M1 收尾项。
+- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE（`docs/operations/windows-acceptance.md`）。跨用户拒绝访问自动化测试、数据库文件 ACL 与 CI 三平台矩阵仍属后续项。
 
 ### 1.3 数据目录与端点解析
 
@@ -299,13 +299,13 @@ selected_protocol_version_be16
 | `credential.import` | `CredentialImportParams { kind,label,secret }` | `CredentialMetadata` | 不支持 | 支持（只预览元数据） | 秘密单向写入；响应/事件/日志/SQLite 无明文；禁止出现在 batch |
 | `credential.update` | `{id,label}` | `CredentialMetadata` | 支持 | 支持 | 仅更新标签 |
 | `credential.delete` | `{id}` | `DeleteResult` | 支持 | 支持 | 仍被主机引用时返回 `conflict` + `details.references` |
-| `session.open` | `SessionOpenParams` | `Session` | 支持 | 支持（返回 `created` 预览） | 同步连接并打开远程 PTY/shell |
+| `session.open` | `SessionOpenParams { kind?, host_id?, shell?, args?, cwd?, cols, rows, term, encoding?, output_buffer_bytes, pixel_width?, pixel_height? }` | `Session` | 支持 | 支持（返回 `created` 预览，不建连/不启动进程） | `kind=ssh`（默认）需 `host_id` 并同步连接打开远程 PTY；`kind=local` 由 daemon 启动本机 PTY shell（`host_id` 必须省略，`shell/args/cwd` 仅本地允许）；本机会话不写 `sessions` 检查点 |
 | `session.list` | `{}` | `SessionList` | 不支持 | 忽略 | 活动/重连/失败会话快照 |
 | `session.get` | `{id}` | `Session` | 不支持 | 忽略 | 不存在返回 `not_found` |
 | `session.read` | `SessionReadParams { id,offset?,max_bytes? }` | `SessionReadResult` | 不支持 | 忽略 | 从环形缓冲按字节 offset 读取并解码；offset 过期返回 `conflict` |
 | `session.send` | `{id,data}` | `SessionSendResult` | 不支持 | 支持（校验编码不发送） | 严格编码后写入 PTY；审计只记字节数 |
-| `session.resize` | `{id,cols,rows,pixel_width?,pixel_height?}` | `Session` | 支持 | 支持 | 发送 SSH window-change 并返回快照 |
-| `session.close` | `{id}` | `Session` | 支持 | 支持（返回当前快照） | 关闭 shell/连接、发 `session.status` 并移除活动会话 |
+| `session.resize` | `{id,cols,rows,pixel_width?,pixel_height?}` | `Session` | 支持 | 支持 | SSH 发送 window-change；本机 PTY 调用 ConPTY/PTY resize；返回快照并发布 `session.resized` |
+| `session.close` | `{id}` | `Session` | 支持 | 支持（返回当前快照） | 关闭 SSH shell/连接或终止本机 shell 进程、发 `session.status` 并移除活动会话 |
 | `exec.start` | `ExecStartParams` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`ExecPreview`） | 主机或会话目标异步执行；支持超时/取消/共享 2 MiB 输出上限 |
 | `sftp.put` | `SftpPutParams { host_id?/session_id?, local_path, remote_path, max_bytes?, chunk_size_bytes?, verify?, resume?, overwrite?, rate_limit_bps? }` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`SftpTransferPreview`） | 流式上传；分块、限速、大小上限、校验、断点续传、取消、进度事件 |
 | `sftp.get` | `SftpGetParams { host_id?/session_id?, remote_path, local_path, max_bytes?, chunk_size_bytes?, verify?, resume?, overwrite?, rate_limit_bps? }` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`SftpTransferPreview`） | 流式下载；能力同 `sftp.put` |

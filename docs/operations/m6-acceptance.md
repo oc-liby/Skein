@@ -123,13 +123,13 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 ## 9. 未验证/未交付项（诚实声明）
 
-1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证；仍未验证：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
+1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证（本轮 140 项可运行 Rust + 32 项前端测试）；仍未验证：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人提权运行后回填）、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
 2. macOS 原生 dmg/pkg、LaunchAgent、utun、Developer ID 签名与 notarization 未实机（仅脚本/模板与 YAML 校验）；
 3. `cargo audit` 本机未完成真实扫描（CI 已配置；受镜像/网络限制）；
 4. Docker/K8s 部署资产未在真实运行时拉起；
 5. 跨主机外部共享状态适配器（Redis/etcd）未实现；共享 SQLite 仅单机/共享卷范围；
 6. OS Keychain 后端未在真实桌面端到端验证（使用加密文件后备实测）；
-7. 本机 PTY shell（portable-pty）、凭据/DEK 轮换、远端 SFTP 目录浏览、目标端 `127.0.0.1` 代理未实现；
+7. 凭据/DEK 轮换、远端 SFTP 目录浏览、目标端 `127.0.0.1` 代理未实现（本机 PTY shell 已补齐并在 Windows 原生实测；Linux/macOS 共享 Unix `openpty` 路径未原生运行）；
 8. RPM 与 AppImage 未在本机实际产出（配置/模板存在，缺少 rpmbuild/appimagetool）；
 9. 自动更新只交付签署清单与验证器，自动下载/安装 UI 未启用；
 10. 真实物理网络切换、对称 NAT 精确探测、Wi-Fi/蜂窝 QUIC 迁移未验证。

@@ -1063,7 +1063,7 @@ pub struct SessionArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SessionCommand {
-    /// Connect to a host and open a remote PTY shell.
+    /// Open a remote SSH PTY shell or a daemon-local PTY shell.
     Open(SessionOpenArgs),
     /// List active and reconnecting sessions.
     #[command(alias = "ls")]
@@ -1075,16 +1075,30 @@ pub enum SessionCommand {
     Read(SessionReadArgs),
     /// Send terminal input to a session.
     Send(SessionSendArgs),
-    /// Resize a remote PTY.
+    /// Resize a session PTY.
     Resize(SessionResizeArgs),
-    /// Close a session and its SSH connection.
+    /// Close a session and terminate its shell/connection.
     #[command(alias = "rm")]
     Close { id: String },
 }
 
 #[derive(Debug, Args)]
 pub struct SessionOpenArgs {
-    pub host_id: String,
+    /// SSH host ID. Omit when opening a local shell with `--local`.
+    #[arg(required_unless_present = "local", conflicts_with = "local")]
+    pub host_id: Option<String>,
+    /// Open a PTY shell on the daemon host instead of connecting over SSH.
+    #[arg(long)]
+    pub local: bool,
+    /// Local only: shell executable (default: powershell.exe on Windows, $SHELL or /bin/sh elsewhere).
+    #[arg(long, requires = "local")]
+    pub shell: Option<String>,
+    /// Local only: existing working directory for the shell.
+    #[arg(long, requires = "local")]
+    pub cwd: Option<String>,
+    /// Local only: arguments passed to the shell; place after `--`.
+    #[arg(last = true, requires = "local")]
+    pub args: Vec<String>,
     #[arg(long, default_value_t = 80)]
     pub cols: u16,
     #[arg(long, default_value_t = 24)]

@@ -6,15 +6,15 @@
 - **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
 - **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
 
-> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证，真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装与 Authenticode 签名仍未验证（需管理员权限或证书）；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含 140 项可运行 Rust 测试、本机 PTY shell 与 32 项前端测试），真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装仍未验证（已纳入 `scripts\verify-windows-admin.ps1`，待主人以管理员身份运行后回填）；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
 
 ## 1. 产品定位
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs` | 终端交互针对远程 PTY（`russh`）；本机 PTY shell 未实现，见第 9 节 |
+| 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
 | 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；托盘菜单点击与 macOS 待原生验收 |
-| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试/NSIS 生命周期/GUI/命名管道 ACL/agent-server 运行已实测；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名未验证（需管理员/证书）；macOS 原生安装、签名、公证未验证 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（140 项可运行 Rust）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/agent-server 运行已实测；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（`scripts\verify-windows-admin.ps1` 待管理员运行）、Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
 | 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 
@@ -39,7 +39,7 @@
 | --- | --- | --- | --- |
 | 已打开 SSH 会话列表 | 已实现并验证 | `session.list`/`session.get`，CLI `vela session list`，GUI 会话页与 `SessionsPage`；`m2_ssh.rs` 验证多会话与关闭 | 会话记录持久化为检查点（SQLite v7），daemon 重启后自动重连同一 ID |
 | 多标签、多主机、多会话 | 已实现并验证 | GUI `SessionsPage` 使用 `role=tablist/tab`、每会话独立 xterm.js 视图与输出 hub；CLI 支持并发多会话；测试 `m2_ssh.rs` 打开多个会话并分别读输出 | xterm.js 的可访问性/屏幕阅读器体验未做真实辅助技术验收 |
-| 交互式终端 PTY | 已实现并验证 | `russh` 远程 PTY（`open_pty_channel`）、xterm.js、resize、编码、环形缓冲；测试 `pty_sessions_events_resize_encoding_ring_and_exec_on_session` | 本机 PTY shell（`portable-pty`）未实现；当前“PTY”指远程 SSH PTY，见第 9 节 |
+| 交互式终端 PTY | 已实现并验证 | `russh` 远程 PTY（`open_pty_channel`）与 `portable-pty` 本机 PTY（`SessionKind::Local`）；xterm.js、resize、编码、环形缓冲、`session.*` 事件、审计/幂等；测试 `pty_sessions_events_resize_encoding_ring_and_exec_on_session` 与 `m2_local_pty.rs` | 本机 PTY 会话不写 `sessions` 崩溃恢复检查点；本机 shell 继承 daemon OS 权限；Windows 原生实测，Linux/macOS 共享 Unix `openpty` 路径未原生实测 |
 | 非交互执行命令 | 已实现并验证 | `exec.start` operation，`ExecResult`（退出码/信号/stdout/stderr/耗时/截断），支持 host 或 session 目标、超时、取消、2 MiB 输出上限；CLI `vela exec`；测试 `m2_ssh.rs` | 不从 stdin 流式喂入远程命令；命令参数按 CLI 规则拼接 |
 | 读取会话输出 | 已实现并验证 | `session.read` 绝对字节 offset、`next_offset`/`oldest_offset`/`latest_offset`/`truncated`；环形缓冲与多编码边界；CLI/GUI | 输出不落盘；daemon 崩溃后历史输出不恢复，仅恢复会话连接 |
 | 向会话发送输入 | 已实现并验证 | `session.send`，`MAX_SESSION_INPUT_BYTES` 限制、编码转换、actor 队列背压；CLI/GUI | 非连接状态返回明确错误 |
@@ -174,11 +174,11 @@
 | 本地 CLI 独立 bin，共享 core | 已实现 | `crates/vela-cli` 产出 `vela`；无 SQLite 直连 | 无 |
 | 目标机 Agent Rust 编译各平台 | 已实现并验证（Linux；Windows 原生 `--no-tun`） | `crates/vela-agent`；`.github/workflows/ci.yml` Windows/macOS 编译与单测；Windows 原生运行 `--no-tun` 已实测 | Windows TUN 模式需管理员；macOS 原生运行未验证 |
 | SSH：优先 russh | 已实现并验证 | `russh 0.66.2` + `russh-sftp 4.0`；真实 OpenSSH 集成测试 | 无 |
-| 终端：portable-pty | **未实现（明确偏差）** | 远程 SSH PTY 已由 `russh` 完整实现；`portable-pty` 本机 PTY shell 未实现（Cargo.lock 中未引入该依赖） | 原因：产品主链路是远程 SSH 终端；本机 shell 涉及本地进程 PTY/权限/会话模型扩展，留作后续；若需求将 `portable-pty` 视为强制本机功能，该项需补做 |
+| 终端：portable-pty | **已实现并验证（Windows 原生；Linux/macOS 共享 Unix 代码路径未原生实测）** | 依赖 `portable-pty 0.9.0`（`Cargo.toml`/`Cargo.lock`）；`crates/vela-types/src/session.rs` 新增 `SessionKind::{Ssh,Local}`、`host_id: Option<HostId>`、`shell/args/cwd`；`crates/vela-daemon/src/sessions.rs` 实现 `open_local`/本机 actor（ConPTY `ESC[6n` 应答、输出环形缓冲、20ms/16KiB 事件、输入/resize/关闭/自然退出）；CLI `--local [--shell] [--cwd] [-- args...]` 与 GUI 打开会话对话框/会话页；测试 `crates/vela-cli/tests/m2_local_pty.rs` 3 项（Windows 原生通过：显式 `cmd.exe`、默认 PowerShell、输入/resize/退出、审计/幂等/事件、参数校验与 `exec/sftp` 拒绝）、`vela-types` 3 项与 `vela-daemon` 3 项单测 | 本机 shell 以 daemon 运行账户权限执行，不经过 SSH、不读取主机凭据；不写 `sessions` 检查点，不跨 daemon 重启恢复；`exec --session`/`sftp --session` 对本地 shell 返回 `invalid_request`；Linux/macOS 尚未在原生环境运行本轮改动 |
 | CLI：clap + serde_json | 已实现 | `clap 4.6`、`serde_json 1.0` | 无 |
 | 存储：SQLite/rusqlite + serde | 已实现 | `rusqlite 0.44` bundled、WAL、校验和迁移 v1–v7、serde JSON 字段；`vela-store` | 无 |
 | 本地 IPC：Unix Socket / Windows Named Pipe | 已实现并验证 | `vela-ipc`；Unix socket 路径长度/权限/陈旧清理；Windows Named Pipe 当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；Windows 原生运行时验证 daemon 管道仅当前用户 DACL（SDDL `D:(A;;0x12019f;;;S-1-5-21-...-1001)`）与令牌文件受保护 ACL | 数据库文件 ACL 仍依赖用户数据目录 ACL，未额外校验 |
-| 虚拟网卡：Wintun / Linux/macOS TUN/TAP | 已实现（Linux 实测；Windows Wintun 打包/加载与路由检查已实测，真实网卡未验证） | `vela-network/src/tun/{linux,windows,macos}.rs`；Linux `/dev/net/tun` 真实测试；Windows 动态加载 Wintun 0.14.1、官方哈希与包内路径修正、路由冲突检查修复与单测；macOS utun；不修改默认路由 | Windows 真实 Wintun 适配器/IP/路由/清理需管理员权限，未实机（非管理员下 `WintunCreateAdapter` 返回 error 5）；macOS utun 未实机 |
+| 虚拟网卡：Wintun / Linux/macOS TUN/TAP | 已实现（Linux 实测；Windows Wintun 打包/加载与路由检查已实测，真实网卡未验证） | `vela-network/src/tun/{linux,windows,macos}.rs`；Linux `/dev/net/tun` 真实测试；Windows 动态加载 Wintun 0.14.1、官方哈希与包内路径修正、路由冲突检查修复与单测；macOS utun；不修改默认路由 | Windows 真实 Wintun 适配器/IP/路由/清理需管理员权限，已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填，当前未验证（非管理员下 `WintunCreateAdapter` 返回 error 5）；macOS utun 未实机 |
 | P2P/中继优先复用成熟实现，core 统一管理 | 设计取舍已落地，验证受限 | 研究参考 `Gullix` 与 `ligolo-ng`（`docs/reference-projects.md`）；为避免协议/虚拟网卡/配额/中继边界不匹配，在 `vela-network` 中实现统一协议与数据面，由 `vela-core`/daemon 管理 | 未直接嵌入 Gullix/ligolo-ng；不是“从零重复造轮子”的细节原因见参考项目文档；若要求强制复用第三方运行时，需要重新评估协议与许可证 |
 
 ## 10. 输出要求
@@ -200,16 +200,17 @@
 1. **SSH 主机证书 CA 信任**：原先显式返回 `host_certificate_unsupported`；现支持 `@cert-authority`/`@revoked`、通配符/hashed 主机、证书主体/有效期/签名校验，保持 `strict`/`accept_new`/`insecure` 与 pin 语义。
 2. **daemon 崩溃/重启恢复**：新增 SQLite v7 `sessions` 检查点（不含输出和秘密）；daemon 启动时对启动时存在的检查点按原 `SessionId` 重连，正常关闭/失败/关闭会话时清理检查点；`m6_recovery.rs` 真实 kill 进程验证；修复优雅关闭误清除 `auto_connect`，M4 真实双节点测试验证 daemon 重启后网络/路由与活动转发自动恢复。
 3. **桌面生命周期**：GUI 检测 daemon/系统服务并提供一键启动；开机自启（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）与托盘状态/菜单同步；`--minimized` 托盘启动；Windows 原生实测窗口/托盘窗口/关闭到托盘/单实例/`--minimized`/HKCU 自启。
-4. **系统服务与打包**：systemd user/system、launchd、WinSW 模板；daemon 安装/卸载/状态脚本；Tauri bundle 配置；Linux deb/tar.gz 实际构建；Windows NSIS/便携 zip 实际构建并验证 currentUser 安装/覆盖升级/卸载，MSI 实际构建并验证 `msiexec /a` 载荷提取（`perMachine` 实际安装需管理员）；Windows/macOS 打包与签名/公证模板；发布/校验和/SBOM 流水线。
+4. **系统服务与打包**：systemd user/system、launchd、WinSW 模板；daemon 安装/卸载/状态脚本；Tauri bundle 配置；Linux deb/tar.gz 实际构建；Windows NSIS/便携 zip 实际构建并验证 currentUser 安装/覆盖升级/卸载，MSI 实际构建并验证 `msiexec /a` 载荷提取（`perMachine` 实际安装、WinSW 服务生命周期与 Wintun 实网卡已纳入 `scripts\verify-windows-admin.ps1`，待管理员运行后回填，当前未验证）；Windows/macOS 打包与签名/公证模板；发布/校验和/SBOM 流水线。
 5. **更新与发布安全**：默认关闭、无官方服务器；`vela.update.v1` 清单、Ed25519 签名校验、SHA-256、用户确认/回滚策略；`bundle.createUpdaterArtifacts=false`。
 6. **文档与验收**：安装/CLI-AI/备份恢复/故障排查/安全审查/更新/发布/M6 验收文档与逐条追踪表。
+7. **本机 PTY shell（portable-pty）**：已补齐 `SessionKind::Local`、CLI/GUI/daemon 全链路与 Windows 原生实测；详见第 9 节 `终端：portable-pty` 行。
+8. **浅色主题配色**：`tokens.css` 改为完整浅色系（含浅色侧边栏、状态色、边框与阴影 token），`app.css` 去除硬编码深色值，终端浅色调色板抽为 `terminalTheme.ts`；前端 32 项测试含 token 对比度与调色板回归，`typecheck`/`build` 通过。
 
 仍未补齐或明确受限：
 
-- **本机 PTY shell（portable-pty）**：远程 PTY 已完成；本机 shell 未实现（见第 9 节）。原因：需新增本地进程 PTY 会话类型、权限/沙箱策略、跨平台 shell 与 GUI 本机标签语义；不阻塞远程 SSH 主链路。
 - **凭据/DEK 轮换与跨机加密迁移**：保险库已有逐凭据 DEK 与 OS keychain/文件后备，但自动轮换、跨机迁移未实现。
 - **远端 SFTP 目录浏览**：上传/下载、续传、校验完成；目录浏览仍是后续增强。
 - **目标端 `127.0.0.1` 服务代理**：目标服务需监听 VIP 或受控 `0.0.0.0`；显式白名单代理未实现。
 - **外部共享状态适配器**：多实例共享基于共享 SQLite；Redis/etcd 等跨主机适配器未实现。
-- **Docker/K8s 实机验证、macOS 原生桌面/TUN/服务、Windows 真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名、`cargo audit` 本机扫描**：资产/配置/CI 已交付；Windows 原生已完成项见 `docs/operations/windows-acceptance.md`，仍受当前非管理员/无签名证书环境限制，不能声称已全部实机通过。
+- **Docker/K8s 实机验证、macOS 原生桌面/TUN/服务、Windows 真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名、`cargo audit` 本机扫描**：资产/配置/CI 已交付；Windows 原生已完成项见 `docs/operations/windows-acceptance.md`，三项管理员阻塞项由 `scripts\verify-windows-admin.ps1` 覆盖但当前 `IsAdmin=False` 未运行，仍保持未验证，不能声称已全部实机通过。
 - **自动安装更新器**：已交付签名清单、验证器与策略；默认不启用自动下载/安装，也不内置官方更新服务器，用户通过所选渠道分发安装包。

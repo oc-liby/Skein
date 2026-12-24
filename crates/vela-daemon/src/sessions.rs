@@ -1,12 +1,15 @@
-//! Runtime SSH session manager: remote PTY, bounded output replay, event
-//! streaming, disconnect detection, and exponential reconnection.
+//! Runtime session manager: remote SSH PTY and daemon-local PTY shells, bounded
+//! output replay, event streaming, disconnect detection, and reconnect.
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use russh::client::Msg;
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
 use serde_json::json;
@@ -22,9 +25,9 @@ use vela_core::ring_buffer::RingBuffer;
 use vela_core::ssh::{SshConnection, SshEngine};
 use vela_store::{SqliteStore, StoredSession};
 use vela_types::{
-    ErrorCode, EventEnvelope, EventId, Host, Session, SessionId, SessionList, SessionOpenParams,
-    SessionReadParams, SessionReadResult, SessionResizeParams, SessionSendParams,
-    SessionSendResult, SessionStatus, VelaError, VelaResult,
+    ErrorCode, EventEnvelope, EventId, Host, Session, SessionId, SessionKind, SessionList,
+    SessionOpenParams, SessionReadParams, SessionReadResult, SessionResizeParams,
+    SessionSendParams, SessionSendResult, SessionStatus, VelaError, VelaResult,
     events::topics,
     version::{
         DEFAULT_SESSION_READ_BYTES, MAX_SESSION_COLS, MAX_SESSION_INPUT_BYTES,
@@ -41,6 +44,11 @@ const MAX_OUTPUT_EVENTS_PER_FLUSH: usize = 4;
 const MAX_PENDING_OUTPUT_BYTES: usize = 256 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_EXIT_GRACE: Duration = Duration::from_millis(500);
+const MAX_LOCAL_SHELL_LEN: usize = 1024;
+const MAX_LOCAL_ARGS: usize = 64;
+const MAX_LOCAL_ARG_LEN: usize = 4096;
+const MAX_LOCAL_CWD_LEN: usize = 4096;
 
 pub struct SessionManager {
     engine: Arc<SshEngine>,
@@ -114,7 +122,14 @@ impl SessionManager {
                 "daemon is shutting down and cannot open new sessions",
             ));
         }
-        let (host, encoding) = self.open_context(&params)?;
+        if restored.is_none() && params.kind == SessionKind::Local {
+            return self.open_local(params).await;
+        }
+        let OpenContext::Ssh { host, encoding } = self.open_context(&params)? else {
+            return Err(VelaError::internal(
+                "local shell sessions cannot be restored from SSH checkpoints",
+            ));
+        };
         let now = Utc::now();
         let id = restored
             .as_ref()
@@ -134,11 +149,13 @@ impl SessionManager {
         if restoring {
             let reconnecting = Session {
                 id: id.clone(),
-                host_id: host.id.clone(),
+                kind: SessionKind::Ssh,
+                host_id: Some(host.id.clone()),
                 host_name: host.name.clone(),
                 hostname: host.hostname.clone(),
                 port: host.port,
                 username: host.username.clone(),
+                shell: None,
                 title: host.name.clone(),
                 status: SessionStatus::Reconnecting,
                 encoding: encoding.as_str().to_owned(),
@@ -176,11 +193,13 @@ impl SessionManager {
                 if restoring {
                     let failed = Session {
                         id: id.clone(),
-                        host_id: host.id.clone(),
+                        kind: SessionKind::Ssh,
+                        host_id: Some(host.id.clone()),
                         host_name: host.name.clone(),
                         hostname: host.hostname.clone(),
                         port: host.port,
                         username: host.username.clone(),
+                        shell: None,
                         title: host.name.clone(),
                         status: SessionStatus::Failed,
                         encoding: encoding.as_str().to_owned(),
@@ -242,11 +261,13 @@ impl SessionManager {
         let connected_at = Utc::now();
         let snapshot = Session {
             id: id.clone(),
-            host_id: host.id.clone(),
+            kind: SessionKind::Ssh,
+            host_id: Some(host.id.clone()),
             host_name: host.name.clone(),
             hostname: host.hostname.clone(),
             port: host.port,
             username: host.username.clone(),
+            shell: None,
             title: host.name.clone(),
             status: SessionStatus::Connected,
             encoding: encoding.as_str().to_owned(),
@@ -296,7 +317,7 @@ impl SessionManager {
 
         let core = ActorCore {
             id: id.clone(),
-            host,
+            host: *host,
             spec: encoding,
             snapshot: snapshot.clone(),
             ring,
@@ -331,13 +352,120 @@ impl SessionManager {
         Ok(snapshot)
     }
 
+    async fn open_local(&self, params: SessionOpenParams) -> VelaResult<Session> {
+        validate_open_params(&params)?;
+        let context = local_context(&params)?;
+        let id = SessionId::new();
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: params.rows,
+                cols: params.cols,
+                pixel_width: pty_dimension(params.pixel_width),
+                pixel_height: pty_dimension(params.pixel_height),
+            })
+            .map_err(|error| {
+                VelaError::unavailable(format!("failed to allocate local PTY: {error}"))
+            })?;
+        let mut command = CommandBuilder::new(&context.shell);
+        command.args(&context.args);
+        command.env("TERM", &params.term);
+        if let Some(cwd) = &context.cwd {
+            command.cwd(cwd);
+        }
+        let mut child = pair.slave.spawn_command(command).map_err(|error| {
+            VelaError::unavailable(format!(
+                "failed to start local shell {}: {error}",
+                context.shell
+            ))
+        })?;
+        drop(pair.slave);
+        let reader = match pair.master.try_clone_reader() {
+            Ok(reader) => reader,
+            Err(error) => {
+                let _ = child.kill();
+                return Err(VelaError::unavailable(format!(
+                    "failed to read local PTY: {error}"
+                )));
+            }
+        };
+        let writer = match pair.master.take_writer() {
+            Ok(writer) => writer,
+            Err(error) => {
+                let _ = child.kill();
+                return Err(VelaError::unavailable(format!(
+                    "failed to write local PTY: {error}"
+                )));
+            }
+        };
+        let (output_tx, output_rx) = mpsc::channel::<Vec<u8>>(64);
+        let reader_id = id.clone();
+        let reader_thread = std::thread::Builder::new()
+            .name(format!("vela-local-pty-{reader_id}"))
+            .spawn(move || read_local_pty(reader, output_tx));
+        if let Err(error) = reader_thread {
+            let _ = child.kill();
+            return Err(VelaError::unavailable(format!(
+                "failed to start local PTY reader: {error}"
+            )));
+        }
+
+        let connected_at = Utc::now();
+        let snapshot = local_session_snapshot(
+            id.clone(),
+            &params,
+            &context,
+            SessionStatus::Connected,
+            connected_at,
+        );
+        let snapshot = Arc::new(RwLock::new(snapshot));
+        let ring = Arc::new(Mutex::new(RingBuffer::new(
+            params.output_buffer_bytes as usize,
+        )));
+        let (commands, command_rx) = mpsc::channel(64);
+        let managed = Arc::new(ManagedSession {
+            snapshot: snapshot.clone(),
+            ring: ring.clone(),
+            commands: Some(commands),
+        });
+        if let Err(error) = self.insert_managed(id.clone(), managed) {
+            let _ = child.kill();
+            return Err(error);
+        }
+
+        let core = LocalActorCore {
+            id: id.clone(),
+            spec: context.encoding,
+            snapshot: snapshot.clone(),
+            ring,
+            events: self.events.clone(),
+            repository: self.repository.clone(),
+            output_seq: 0,
+            decoder: StreamDecoder::new(context.encoding),
+            pending_output: Vec::new(),
+            pending_offset: 0,
+            pending_gap: 0,
+        };
+        let master = pair.master;
+        tokio::spawn(async move {
+            run_local_actor(core, command_rx, output_rx, child, master, writer).await;
+        });
+
+        let snapshot = read_snapshot(&snapshot)?;
+        emit_status_event(&self.repository, &self.events, &snapshot, None, "opened");
+        Ok(snapshot)
+    }
+
     pub async fn restore_checkpoints(&self, checkpoints: Vec<StoredSession>) {
         for checkpoint in checkpoints {
             if self.closing.load(Ordering::Acquire) {
                 break;
             }
             let params = SessionOpenParams {
-                host_id: checkpoint.host_id.clone(),
+                kind: SessionKind::Ssh,
+                host_id: Some(checkpoint.host_id.clone()),
+                shell: None,
+                args: Vec::new(),
+                cwd: None,
                 cols: checkpoint.cols,
                 rows: checkpoint.rows,
                 term: checkpoint.term.clone(),
@@ -349,7 +477,7 @@ impl SessionManager {
             match self.open_internal(params, Some(checkpoint.clone())).await {
                 Ok(session) => tracing::info!(
                     session_id = %session.id,
-                    host_id = %session.host_id,
+                    host_id = %checkpoint.host_id,
                     "restored SSH session after daemon restart"
                 ),
                 Err(error) => tracing::warn!(
@@ -363,37 +491,47 @@ impl SessionManager {
     }
 
     pub fn preview_open(&self, params: SessionOpenParams) -> VelaResult<Session> {
-        let (host, encoding) = self.open_context(&params)?;
         let now = Utc::now();
-        Ok(Session {
-            id: SessionId::new(),
-            host_id: host.id,
-            host_name: host.name.clone(),
-            hostname: host.hostname,
-            port: host.port,
-            username: host.username,
-            title: host.name,
-            status: SessionStatus::Created,
-            encoding: encoding.as_str().to_owned(),
-            term: params.term,
-            cols: params.cols,
-            rows: params.rows,
-            output_buffer_bytes: params.output_buffer_bytes,
-            output_start_offset: 0,
-            output_end_offset: 0,
-            output_buffered_bytes: 0,
-            output_dropped_bytes: 0,
-            output_seq: 0,
-            reconnect_attempts: 0,
-            created_at: now,
-            updated_at: now,
-            connected_at: None,
-            disconnected_at: None,
-            closed_at: None,
-            last_error: None,
-            host_key_fingerprint: None,
-            credential_ref: host.credential_ref,
-        })
+        match self.open_context(&params)? {
+            OpenContext::Ssh { host, encoding } => Ok(Session {
+                id: SessionId::new(),
+                kind: SessionKind::Ssh,
+                host_id: Some(host.id),
+                host_name: host.name.clone(),
+                hostname: host.hostname,
+                port: host.port,
+                username: host.username,
+                shell: None,
+                title: host.name,
+                status: SessionStatus::Created,
+                encoding: encoding.as_str().to_owned(),
+                term: params.term,
+                cols: params.cols,
+                rows: params.rows,
+                output_buffer_bytes: params.output_buffer_bytes,
+                output_start_offset: 0,
+                output_end_offset: 0,
+                output_buffered_bytes: 0,
+                output_dropped_bytes: 0,
+                output_seq: 0,
+                reconnect_attempts: 0,
+                created_at: now,
+                updated_at: now,
+                connected_at: None,
+                disconnected_at: None,
+                closed_at: None,
+                last_error: None,
+                host_key_fingerprint: None,
+                credential_ref: host.credential_ref,
+            }),
+            OpenContext::Local(context) => Ok(local_session_snapshot(
+                SessionId::new(),
+                &params,
+                &context,
+                SessionStatus::Created,
+                now,
+            )),
+        }
     }
 
     pub fn preview_send(&self, params: &SessionSendParams) -> VelaResult<SessionSendResult> {
@@ -441,30 +579,26 @@ impl SessionManager {
         Ok(snapshot)
     }
 
-    fn open_context(&self, params: &SessionOpenParams) -> VelaResult<(Host, EncodingSpec)> {
-        validate_terminal_size(params.cols, params.rows)?;
-        if params.term.is_empty()
-            || params.term.len() > 64
-            || params.term.chars().any(char::is_control)
-        {
-            return Err(VelaError::validation(
-                "term must be 1-64 printable characters",
-            ));
+    fn open_context(&self, params: &SessionOpenParams) -> VelaResult<OpenContext> {
+        validate_open_params(params)?;
+        match params.kind {
+            SessionKind::Ssh => {
+                let host_id = params
+                    .host_id
+                    .as_ref()
+                    .ok_or_else(|| VelaError::validation("SSH sessions require host_id"))?;
+                let host = self.hosts.get_host(host_id)?;
+                let encoding = match &params.encoding {
+                    Some(raw) => EncodingSpec::parse(raw)?,
+                    None => EncodingSpec::parse(&host.encoding)?,
+                };
+                Ok(OpenContext::Ssh {
+                    host: Box::new(host),
+                    encoding,
+                })
+            }
+            SessionKind::Local => Ok(OpenContext::Local(local_context(params)?)),
         }
-        if !(MIN_SESSION_OUTPUT_BUFFER_BYTES..=MAX_SESSION_OUTPUT_BUFFER_BYTES)
-            .contains(&params.output_buffer_bytes)
-        {
-            return Err(VelaError::validation(format!(
-                "output_buffer_bytes must be between {MIN_SESSION_OUTPUT_BUFFER_BYTES} and {MAX_SESSION_OUTPUT_BUFFER_BYTES}"
-            )));
-        }
-
-        let host = self.hosts.get_host(&params.host_id)?;
-        let encoding = match &params.encoding {
-            Some(raw) => EncodingSpec::parse(raw)?,
-            None => EncodingSpec::parse(&host.encoding)?,
-        };
-        Ok((host, encoding))
     }
 
     pub fn list(&self) -> VelaResult<SessionList> {
@@ -655,6 +789,9 @@ impl SessionManager {
                 snapshot.status.as_str()
             )));
         }
+        if snapshot.kind == SessionKind::Local {
+            return Err(local_channel_unsupported());
+        }
         let (reply_tx, reply_rx) = oneshot::channel();
         send_command(
             managed.commands.as_ref(),
@@ -679,6 +816,9 @@ impl SessionManager {
                 snapshot.id,
                 snapshot.status.as_str()
             )));
+        }
+        if snapshot.kind == SessionKind::Local {
+            return Err(local_channel_unsupported());
         }
         let (reply_tx, reply_rx) = oneshot::channel();
         send_command(
@@ -751,13 +891,15 @@ fn mark_closed_snapshot(snapshot: &RwLock<Session>, reason: &str) -> VelaResult<
     let mut guard = snapshot
         .write()
         .map_err(|_| VelaError::internal("session snapshot lock poisoned"))?;
-    let now = Utc::now();
-    guard.status = SessionStatus::Closed;
-    guard.closed_at = Some(now);
-    guard.disconnected_at.get_or_insert(now);
-    guard.updated_at = now;
-    if guard.last_error.is_none() && reason == "actor_stopped" {
-        guard.last_error = Some("session actor stopped".to_owned());
+    if guard.status != SessionStatus::Closed {
+        let now = Utc::now();
+        guard.status = SessionStatus::Closed;
+        guard.closed_at.get_or_insert(now);
+        guard.disconnected_at.get_or_insert(now);
+        guard.updated_at = now;
+        if guard.last_error.is_none() && reason == "actor_stopped" {
+            guard.last_error = Some("session actor stopped".to_owned());
+        }
     }
     Ok(guard.clone())
 }
@@ -779,6 +921,275 @@ fn read_snapshot(snapshot: &RwLock<Session>) -> VelaResult<Session> {
         .read()
         .map(|guard| guard.clone())
         .map_err(|_| VelaError::internal("session snapshot lock poisoned"))
+}
+
+enum OpenContext {
+    Ssh {
+        host: Box<Host>,
+        encoding: EncodingSpec,
+    },
+    Local(LocalContext),
+}
+
+#[derive(Debug)]
+struct LocalContext {
+    shell: String,
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+    encoding: EncodingSpec,
+    username: String,
+}
+
+fn validate_open_params(params: &SessionOpenParams) -> VelaResult<()> {
+    if params.kind == SessionKind::Ssh
+        && (params.shell.is_some() || !params.args.is_empty() || params.cwd.is_some())
+    {
+        return Err(VelaError::validation(
+            "shell, args, and cwd are only supported for local sessions",
+        ));
+    }
+    validate_terminal_size(params.cols, params.rows)?;
+    if params.term.is_empty() || params.term.len() > 64 || params.term.chars().any(char::is_control)
+    {
+        return Err(VelaError::validation(
+            "term must be 1-64 printable characters",
+        ));
+    }
+    if !(MIN_SESSION_OUTPUT_BUFFER_BYTES..=MAX_SESSION_OUTPUT_BUFFER_BYTES)
+        .contains(&params.output_buffer_bytes)
+    {
+        return Err(VelaError::validation(format!(
+            "output_buffer_bytes must be between {MIN_SESSION_OUTPUT_BUFFER_BYTES} and {MAX_SESSION_OUTPUT_BUFFER_BYTES}"
+        )));
+    }
+    Ok(())
+}
+
+fn local_context(params: &SessionOpenParams) -> VelaResult<LocalContext> {
+    if params.host_id.is_some() {
+        return Err(VelaError::validation(
+            "local sessions must not specify host_id",
+        ));
+    }
+    if params.args.len() > MAX_LOCAL_ARGS {
+        return Err(VelaError::validation(format!(
+            "local shell accepts at most {MAX_LOCAL_ARGS} arguments"
+        )));
+    }
+    for (index, arg) in params.args.iter().enumerate() {
+        if arg.len() > MAX_LOCAL_ARG_LEN {
+            return Err(VelaError::validation(format!(
+                "local shell argument {} exceeds {MAX_LOCAL_ARG_LEN} bytes",
+                index + 1
+            )));
+        }
+        if arg.contains('\0') {
+            return Err(VelaError::validation(format!(
+                "local shell argument {} must not contain NUL",
+                index + 1
+            )));
+        }
+    }
+    let (shell, mut args) = match &params.shell {
+        Some(shell) => {
+            validate_local_shell(shell)?;
+            (shell.clone(), Vec::new())
+        }
+        None => local_default_shell(),
+    };
+    args.extend(params.args.iter().cloned());
+    let cwd = match &params.cwd {
+        Some(raw) => {
+            if raw.trim().is_empty()
+                || raw.len() > MAX_LOCAL_CWD_LEN
+                || raw.chars().any(char::is_control)
+            {
+                return Err(VelaError::validation(format!(
+                    "cwd must be 1-{MAX_LOCAL_CWD_LEN} printable characters"
+                )));
+            }
+            let path = PathBuf::from(raw);
+            let metadata = std::fs::metadata(&path).map_err(|error| {
+                VelaError::validation(format!("cwd {} is not accessible: {error}", path.display()))
+            })?;
+            if !metadata.is_dir() {
+                return Err(VelaError::validation(format!(
+                    "cwd {} must be a directory",
+                    path.display()
+                )));
+            }
+            Some(path)
+        }
+        None => None,
+    };
+    let encoding = match &params.encoding {
+        Some(raw) => EncodingSpec::parse(raw)?,
+        None => EncodingSpec::Utf8,
+    };
+    Ok(LocalContext {
+        shell,
+        args,
+        cwd,
+        encoding,
+        username: local_username(),
+    })
+}
+
+fn validate_local_shell(shell: &str) -> VelaResult<()> {
+    if shell.trim().is_empty()
+        || shell.len() > MAX_LOCAL_SHELL_LEN
+        || shell.chars().any(char::is_control)
+    {
+        return Err(VelaError::validation(format!(
+            "shell must be 1-{MAX_LOCAL_SHELL_LEN} printable characters"
+        )));
+    }
+    Ok(())
+}
+
+fn local_default_shell() -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        ("powershell.exe".to_owned(), vec!["-NoLogo".to_owned()])
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|value| validate_local_shell(value).is_ok())
+            .unwrap_or_else(|| "/bin/sh".to_owned());
+        (shell, Vec::new())
+    }
+}
+
+fn local_username() -> String {
+    #[cfg(windows)]
+    let candidates = ["USERNAME", "USER"];
+    #[cfg(not(windows))]
+    let candidates = ["USER", "LOGNAME"];
+    candidates
+        .iter()
+        .find_map(|key| {
+            std::env::var(key)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_else(|| "local".to_owned())
+}
+
+fn local_session_snapshot(
+    id: SessionId,
+    params: &SessionOpenParams,
+    context: &LocalContext,
+    status: SessionStatus,
+    now: DateTime<Utc>,
+) -> Session {
+    Session {
+        id,
+        kind: SessionKind::Local,
+        host_id: None,
+        host_name: "Local shell".to_owned(),
+        hostname: "localhost".to_owned(),
+        port: 0,
+        username: context.username.clone(),
+        shell: Some(context.shell.clone()),
+        title: "Local shell".to_owned(),
+        status,
+        encoding: context.encoding.as_str().to_owned(),
+        term: params.term.clone(),
+        cols: params.cols,
+        rows: params.rows,
+        output_buffer_bytes: params.output_buffer_bytes,
+        output_start_offset: 0,
+        output_end_offset: 0,
+        output_buffered_bytes: 0,
+        output_dropped_bytes: 0,
+        output_seq: 0,
+        reconnect_attempts: 0,
+        created_at: now,
+        updated_at: now,
+        connected_at: (status == SessionStatus::Connected).then_some(now),
+        disconnected_at: None,
+        closed_at: None,
+        last_error: None,
+        host_key_fingerprint: None,
+        credential_ref: None,
+    }
+}
+
+fn pty_dimension(value: u32) -> u16 {
+    value.min(u32::from(u16::MAX)) as u16
+}
+
+fn local_channel_unsupported() -> VelaError {
+    VelaError::invalid_request("local shell sessions do not support SSH channels or SFTP")
+}
+
+fn read_local_pty(mut reader: Box<dyn Read + Send>, output: mpsc::Sender<Vec<u8>>) {
+    let mut buffer = [0_u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                if output.blocking_send(buffer[..count].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
+struct OutputFilter {
+    #[cfg(windows)]
+    tail: Vec<u8>,
+}
+
+impl OutputFilter {
+    fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            tail: Vec::new(),
+        }
+    }
+
+    #[cfg(windows)]
+    fn process(&mut self, data: &[u8]) -> (Vec<u8>, usize) {
+        const NEEDLE: &[u8] = b"\x1b[6n";
+        let mut combined = std::mem::take(&mut self.tail);
+        combined.extend_from_slice(data);
+        let mut clean = Vec::with_capacity(combined.len());
+        let mut cursor = 0;
+        let mut replies = 0;
+        while let Some(relative) = combined[cursor..]
+            .windows(NEEDLE.len())
+            .position(|window| window == NEEDLE)
+        {
+            let start = cursor + relative;
+            clean.extend_from_slice(&combined[cursor..start]);
+            cursor = start + NEEDLE.len();
+            replies += 1;
+        }
+        let remainder = &combined[cursor..];
+        let mut held = 0;
+        for length in (1..NEEDLE.len()).rev() {
+            if remainder.ends_with(&NEEDLE[..length]) {
+                held = length;
+                break;
+            }
+        }
+        clean.extend_from_slice(&remainder[..remainder.len() - held]);
+        if held > 0 {
+            self.tail = remainder[remainder.len() - held..].to_vec();
+        }
+        (clean, replies)
+    }
+
+    #[cfg(not(windows))]
+    fn process(&mut self, data: &[u8]) -> (Vec<u8>, usize) {
+        (data.to_vec(), 0)
+    }
 }
 
 struct ActorCore {
@@ -1040,6 +1451,342 @@ impl ActorCore {
             snapshot.output_dropped_bytes = stats.dropped_bytes;
         }
     }
+}
+
+struct LocalActorCore {
+    id: SessionId,
+    spec: EncodingSpec,
+    snapshot: Arc<RwLock<Session>>,
+    ring: Arc<Mutex<RingBuffer>>,
+    events: EventBus,
+    repository: Arc<dyn OperationRepository>,
+    output_seq: u64,
+    decoder: StreamDecoder,
+    pending_output: Vec<u8>,
+    pending_offset: u64,
+    pending_gap: u64,
+}
+
+impl LocalActorCore {
+    fn snapshot(&self) -> VelaResult<Session> {
+        read_snapshot(&self.snapshot)
+    }
+
+    fn update_snapshot(&self, update: impl FnOnce(&mut Session)) -> VelaResult<Session> {
+        let mut guard = self
+            .snapshot
+            .write()
+            .map_err(|_| VelaError::internal("session snapshot lock poisoned"))?;
+        update(&mut guard);
+        guard.updated_at = Utc::now();
+        Ok(guard.clone())
+    }
+
+    fn emit_status(&self, snapshot: &Session, previous: SessionStatus, reason: &str) {
+        emit_status_event(
+            &self.repository,
+            &self.events,
+            snapshot,
+            Some(previous),
+            reason,
+        );
+    }
+
+    fn mark_closed(&mut self, reason: &str) -> VelaResult<Session> {
+        let previous = self.snapshot()?.status;
+        let now = Utc::now();
+        let snapshot = self.update_snapshot(|session| {
+            session.status = SessionStatus::Closed;
+            session.closed_at = Some(now);
+            session.disconnected_at.get_or_insert(now);
+        })?;
+        self.emit_status(&snapshot, previous, reason);
+        Ok(snapshot)
+    }
+
+    fn mark_failed(&mut self, reason: &str) -> VelaResult<Session> {
+        let previous = self.snapshot()?.status;
+        let now = Utc::now();
+        let snapshot = self.update_snapshot(|session| {
+            session.status = SessionStatus::Failed;
+            session.last_error = Some(reason.to_owned());
+            session.disconnected_at.get_or_insert(now);
+        })?;
+        self.emit_status(&snapshot, previous, reason);
+        Ok(snapshot)
+    }
+
+    fn update_resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        _pixel_width: u32,
+        _pixel_height: u32,
+    ) -> VelaResult<Session> {
+        let snapshot = self.update_snapshot(|session| {
+            session.cols = cols;
+            session.rows = rows;
+        })?;
+        let payload = json!({
+            "session_id": self.id,
+            "cols": cols,
+            "rows": rows,
+        });
+        match self.repository.append_event(
+            topics::SESSION_RESIZED,
+            Some(self.id.as_str()),
+            None,
+            payload,
+        ) {
+            Ok(event) => self.events.publish(event),
+            Err(error) => {
+                tracing::warn!(code = %error.code, "failed to persist session resize event");
+            }
+        }
+        Ok(snapshot)
+    }
+
+    fn record_output(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let (stats, append_offset) = match self.ring.lock() {
+            Ok(mut ring) => {
+                let offset = ring.append(data);
+                (ring.stats(), offset)
+            }
+            Err(_) => return,
+        };
+        if self.pending_output.is_empty() {
+            self.pending_offset = append_offset;
+        }
+        self.pending_output.extend_from_slice(data);
+        if self.pending_output.len() > MAX_PENDING_OUTPUT_BYTES {
+            let overflow = self.pending_output.len() - MAX_PENDING_OUTPUT_BYTES;
+            self.pending_output.drain(..overflow);
+            self.pending_offset = self.pending_offset.saturating_add(overflow as u64);
+            self.pending_gap = self.pending_gap.saturating_add(overflow as u64);
+        }
+        self.sync_stats(stats);
+        if self.pending_output.len() >= MAX_OUTPUT_EVENT_BYTES {
+            self.flush_pending(false, MAX_OUTPUT_EVENTS_PER_FLUSH);
+        }
+    }
+
+    fn flush_pending(&mut self, last: bool, max_events: usize) {
+        let mut emitted = 0;
+        while emitted < max_events {
+            if self.pending_output.is_empty() {
+                if last {
+                    let tail = self.decoder.finish();
+                    if !tail.is_empty() {
+                        let gap_bytes = std::mem::take(&mut self.pending_gap);
+                        self.emit_output_chunk(self.pending_offset, 0, tail, gap_bytes);
+                    }
+                }
+                break;
+            }
+            let window = self.pending_output.len().min(MAX_OUTPUT_EVENT_BYTES);
+            let safe = safe_prefix_len(self.spec, &self.pending_output[..window]);
+            let take = if last && self.pending_output.len() <= window {
+                self.pending_output.len()
+            } else if safe > 0 {
+                safe
+            } else if self.pending_output.len() >= MAX_OUTPUT_EVENT_BYTES {
+                window
+            } else {
+                break;
+            };
+            if take == 0 {
+                break;
+            }
+            let chunk: Vec<u8> = self.pending_output.drain(..take).collect();
+            let offset = self.pending_offset;
+            self.pending_offset = self.pending_offset.saturating_add(take as u64);
+            let is_last = last && self.pending_output.is_empty();
+            let text = self.decoder.decode(&chunk, is_last);
+            let gap_bytes = std::mem::take(&mut self.pending_gap);
+            if !text.is_empty() || gap_bytes > 0 {
+                self.emit_output_chunk(offset, chunk.len(), text, gap_bytes);
+            }
+            emitted += 1;
+        }
+        if let Ok(ring) = self.ring.lock() {
+            self.sync_stats(ring.stats());
+        }
+    }
+
+    fn emit_output_chunk(&mut self, offset: u64, bytes: usize, data: String, gap_bytes: u64) {
+        self.output_seq = self.output_seq.saturating_add(1);
+        let seq = self.output_seq;
+        let mut payload = json!({
+            "session_id": self.id,
+            "seq": seq,
+            "offset": offset,
+            "bytes": bytes,
+            "encoding": self.spec.as_str(),
+            "data": data,
+        });
+        if gap_bytes > 0 {
+            payload["gap_bytes"] = json!(gap_bytes);
+        }
+        let event = EventEnvelope {
+            seq: self.events.next_ephemeral_seq(),
+            id: EventId::new(),
+            ts: Utc::now(),
+            topic: topics::SESSION_OUTPUT.to_owned(),
+            resource_id: Some(self.id.to_string()),
+            request_id: None,
+            payload,
+            ephemeral: true,
+        };
+        self.events.publish(event);
+        let _ = self.update_snapshot(|session| session.output_seq = seq);
+    }
+
+    fn sync_stats(&self, stats: vela_core::ring_buffer::RingStats) {
+        if let Ok(mut snapshot) = self.snapshot.write() {
+            snapshot.output_start_offset = stats.oldest_offset;
+            snapshot.output_end_offset = stats.latest_offset;
+            snapshot.output_buffered_bytes = stats.buffered_bytes as u64;
+            snapshot.output_dropped_bytes = stats.dropped_bytes;
+        }
+    }
+}
+
+async fn run_local_actor(
+    mut core: LocalActorCore,
+    mut commands: mpsc::Receiver<SessionCommand>,
+    mut output_rx: mpsc::Receiver<Vec<u8>>,
+    mut child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    mut writer: Box<dyn Write + Send>,
+) {
+    let mut flush_tick = tokio::time::interval(OUTPUT_FLUSH_INTERVAL);
+    flush_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut output_open = true;
+    let mut output_filter = OutputFilter::new();
+    let mut exit_deadline: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            biased;
+            command = commands.recv() => {
+                match command {
+                    None => {
+                        let _ = child.kill();
+                        core.flush_pending(true, usize::MAX);
+                        let _ = core.mark_closed("daemon_closed");
+                        break;
+                    }
+                    Some(SessionCommand::Send { bytes, reply }) => {
+                        let byte_count = bytes.len();
+                        let result = writer
+                            .write_all(&bytes)
+                            .and_then(|()| writer.flush())
+                            .map(|()| byte_count)
+                            .map_err(|error| {
+                                VelaError::unavailable(format!("cannot send terminal input: {error}"))
+                            });
+                        let _ = reply.send(result);
+                    }
+                    Some(SessionCommand::Resize { cols, rows, pixel_width, pixel_height, reply }) => {
+                        let result = master
+                            .resize(PtySize {
+                                rows,
+                                cols,
+                                pixel_width: pty_dimension(pixel_width),
+                                pixel_height: pty_dimension(pixel_height),
+                            })
+                            .map_err(|error| VelaError::unavailable(format!("cannot resize PTY: {error}")));
+                        if result.is_ok() {
+                            let _ = core.update_resize(cols, rows, pixel_width, pixel_height);
+                        }
+                        let _ = reply.send(result);
+                    }
+                    Some(SessionCommand::OpenChannel { reply }) => {
+                        let _ = reply.send(Err(local_channel_unsupported()));
+                    }
+                    Some(SessionCommand::OpenSftp { reply }) => {
+                        let _ = reply.send(Err(local_channel_unsupported()));
+                    }
+                    Some(SessionCommand::Close { reply }) => {
+                        let _ = child.kill();
+                        core.flush_pending(true, usize::MAX);
+                        let _ = reply.send(core.mark_closed("user_closed"));
+                        break;
+                    }
+                }
+            }
+            data = output_rx.recv(), if output_open => {
+                match data {
+                    Some(bytes) => {
+                        let (clean, replies) = output_filter.process(&bytes);
+                        for _ in 0..replies {
+                            if let Err(error) = writer
+                                .write_all(b"\x1b[1;1R")
+                                .and_then(|()| writer.flush())
+                            {
+                                tracing::warn!(
+                                    session_id = %core.id,
+                                    %error,
+                                    "failed to answer local PTY cursor query"
+                                );
+                                break;
+                            }
+                        }
+                        core.record_output(&clean);
+                    }
+                    None => {
+                        output_open = false;
+                        if exit_deadline.is_some() {
+                            core.flush_pending(true, usize::MAX);
+                            let _ = core.mark_closed("shell_exit");
+                            break;
+                        }
+                    }
+                }
+            }
+            _ = flush_tick.tick() => {
+                if exit_deadline.is_none() {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            tracing::info!(
+                                session_id = %core.id,
+                                exit_code = status.exit_code(),
+                                signal = ?status.signal(),
+                                "local shell exited"
+                            );
+                            if !output_open {
+                                core.flush_pending(true, usize::MAX);
+                                let _ = core.mark_closed("shell_exit");
+                                break;
+                            }
+                            exit_deadline = Some(Instant::now() + LOCAL_EXIT_GRACE);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            let _ = child.kill();
+                            core.flush_pending(true, usize::MAX);
+                            let _ = core.mark_failed(&format!(
+                                "failed to monitor local shell: {error}"
+                            ));
+                            break;
+                        }
+                    }
+                } else if exit_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    core.flush_pending(true, usize::MAX);
+                    let _ = core.mark_closed("shell_exit");
+                    break;
+                }
+                if !core.pending_output.is_empty() {
+                    core.flush_pending(false, MAX_OUTPUT_EVENTS_PER_FLUSH);
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    drop(writer);
+    drop(master);
 }
 
 enum ConnectedExit {
@@ -1356,11 +2103,13 @@ fn placeholder_closed(core: &ActorCore) -> Session {
     let now = Utc::now();
     Session {
         id: core.id.clone(),
-        host_id: core.host.id.clone(),
+        kind: SessionKind::Ssh,
+        host_id: Some(core.host.id.clone()),
         host_name: core.host.name.clone(),
         hostname: core.host.hostname.clone(),
         port: core.host.port,
         username: core.host.username.clone(),
+        shell: None,
         title: core.host.name.clone(),
         status: SessionStatus::Closed,
         encoding: core.spec.as_str().to_owned(),
@@ -1411,5 +2160,155 @@ fn emit_status_event(
                 "failed to persist session status event"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn local_params() -> SessionOpenParams {
+        serde_json::from_value(json!({ "kind": "local" })).unwrap()
+    }
+
+    #[test]
+    fn local_context_resolves_defaults_and_preserves_explicit_values() {
+        let default = local_context(&local_params()).unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(default.shell, "powershell.exe");
+            assert_eq!(default.args, vec!["-NoLogo"]);
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(!default.shell.is_empty());
+            assert!(default.args.is_empty());
+        }
+        assert_eq!(default.encoding, EncodingSpec::Utf8);
+        assert!(default.cwd.is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut params = local_params();
+        params.shell = Some("custom-shell".to_owned());
+        params.args = vec!["-x".to_owned()];
+        params.cwd = Some(dir.path().to_string_lossy().into_owned());
+        let context = local_context(&params).unwrap();
+        assert_eq!(context.shell, "custom-shell");
+        assert_eq!(context.args, vec!["-x"]);
+        assert_eq!(context.cwd.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn local_context_rejects_invalid_host_shell_args_cwd_and_encoding() {
+        let mut params = local_params();
+        params.host_id = Some(vela_types::HostId::new());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.shell = Some("  ".to_owned());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.shell = Some("bad\nshell".to_owned());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.args = vec!["x".to_owned(); MAX_LOCAL_ARGS + 1];
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.args = vec!["bad\0arg".to_owned()];
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.cwd = Some("vela-path-that-does-not-exist".to_owned());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "not a directory").unwrap();
+        let mut params = local_params();
+        params.cwd = Some(file.to_string_lossy().into_owned());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut params = local_params();
+        params.encoding = Some("no-such-encoding".to_owned());
+        assert_eq!(
+            local_context(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+    }
+
+    #[test]
+    fn open_params_reject_ssh_local_only_fields_and_invalid_common_values() {
+        let base: SessionOpenParams = serde_json::from_value(json!({
+            "host_id": "host_0193c5e0d4b27f3a8b1c5e9f6a2d4b70"
+        }))
+        .unwrap();
+        assert!(validate_open_params(&base).is_ok());
+
+        let mut with_shell = base.clone();
+        with_shell.shell = Some("bash".to_owned());
+        assert_eq!(
+            validate_open_params(&with_shell).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut with_cwd = base.clone();
+        with_cwd.cwd = Some("/tmp".to_owned());
+        assert_eq!(
+            validate_open_params(&with_cwd).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut with_args = base;
+        with_args.args = vec!["-l".to_owned()];
+        assert_eq!(
+            validate_open_params(&with_args).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut bad_term = local_params();
+        bad_term.term = "bad\nterm".to_owned();
+        assert_eq!(
+            validate_open_params(&bad_term).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut bad_size = local_params();
+        bad_size.cols = 0;
+        assert_eq!(
+            validate_open_params(&bad_size).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
+
+        let mut bad_buffer = local_params();
+        bad_buffer.output_buffer_bytes = MIN_SESSION_OUTPUT_BUFFER_BYTES - 1;
+        assert_eq!(
+            validate_open_params(&bad_buffer).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
     }
 }

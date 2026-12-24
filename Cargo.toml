@@ -76,6 +76,7 @@ encoding_rs = "0.8.44"
 zeroize = "1.9.2"
 chacha20poly1305 = "0.10.1"
 keyring = "4.2.0"
+portable-pty = "0.9.0"
 base64 = "0.23.1"
 bytes = "1.12.2"
 quinn = { version = "0.11.12", default-features = false, features = [

@@ -21,7 +21,7 @@
 
 | 威胁 | 影响 | 当前（M0–M6） | 后续/限制 |
 | --- | --- | --- | --- |
-| 同机其他用户连接 IPC | 越权操作产品 | Unix Socket/令牌 `0600`、目录 `0700`、`SO_PEERCRED` UID 校验、HMAC 双向认证；Windows 命名管道/令牌显式仅当前用户 DACL + 拒绝远程管道客户端 | Windows 运行时 ACL 与跨用户自动化测试（M1 收尾） |
+| 同机其他用户连接 IPC | 越权操作产品 | Unix Socket/令牌 `0600`、目录 `0700`、`SO_PEERCRED` UID 校验、HMAC 双向认证；Windows 命名管道/令牌显式仅当前用户 DACL + 拒绝远程管道客户端；Windows 原生已实测管道仅当前用户 DACL 与令牌文件受保护 ACL（见 `docs/operations/windows-acceptance.md`） | 跨用户拒绝访问自动化测试与数据库文件 ACL（后续） |
 | 本地进程冒充 daemon | 骗取令牌或伪造响应 | 服务端反向 HMAC 证明（覆盖 nonce/session_id/版本） | 保持 |
 | 重放旧握手/旧请求 | 未授权操作 | 每次连接新 nonce + 会话绑定；幂等键 24h；协调短期 Ed25519 票据绑定节点对/会话/配额/nonce；未启用 0-RTT | 多实例共享幂等/票据状态（M5） |
 | 明文秘密进入日志/LLM | 凭据泄露 | Host 请求 `deny_unknown_fields`；CLI 无秘密参数；`credential.import` 仅 stdin 单向写入且响应/审计/事件/日志无明文；审计只记元数据 | 持续回归测试（已覆盖密码/私钥/口令） |
@@ -40,7 +40,8 @@
 | 本地转发端口暴露 | 局域网/公网访问本机服务 | `forward` 默认仅绑定 `127.0.0.1`；绑定非回环地址必须显式 `allow_non_loopback=true` 并写审计；目标服务必须显式定义为 `service` 且通过 CIDR/端口策略；无通配目标策略 | 端口访问确认 UI 细化与按用户范围限制（后续） |
 | 转发被当作任意代理跳板 | 绕过网络边界访问目标内网 | 目标必须位于虚拟网段且与 `node_id` 当前 VIP 一致；`allowed_cidrs`/`denied_cidrs`/`allowed_ports`/`denied_ports` 校验；策略拒绝返回 `permission_denied` 并审计；不提供 loopback 目标代理 | 每租户/每节点服务 ACL 与 M5 策略分发 |
 | SSH 主机证书伪造/过期/吊销未处理 | 中间人/冒用主机 | M6 在 `vela-core::ssh` 自实现 known_hosts 解析：`@cert-authority` 签名与有效期校验、主体匹配、critical options 拒绝、`@revoked`（叶子或 CA）检查、通配符与 hashed 主机匹配；未配置 CA 时 `strict`/`accept_new` 拒绝主机证书 | 需管理员保护 `known_hosts` 中的 CA 信任条目 |
-| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `vela-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限 | Windows/macOS 原生写入与卸载需实机验收 |
+| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `vela-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证（`docs/operations/windows-acceptance.md`） | macOS LaunchAgent 原生写入与卸载清理需实机验收 |
+| 本机 PTY shell 继承高权限 | 以 daemon 身份执行任意命令 | 本机 shell 只由已认证本地 IPC 的 `session.open kind=local` 创建，不经过 SSH、不读取主机凭据；默认用户态 daemon 仅具当前用户权限，GUI 对话框与文档明确提示系统服务/管理员 daemon 会继承高权限 | 以管理员或 `LocalSystem` 运行 daemon 时本机 shell 即高权限；需用户显式选择系统服务模式 |
 
 ## 3. 本地 IPC 安全
 
@@ -61,7 +62,7 @@
   - `first_pipe_instance(true)` 防同目录双 daemon；
   - 命名管道使用显式仅当前用户 SID 的 DACL，并设置 `PIPE_REJECT_REMOTE_CLIENTS`；首次与后续实例均使用该安全属性；
   - 令牌文件创建时应用仅当前用户 DACL（禁用继承），读取时校验有效 DACL 只含当前用户允许 ACE，拒绝符号链接/特殊文件；Unix 上对应校验 `mode & 0o077 == 0` 且必须为普通文件；
-  - Windows 全工作区已通过 `x86_64-pc-windows-gnu` 交叉编译；真实 Windows 运行时 ACL/跨用户拒绝访问测试仍属 M1 收尾项。
+  - Windows 原生运行时已实测：运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE，令牌文件 `AreAccessRulesProtected=True` 且仅当前用户 ACE；全工作区亦通过交叉编译与单测。跨用户拒绝访问自动化测试与数据库文件 ACL 仍未实现（见 `docs/operations/windows-acceptance.md`）。
 
 ## 4. 凭据与日志脱敏
 
@@ -79,7 +80,8 @@
 - 结构化日志（`tracing`）原则：
   - 记录 `connection_id`、`session_id`、`client`、`error.code`、`operation_id`、`topic`、计数与耗时；
   - 不记录令牌、HMAC 证明、请求完整 params、秘密、终端输入/输出、SSH 载荷或文件内容；
-  - SSH 连接/认证/重连/PTY/exec 日志只记录 session_id、operation_id、主机/节点 ID、字节数、耗时、offset/seq 与错误码；
+  - SSH 连接/认证/重连/PTY/本机 PTY/exec 日志只记录 session_id、session kind/shell、operation_id、主机/节点 ID、字节数、耗时、offset/seq 与错误码；不记录终端输入/输出；
+  - 本机 PTY shell 以 daemon 运行账户权限启动本地 shell，不接触主机凭据（`credential_ref`/`host_key_fingerprint` 为空）；`session.open` 审计只记录 `kind`、`shell`、`cols`/`rows`（SSH 另记 `host_id`），不记录环境变量或终端内容；
   - `session.output` 是 ephemeral 内存事件，不写入 `event_log`；`session.send` 审计只记录字节数；非交互 `exec` 的 stdout/stderr 仅按显式上限（默认 1 MiB、最大 2 MiB）保存在 `operations.result_json` 供 `operation get/wait` 读取，不进入审计详情或 tracing。
   - 错误消息在进入日志前经过统一格式化；未来对外部输入（主机名/备注）做控制字符清理以防止日志注入（阶段一校验拒绝控制字符）。
 - 审计日志（`audit_log`）只含方法、资源、actor、结果、错误码、请求 ID、幂等键与极简 details。
@@ -100,7 +102,7 @@
 | `host.import` | `success` / `dry_run` / `replayed` | 导入事务写成功审计；dry-run/重放/失败由分发层补记（只记数量/冲突/Warning 计数） |
 | `settings.set` | `success` / `dry_run` / `replayed` | 设置事务写成功审计；敏感项只记 key 与 credential_ref |
 | 凭据导入/改标签/删除 | `success` / `dry_run` / `replayed` | 分发层（导入只记 kind/fingerprint；秘密不入审计） |
-| 会话 open/send/resize/close | `success` / `dry_run` / `replayed` | 分发层（send 只记字节数，不记终端输入） |
+| 会话 open/send/resize/close | `success` / `dry_run` / `replayed` | 分发层（open 记 `kind`/`shell`/`host_id`/`cols`/`rows`；本机 `host_id` 为空；send 只记字节数，不记终端输入） |
 | `network.connect`/`network.disconnect` | `success` / `dry_run` / `replayed` | 分发层（只记 network_id/node_name/URL/模式/是否需注册，不记令牌） |
 | `network.token.create` | `success` / `dry_run` | 分发层（只记 token_id/network/tenant/expires/max_uses，不含 token 明文） |
 | `network.set_direct_mode` | `success` / `dry_run` / `replayed` | 分发层（只记 direct_mode） |
@@ -133,7 +135,7 @@
   - 状态（`ok`/`degraded`）、版本、API 版本、协议版本；
   - PID、uptime、存储 `ok` 与 schema 版本；
   - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.events`）。
-  - 会话快照：`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
+  - 会话快照：`kind`（`ssh`/`local`）、本机会话 `shell`、`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
 - **结构化诊断**：`system.diagnose` / `vela diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
 - **桌面生命周期诊断（M6）**：`vela-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
 - **资源与操作状态**：持久化 `operations` 表、`event_log`、`audit_log`；operation 完整生命周期可查询与订阅。
@@ -153,7 +155,7 @@
 | 领域 | 指标/追踪 |
 | --- | --- |
 | daemon | RPC 方法延迟直方图与错误码计数、SQLite 事务耗时、幂等命中/冲突、事件广播滞后、连接/请求堆积 |
-| SSH/PTY | `session` 快照与 `session.status`/`session.output` 暴露状态、重连次数、offset/seq；`ExecResult.route` 暴露 direct/proxy/jump 路径；Prometheus 指标在后续接入 |
+| SSH/PTY/本机 PTY | `session` 快照（含 `kind`/`shell`）与 `session.status`/`session.output`/`session.resized` 暴露状态、重连次数、offset/seq；`ExecResult.route` 暴露 direct/proxy/jump 路径；Prometheus 指标在后续接入 |
 | 文件传输 | `operation.progress` + `sftp.progress` 暴露字节数/百分比/方向/操作 ID；`SftpTransferResult` 暴露 SHA-256、续传量、校验模式与耗时；Prometheus 指标在后续接入 |
 | 网络/中继/转发 | M3 单实例指标 + M4 `ForwardView`/`forward.traffic` + M5 服务器 RPC 延迟/错误码/信令/中继/会话/配额/拒绝原因/灰度/配置重载指标与 OTLP 导出均已实现；后续补充 daemon Prometheus 指标、每租户精细带宽/流量与服务级聚合 |
 | 追踪 | M5 已实现服务器侧 OTLP/HTTP JSON span（协调方法、`relay.register`、`relay.session`、`config.reload`，默认关闭、敏感属性脱敏）；本地 IPC → 服务 → 事务 → 事件的 daemon 本地 span 与跨节点载荷级追踪不采集（隐私优先） |
@@ -173,7 +175,7 @@
 - [x] `cargo fmt --all -- --check`（M5 Linux 通过）
 - [x] `cargo clippy --workspace --all-targets -- -D warnings`（M5 Linux 通过）
 - [x] `cargo test --workspace`（M6 Linux 全量运行；包含 M6 崩溃恢复、SSH CA 单测、M4 双节点与既有 M2–M5 集成测试；最终计数见 `docs/operations/m6-acceptance.md`）
-- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL 与 `--no-tun` agent/server/daemon 运行（`docs/operations/windows-acceptance.md`）；真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine`、macOS 原生运行未验证
+- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试（140 项可运行测试）、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell 与 `--no-tun` agent/server/daemon 运行（`docs/operations/windows-acceptance.md`）；真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine` 已由 `scripts/verify-windows-admin.ps1` 覆盖但待管理员运行，当前未验证；macOS 原生运行未验证
 - [x] 许可证与 SBOM：`THIRD_PARTY_LICENSES.md`（622 个跨平台第三方包，零未知）与 `sbom.cdx.json`（CycloneDX 1.5）已生成，CI 执行 `--check` 与 artifact 上传
 - [ ] `cargo audit`：CI 已集成；**本机因 rsproxy 502/504 与 GitHub 下载超时未完成真实审计**，须在 CI/可联网环境确认
 - [x] 发布校验和/更新清单签名验证器：`scripts/release.sh`、`scripts/verify-update.py`、`scripts/verify-release.sh`；Ed25519 签名/篡改拒绝已本地测试；实际证书签名由发布环境 Secret 注入
@@ -181,11 +183,11 @@
 - [x] 凭据脱敏与未知字段拒绝回归测试
 - [x] 无内置官方服务器地址（代码扫描 + 配置校验；`example-config` 仅显式占位）
 - [x] M3 网络：一次性令牌/哈希存储/原子消费/统一错误、Admin CA 与 Node CA 隔离、吊销复查、中继端到端密文（抓包断言无明文）、状态无票据、daemon 数据库/审计无令牌与私钥
-- [x] Windows Named Pipe 显式 DACL、`PIPE_REJECT_REMOTE_CLIENTS` 与令牌 ACL 实现、交叉编译与单测
+- [x] Windows Named Pipe 显式 DACL、`PIPE_REJECT_REMOTE_CLIENTS` 与令牌 ACL 实现、交叉编译、单测与原生运行时验证（仅当前用户 SID / 受保护令牌 ACL）
 - [x] M5 服务器：排水/灰度拒绝不消费令牌、监听重绑定保持既有连接、热加载失败回滚、OTLP 脱敏（mock collector 断言）、中继 E2E 密文与配额月度边界回归
 - [x] M6 桌面/服务：daemon 一键启动检测、托盘状态、自启路径转义、systemd/launchd/WinSW 模板与幂等安装脚本、Tauri bundle 配置、Linux deb/tar 构建与安装冒烟
 - [x] M6 崩溃恢复：真实 kill daemon 后 operation 标记 `interrupted`、会话按原 ID 重连、关闭会话不复活、锁/套接字清理
-- [ ] 原生 Windows 运行时 ACL/跨用户拒绝访问测试与 macOS 权限模型验证（M1 收尾/M6）
+- [ ] Windows 跨用户拒绝访问自动化测试、数据库文件 ACL 与 macOS 权限模型验证（M1 收尾/M6）
 
 ## 8. 隐私与遥测
 
