@@ -1,0 +1,33 @@
+//! Self-hosted coordination/relay server configuration and protocol contracts.
+//!
+//! M3 implements the runtime coordination signaling listener, mTLS/QUIC with
+//! TCP fallback, enrollment, relay ticket issuance, and the transparent relay
+//! data plane. M5 adds multi-region scheduling, fleet-wide policy, and
+//! production hardening.
+
+pub mod admin;
+pub mod bootstrap;
+pub mod cluster;
+pub mod config;
+pub mod coordination;
+pub mod metrics;
+pub mod observability;
+pub mod relay;
+pub mod runtime;
+pub mod store;
+pub mod telemetry;
+
+pub use admin::AdminClient;
+pub use bootstrap::{
+    CertRotateOptions, CertRotateResult, CertRotationKind, ServerInitOptions, ServerInitResult,
+    ServerPaths, init_server, rotate_certificate,
+};
+pub use cluster::{RelayLoadRecord, WeakState, open_weak_state, select_relay};
+pub use config::{
+    CoordinationConfig, EffectiveServerPlan, LimitsConfig, ObservabilityConfig, RelayConfig,
+    RemoteRelayConfig, RolloutConfig, ServerConfig, SharedStateConfig, TlsConfig, effective_plan,
+    example_config, load_config, validate_server_config,
+};
+pub use runtime::{ReloadReport, RuntimeControl, ServerRuntime};
+pub use store::ServerStore;
+pub use telemetry::TraceRecorder;

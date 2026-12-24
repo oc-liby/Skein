@@ -1,0 +1,1062 @@
+//! Virtual-LAN, node-path, and service-forward contracts.
+//!
+//! Resource namespaces are intentionally separate:
+//! `network` / `node` / `virtual_ip` describe machine-to-machine connectivity;
+//! `forward` / `service` / `local_port` describe service-level forwarding that
+//! must reuse the existing virtual-LAN data path rather than create another
+//! overlay or default route.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::error::VelaError;
+use crate::ids::{ForwardId, HostId, NetworkId, NodeId, ServiceId, VirtualIpId};
+use crate::version::{
+    DEFAULT_FORWARD_BIND_ADDRESS, DEFAULT_FORWARD_IDLE_TIMEOUT_MS, DEFAULT_FORWARD_MAX_CONNECTIONS,
+};
+
+pub mod namespaces {
+    pub const NETWORK: &str = "network";
+    pub const NODE: &str = "node";
+    pub const VIRTUAL_IP: &str = "virtual_ip";
+    pub const FORWARD: &str = "forward";
+    pub const SERVICE: &str = "service";
+    pub const LOCAL_PORT: &str = "local_port";
+}
+
+/// Server endpoints are always explicitly supplied by the user. Vela ships
+/// with no built-in coordination or relay endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerEndpoints {
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    /// Additional coordination endpoints tried in order when the primary
+    /// endpoint is unreachable, draining, or rejecting canary traffic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    /// Additional relay endpoints used when the allocated relay is unavailable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+}
+
+impl ServerEndpoints {
+    pub fn with_relay(coordination_url: impl Into<String>, relay_url: Option<String>) -> Self {
+        Self {
+            coordination_url: coordination_url.into(),
+            relay_url,
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+        }
+    }
+
+    /// Returns the primary coordination URL followed by unique failover URLs.
+    pub fn coordination_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        push_unique_url(&mut urls, &self.coordination_url);
+        for url in &self.failover_coordination_urls {
+            push_unique_url(&mut urls, url);
+        }
+        urls
+    }
+
+    /// Returns the primary relay URL (if configured) followed by unique
+    /// failover relay URLs.
+    pub fn relay_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        if let Some(url) = &self.relay_url {
+            push_unique_url(&mut urls, url);
+        }
+        for url in &self.failover_relay_urls {
+            push_unique_url(&mut urls, url);
+        }
+        urls
+    }
+}
+
+fn push_unique_url(urls: &mut Vec<String>, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || urls.iter().any(|existing| existing == trimmed) {
+        return;
+    }
+    urls.push(trimmed.to_owned());
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConfig {
+    pub server: ServerEndpoints,
+    pub network_id: NetworkId,
+    pub node_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// User-supplied trust anchor for the coordination/relay server CA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub direct_mode: DirectMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerRole {
+    SignalingOnly,
+    SignalingAndRelay,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectMode {
+    /// Establish peer-to-peer QUIC first and fall back to relay on failure.
+    #[default]
+    Auto,
+    /// Operate through the relay path only; useful for restrictive networks
+    /// or privacy policy. Direct peer connections are not accepted.
+    RelayOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateKind {
+    Host,
+    Srflx,
+    Relay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CandidateAddr {
+    pub kind: CandidateKind,
+    pub addr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkConfig {
+    pub network_id: NetworkId,
+    pub name: String,
+    pub cidr: String,
+    pub mtu: u16,
+    pub interface_metric: u32,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            network_id: NetworkId::parse("net_00000000000000000000000000000001")
+                .expect("static default network id is valid"),
+            name: "default".to_owned(),
+            cidr: "10.88.0.0/24".to_owned(),
+            mtu: 1380,
+            interface_metric: 5300,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualLanNetwork {
+    pub id: NetworkId,
+    pub name: String,
+    pub cidr: String,
+    pub mtu: u16,
+    pub interface_metric: u32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualInterfaceState {
+    pub present: bool,
+    pub interface_name: Option<String>,
+    pub up: bool,
+    pub local_virtual_ip: Option<String>,
+    pub virtual_cidr: Option<String>,
+    pub mtu: Option<u16>,
+    pub metric: Option<u32>,
+    pub routes_installed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathKind {
+    Connecting,
+    Direct,
+    Relayed,
+    Unreachable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportProtocol {
+    Quic,
+    Udp,
+    Tcp,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PathMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jitter_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packet_loss_pct: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throughput_tx_bps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throughput_rx_bps: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayInfo {
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_used_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_limit_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeerPathState {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_ip: Option<String>,
+    pub online: bool,
+    pub path: PathKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<TransportProtocol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_addr: Option<String>,
+    #[serde(default)]
+    pub candidate_addrs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nat_type: Option<String>,
+    #[serde(default)]
+    pub metrics: PathMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<RelayInfo>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathChangeKind {
+    DirectEstablished,
+    DirectFailedFallbackRelay,
+    RelayUpgradedToDirect,
+    AddressUpdated,
+    Disconnected,
+    Reconnecting,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PathChangeEvent {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub change: PathChangeKind,
+    pub previous: PathKind,
+    pub current: PathKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkRuntimeState {
+    Disconnected,
+    Enrolling,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Failed,
+}
+
+impl NetworkRuntimeState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disconnected => "disconnected",
+            Self::Enrolling => "enrolling",
+            Self::Connecting => "connecting",
+            Self::Connected => "connected",
+            Self::Reconnecting => "reconnecting",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl DirectMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::RelayOnly => "relay_only",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "relay_only" => Some(Self::RelayOnly),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeState {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub node_name: String,
+    pub tenant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_ip: Option<String>,
+    pub online: bool,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub candidates: Vec<CandidateAddr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_addr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nat_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_not_after: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeStateChange {
+    Online,
+    Offline,
+    Updated,
+    Revoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeStateEvent {
+    pub network_id: NetworkId,
+    pub node: NodeState,
+    pub change: NodeStateChange,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkSummary {
+    pub total_nodes: u32,
+    pub online_nodes: u32,
+    pub direct_peers: u32,
+    pub relayed_peers: u32,
+    pub unreachable_peers: u32,
+    pub connecting_peers: u32,
+}
+
+/// Complete authoritative network snapshot shared by GUI, CLI, and AI tools.
+/// Unavailable values stay `null`/absent rather than being replaced by
+/// misleading placeholders.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_cidr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtu: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface_metric: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerEndpoints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_role: Option<ServerRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_mode: Option<DirectMode>,
+    pub runtime: NetworkRuntimeState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_node: Option<NodeState>,
+    pub virtual_interface: VirtualInterfaceState,
+    #[serde(default)]
+    pub peers: Vec<PeerPathState>,
+    /// Full node records known to this node (including offline peers and the
+    /// local node) for `node list` / GUI node tables.
+    #[serde(default)]
+    pub nodes: Vec<NodeState>,
+    pub summary: NetworkSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<VelaError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_at: Option<DateTime<Utc>>,
+    pub updated_at: DateTime<Utc>,
+    pub seq: u64,
+}
+
+impl Default for NetworkStatus {
+    fn default() -> Self {
+        Self {
+            network_id: None,
+            network_name: None,
+            virtual_cidr: None,
+            mtu: None,
+            interface_metric: None,
+            server: None,
+            server_role: None,
+            direct_mode: None,
+            runtime: NetworkRuntimeState::Disconnected,
+            local_node: None,
+            virtual_interface: VirtualInterfaceState::default(),
+            peers: Vec::new(),
+            nodes: Vec::new(),
+            summary: NetworkSummary::default(),
+            last_error: None,
+            connected_at: None,
+            updated_at: Utc::now(),
+            seq: 0,
+        }
+    }
+}
+
+impl NetworkStatus {
+    pub fn recompute_summary(&mut self) {
+        let mut summary = NetworkSummary {
+            total_nodes: u32::from(self.local_node.is_some()) + self.peers.len() as u32,
+            online_nodes: u32::from(self.local_node.as_ref().is_some_and(|node| node.online)),
+            ..NetworkSummary::default()
+        };
+        for peer in &self.peers {
+            if peer.online {
+                summary.online_nodes = summary.online_nodes.saturating_add(1);
+            }
+            match peer.path {
+                PathKind::Direct => summary.direct_peers += 1,
+                PathKind::Relayed => summary.relayed_peers += 1,
+                PathKind::Unreachable => summary.unreachable_peers += 1,
+                PathKind::Connecting => summary.connecting_peers += 1,
+            }
+        }
+        self.summary = summary;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayTicketClaims {
+    pub ticket_id: String,
+    pub network_id: NetworkId,
+    pub tenant_id: String,
+    pub relay_id: String,
+    pub relay_url: String,
+    pub relay_session_id: String,
+    pub node_a: NodeId,
+    pub node_b: NodeId,
+    pub issued_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub max_bytes: u64,
+    pub max_duration_s: u64,
+    pub bandwidth_bps: u64,
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayAllocation {
+    pub network_id: NetworkId,
+    pub relay_id: String,
+    pub relay_url: String,
+    pub relay_session_id: String,
+    pub ticket: String,
+    pub peer_node_id: NodeId,
+    pub expires_at: DateTime<Utc>,
+    pub max_bytes: u64,
+    pub max_duration_s: u64,
+    pub bandwidth_bps: u64,
+    /// Region selected for this allocation (used for observability and
+    /// region-aware scheduling diagnostics).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Additional healthy relay URLs the node may try if the primary relay is
+    /// draining or unreachable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_relay_urls: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkNodeList {
+    pub items: Vec<NodeState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualIpView {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub node_name: String,
+    pub address: String,
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualIpList {
+    pub items: Vec<VirtualIpView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VirtualIpAllocation {
+    pub id: VirtualIpId,
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub address: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardProtocol {
+    Tcp,
+    Udp,
+}
+
+impl ForwardProtocol {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "tcp" => Some(Self::Tcp),
+            "udp" => Some(Self::Udp),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardStatus {
+    Stopped,
+    Starting,
+    Active,
+    Degraded,
+    Failed,
+}
+
+impl ForwardStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Starting => "starting",
+            Self::Active => "active",
+            Self::Degraded => "degraded",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "stopped" => Some(Self::Stopped),
+            "starting" => Some(Self::Starting),
+            "active" => Some(Self::Active),
+            "degraded" => Some(Self::Degraded),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetPolicy {
+    #[serde(default)]
+    pub allowed_cidrs: Vec<String>,
+    #[serde(default)]
+    pub denied_cidrs: Vec<String>,
+    #[serde(default)]
+    pub allowed_ports: Vec<u16>,
+    #[serde(default)]
+    pub denied_ports: Vec<u16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSpec {
+    pub id: ServiceId,
+    pub network_id: NetworkId,
+    pub name: String,
+    pub node_id: NodeId,
+    pub protocol: ForwardProtocol,
+    pub remote_virtual_ip: String,
+    pub remote_port: u16,
+    #[serde(default)]
+    pub policy: TargetPolicy,
+    pub revision: u64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceCreate {
+    pub network_id: NetworkId,
+    pub name: String,
+    pub node_id: NodeId,
+    pub protocol: ForwardProtocol,
+    pub remote_virtual_ip: String,
+    pub remote_port: u16,
+    #[serde(default)]
+    pub policy: TargetPolicy,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServicePatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<ForwardProtocol>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_virtual_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<TargetPolicy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceUpdate {
+    pub id: ServiceId,
+    pub expected_revision: u64,
+    pub patch: ServicePatch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceIdParams {
+    pub id: ServiceId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceDeleteParams {
+    pub id: ServiceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceList {
+    pub items: Vec<ServiceSpec>,
+}
+
+/// Service-level forward: maps a local loopback port to a service on a remote
+/// node reachable through the virtual LAN. It owns no TUN device and no
+/// overlay route; it only opens sockets against the virtual IP.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardSpec {
+    pub id: ForwardId,
+    pub name: String,
+    pub network_id: NetworkId,
+    pub service_id: ServiceId,
+    pub node_id: NodeId,
+    pub protocol: ForwardProtocol,
+    pub bind_address: String,
+    pub local_port: u16,
+    pub remote_virtual_ip: String,
+    pub remote_port: u16,
+    pub enabled: bool,
+    pub status: ForwardStatus,
+    pub max_connections: u32,
+    pub idle_timeout_ms: u64,
+    pub allow_non_loopback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<VelaError>,
+    pub revision: u64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForwardStats {
+    pub connections_active: u32,
+    pub connections_total: u64,
+    pub connections_rejected: u64,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub datagrams_sent: u64,
+    pub datagrams_received: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_connect_latency_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardView {
+    #[serde(flatten)]
+    pub spec: ForwardSpec,
+    pub stats: ForwardStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_path: Option<PathKind>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardCreate {
+    pub name: String,
+    pub service_id: ServiceId,
+    #[serde(default = "default_forward_bind")]
+    pub bind_address: String,
+    pub local_port: u16,
+    #[serde(default = "default_forward_max_connections")]
+    pub max_connections: u32,
+    #[serde(default = "default_forward_idle_timeout")]
+    pub idle_timeout_ms: u64,
+    #[serde(default)]
+    pub allow_non_loopback: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_id: Option<ServiceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_connections: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_non_loopback: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardUpdate {
+    pub id: ForwardId,
+    pub expected_revision: u64,
+    pub patch: ForwardPatch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardIdParams {
+    pub id: ForwardId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardDeleteParams {
+    pub id: ForwardId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardList {
+    pub items: Vec<ForwardView>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardStatusParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ForwardId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardStatusSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<ForwardId>,
+    pub items: Vec<ForwardView>,
+    pub seq: u64,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardStateEvent {
+    pub forward_id: ForwardId,
+    pub service_id: ServiceId,
+    pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<ForwardStatus>,
+    pub status: ForwardStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<VelaError>,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardTrafficEvent {
+    pub forward_id: ForwardId,
+    pub service_id: ServiceId,
+    pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathKind>,
+    pub stats: ForwardStats,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkDirectModeParams {
+    pub mode: DirectMode,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_forward_bind() -> String {
+    DEFAULT_FORWARD_BIND_ADDRESS.to_owned()
+}
+
+fn default_forward_max_connections() -> u32 {
+    DEFAULT_FORWARD_MAX_CONNECTIONS
+}
+
+fn default_forward_idle_timeout() -> u64 {
+    DEFAULT_FORWARD_IDLE_TIMEOUT_MS
+}
+
+fn default_token_ttl() -> u64 {
+    600
+}
+
+fn default_wait_timeout() -> u64 {
+    30_000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkConnectParams {
+    pub network_id: NetworkId,
+    pub node_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    /// Additional coordination endpoints for multi-instance failover.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    /// Additional relay endpoints for multi-region failover.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    /// Path to the server's CA certificate on the local filesystem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    /// Inline PEM CA certificate (for example supplied during remote setup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_pem: Option<String>,
+    /// One-time short-lived enrollment token. Never persisted or logged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrollment_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub direct_mode: DirectMode,
+    #[serde(default = "default_true")]
+    pub enable_tun: bool,
+    /// Whether to restore this connection automatically when the daemon starts.
+    #[serde(default)]
+    pub auto_connect: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeEnrollParams {
+    pub network_id: NetworkId,
+    pub node_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_pem: Option<String>,
+    pub enrollment_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeEnrollResult {
+    pub node_id: NodeId,
+    pub virtual_ip: String,
+    pub network: NetworkConfig,
+    pub cert_not_after: DateTime<Utc>,
+    pub server_role: ServerRole,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeListQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkTokenCreateParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+    pub tenant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_name: Option<String>,
+    #[serde(default = "default_token_ttl")]
+    pub ttl_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkTokenCreateResult {
+    pub token_id: String,
+    /// Returned exactly once; the server stores only a one-way hash.
+    pub token: String,
+    pub network_id: NetworkId,
+    pub tenant_id: String,
+    pub expires_at: DateTime<Utc>,
+    pub max_uses: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeInstallCommandParams {
+    pub network_id: NetworkId,
+    pub node_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    pub enrollment_token: String,
+    #[serde(default)]
+    pub platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_binary_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeInstallCommandResult {
+    pub platform: String,
+    pub install_command: String,
+    pub service_unit: String,
+    pub uninstall_command: String,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeDeployParams {
+    pub host_id: HostId,
+    pub network_id: NetworkId,
+    pub node_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    /// PEM CA certificate uploaded to the target host.
+    pub ca_cert_pem: String,
+    /// One-time enrollment token. Consumed by the remote agent; never
+    /// persisted locally or included in audit details.
+    pub enrollment_token: String,
+    /// Local path to the vela-agent binary to upload.
+    pub agent_binary_path: String,
+    #[serde(default)]
+    pub service_mode: NodeServiceMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_bin_dir: Option<String>,
+    #[serde(default)]
+    pub direct_mode: DirectMode,
+    #[serde(default = "default_true")]
+    pub enable_tun: bool,
+    #[serde(default)]
+    pub force_install: bool,
+    #[serde(default)]
+    pub wait: bool,
+    #[serde(default = "default_wait_timeout")]
+    pub wait_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeServiceMode {
+    /// Install and enable a systemd user unit.
+    #[default]
+    SystemdUser,
+    /// Install and enable a system-wide systemd unit (requires root).
+    SystemdSystem,
+    /// Launch the agent as a detached user process (hosts without systemd).
+    UserProcess,
+    /// Only upload and verify files; operator starts the node manually.
+    FilesOnly,
+}
+
+impl NodeServiceMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SystemdUser => "systemd_user",
+            Self::SystemdSystem => "systemd_system",
+            Self::UserProcess => "user_process",
+            Self::FilesOnly => "files_only",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeDeployResult {
+    pub host_id: HostId,
+    pub node_name: String,
+    pub service_mode: NodeServiceMode,
+    pub remote_binary_path: String,
+    pub remote_config_path: String,
+    pub remote_ca_path: String,
+    pub binary_sha256: String,
+    pub binary_bytes: u64,
+    pub installed: bool,
+    pub started: bool,
+    pub service_unit_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeRevokeParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub node_id: NodeId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeRevokeResult {
+    pub node_id: NodeId,
+    pub revoked: bool,
+    pub revoked_at: DateTime<Utc>,
+}

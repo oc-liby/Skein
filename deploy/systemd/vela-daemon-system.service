@@ -1,0 +1,28 @@
+[Unit]
+Description=Vela local SSH manager daemon (system service)
+Documentation=file:///usr/share/doc/vela/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vela
+Group=vela
+ExecStart=/usr/bin/vela-daemon --data-dir /var/lib/vela --log info
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+StateDirectory=vela
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vela
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

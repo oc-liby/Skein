@@ -1,0 +1,19 @@
+<service>
+  <id>VelaDaemon</id>
+  <name>Vela SSH Manager Daemon</name>
+  <description>Local Vela SSH manager, terminal, and virtual-LAN daemon. This is a regular local service, not a remote shell or C2 component.</description>
+  <executable>@@VELA_DAEMON_EXE@@</executable>
+  <arguments>--data-dir "@@DATA_DIR@@" --log info</arguments>
+  <workingdirectory>@@INSTALL_DIR@@</workingdirectory>
+  <logpath>@@LOG_DIR@@</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>4</keepFiles>
+  </log>
+  <onfailure action="restart" delay="3 sec"/>
+  <startmode>Automatic</startmode>
+  <stoptimeout>10 sec</stoptimeout>
+  <serviceaccount>
+    <username>LocalSystem</username>
+  </serviceaccount>
+</service>

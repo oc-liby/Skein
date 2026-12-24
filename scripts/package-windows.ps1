@@ -1,0 +1,152 @@
+# Build Windows NSIS/MSI installers and a portable zip with bundled sidecars
+# and the verified Wintun runtime. Run on Windows with Rust, Node.js, and
+# `cargo tauri` (tauri-cli v2) installed.
+param(
+    [switch]$SkipBuild,
+    [switch]$SkipSign,
+    [switch]$SkipWintun,
+    [string]$WintunDll = $env:WINTUN_DLL,
+    [string]$OutputDir = "",
+    [switch]$FetchWintun
+)
+
+$ErrorActionPreference = "Stop"
+if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+    throw "package-windows.ps1 must run on Windows."
+}
+
+$RootDir = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($OutputDir)) {
+    $OutputDir = Join-Path $RootDir "dist\windows"
+}
+$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+Set-Location $RootDir
+
+if (-not $SkipBuild) {
+    $Frontend = Join-Path $RootDir "crates\vela-gui\frontend"
+    if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
+        npm ci --prefix $Frontend
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+    }
+    npm run build --prefix $Frontend
+    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+    cargo build --release --locked -p vela-gui -p vela-daemon -p vela-cli -p vela-agent -p vela-server
+    if ($LASTEXITCODE -ne 0) { throw "cargo release build failed" }
+}
+
+$Target = ((& rustc -vV) | Where-Object { $_ -like "host:*" } | Select-Object -First 1).Substring(5).Trim()
+if ([string]::IsNullOrWhiteSpace($Target)) { throw "cannot determine Rust host target triple" }
+
+$BinariesDir = Join-Path $RootDir "crates\vela-gui\binaries"
+New-Item -ItemType Directory -Force -Path $BinariesDir | Out-Null
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\vela-daemon.exe") `
+    -Destination (Join-Path $BinariesDir "vela-daemon-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\vela.exe") `
+    -Destination (Join-Path $BinariesDir "vela-$Target.exe")
+
+$WintunStaged = $false
+$WintunLicenseStaged = $false
+if (-not $SkipWintun) {
+    $ResourceDir = Join-Path $RootDir "crates\vela-gui\tauri-resources"
+    if (-not [string]::IsNullOrWhiteSpace($WintunDll)) {
+        if (-not (Test-Path -LiteralPath $WintunDll)) {
+            throw "WintunDll not found: $WintunDll"
+        }
+        New-Item -ItemType Directory -Force -Path $ResourceDir | Out-Null
+        Copy-Item -Force -LiteralPath $WintunDll -Destination (Join-Path $ResourceDir "wintun.dll")
+        $licenseCandidate = Join-Path (Split-Path -Parent $WintunDll) "LICENSE.txt"
+        if (Test-Path -LiteralPath $licenseCandidate) {
+            Copy-Item -Force -LiteralPath $licenseCandidate -Destination (Join-Path $ResourceDir "wintun-LICENSE.txt")
+        }
+    } else {
+        & (Join-Path $RootDir "scripts\fetch-wintun.ps1") -OutDir $ResourceDir
+        if ($LASTEXITCODE -ne 0) { throw "fetch-wintun.ps1 failed" }
+    }
+    $WintunStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun.dll")
+    $WintunLicenseStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun-LICENSE.txt")
+}
+
+$OverridePath = Join-Path $RootDir "target\tauri.windows.override.json"
+$Override = @{
+    bundle = @{
+        externalBin = @("binaries/vela-daemon", "binaries/vela")
+    }
+}
+if ($WintunStaged) {
+    $resources = @{ "tauri-resources/wintun.dll" = "wintun.dll" }
+    if ($WintunLicenseStaged) {
+        $resources["tauri-resources/wintun-LICENSE.txt"] = "wintun-LICENSE.txt"
+    }
+    $Override.bundle.resources = $resources
+}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OverridePath) | Out-Null
+$Override | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 -LiteralPath $OverridePath
+
+$Tauri = Get-Command tauri -ErrorAction SilentlyContinue
+if ($null -ne $Tauri) {
+    & $Tauri.Source build --config $OverridePath --bundles nsis,msi
+} else {
+    cargo tauri build --config $OverridePath --bundles nsis,msi
+}
+if ($LASTEXITCODE -ne 0) { throw "Tauri build failed" }
+
+$Installers = @()
+$NsisDir = Join-Path $RootDir "target\release\bundle\nsis"
+$MsiDir = Join-Path $RootDir "target\release\bundle\msi"
+if (Test-Path -LiteralPath $NsisDir) {
+    $Installers += Get-ChildItem -LiteralPath $NsisDir -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object { $_.FullName }
+}
+if (Test-Path -LiteralPath $MsiDir) {
+    $Installers += Get-ChildItem -LiteralPath $MsiDir -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object { $_.FullName }
+}
+if ($Installers.Count -eq 0) {
+    throw "Tauri build completed but no NSIS/MSI installer was found under target\release\bundle"
+}
+
+if (-not $SkipSign) {
+    & (Join-Path $RootDir "scripts\sign-windows.ps1") -Paths $Installers
+    if ($LASTEXITCODE -ne 0) { throw "Windows signing failed" }
+}
+
+$Version = (Select-String -Path (Join-Path $RootDir "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$PortableName = "vela-$Version-windows-x64"
+$PortableDir = Join-Path $RootDir "target\package-windows\$PortableName"
+if (Test-Path -LiteralPath $PortableDir) { Remove-Item -Recurse -Force -LiteralPath $PortableDir }
+New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+foreach ($name in "vela-gui.exe", "vela-daemon.exe", "vela.exe", "vela-agent.exe", "vela-server.exe") {
+    Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\$name") -Destination $PortableDir
+}
+if ($WintunStaged) {
+    Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\vela-gui\tauri-resources\wintun.dll") -Destination $PortableDir
+    if ($WintunLicenseStaged) {
+        Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\vela-gui\tauri-resources\wintun-LICENSE.txt") -Destination $PortableDir
+    }
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir "scripts"), (Join-Path $PortableDir "deploy\windows") | Out-Null
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "scripts\install-daemon.ps1") -Destination (Join-Path $PortableDir "scripts")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "deploy\windows\vela-daemon-service.xml") -Destination (Join-Path $PortableDir "deploy\windows")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "README.md"), (Join-Path $RootDir "THIRD_PARTY_LICENSES.md"), (Join-Path $RootDir "sbom.cdx.json") -Destination $PortableDir
+if (Test-Path -LiteralPath (Join-Path $RootDir "docs")) {
+    Copy-Item -Recurse -Force -LiteralPath (Join-Path $RootDir "docs") -Destination $PortableDir
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$PortableZip = Join-Path $OutputDir "$PortableName.zip"
+if (Test-Path -LiteralPath $PortableZip) { Remove-Item -Force -LiteralPath $PortableZip }
+Compress-Archive -Path $PortableDir -DestinationPath $PortableZip
+
+$Produced = @($PortableZip)
+foreach ($installer in $Installers) {
+    $destination = Join-Path $OutputDir (Split-Path -Leaf $installer)
+    Copy-Item -Force -LiteralPath $installer -Destination $destination
+    $Produced += $destination
+}
+$HashLines = foreach ($file in $Produced) {
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path -Leaf $file)"
+}
+$HashLines | Set-Content -Encoding ASCII -LiteralPath (Join-Path $OutputDir "SHA256SUMS.txt")
+
+Write-Host "built:"
+foreach ($file in $Produced) { Write-Host "  $file" }
+Write-Host "  $(Join-Path $OutputDir 'SHA256SUMS.txt')"

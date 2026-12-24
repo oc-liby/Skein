@@ -1,0 +1,23 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vela-coordination
+  namespace: vela-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/component: coordination
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vela-relay
+  namespace: vela-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/component: relay

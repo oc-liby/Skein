@@ -1,0 +1,130 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: vela-coordination-headless
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: coordination
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: coordination
+  ports:
+    - name: coord-udp
+      port: 7443
+      targetPort: coord-udp
+      protocol: UDP
+    - name: coord-tcp
+      port: 7443
+      targetPort: coord-tcp
+      protocol: TCP
+    - name: admin
+      port: 7445
+      targetPort: admin
+      protocol: TCP
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP
+    - name: health
+      port: 8080
+      targetPort: health
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vela-coordination
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: coordination
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: coordination
+  ports:
+    - name: coord-udp
+      port: 7443
+      targetPort: coord-udp
+      protocol: UDP
+    - name: coord-tcp
+      port: 7443
+      targetPort: coord-tcp
+      protocol: TCP
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vela-relay-headless
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: relay
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: relay
+  ports:
+    - name: relay-udp
+      port: 7444
+      targetPort: relay-udp
+      protocol: UDP
+    - name: relay-tcp
+      port: 7444
+      targetPort: relay-tcp
+      protocol: TCP
+    - name: admin
+      port: 7445
+      targetPort: admin
+      protocol: TCP
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP
+    - name: health
+      port: 8080
+      targetPort: health
+      protocol: TCP
+---
+# External clients needs a routable relay address. Options:
+#   * set VELA_RELAY_ADVERTISE_URL to a per-pod LoadBalancer/NodePort/DNS name;
+#   * expose each relay pod individually via a dedicated LoadBalancer Service;
+#   * use an internal LoadBalancer/Ingress L4 that preserves relay_id dispatch.
+# The ClusterIP below is suitable only for in-cluster smoke tests.
+apiVersion: v1
+kind: Service
+metadata:
+  name: vela-relay
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: relay
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: relay
+  ports:
+    - name: relay-udp
+      port: 7444
+      targetPort: relay-udp
+      protocol: UDP
+    - name: relay-tcp
+      port: 7444
+      targetPort: relay-tcp
+      protocol: TCP
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP

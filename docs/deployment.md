@@ -1,0 +1,379 @@
+# 自部署、运维与发布手册（M5）
+
+本文档描述 Vela 自托管协调服务器（Coordination / Signaling）与中继服务器（Relay）的生产化部署、多实例/多区域、热加载、证书轮换、灰度升级、排水、备份恢复与可观测性。客户端不内置任何官方服务器地址；所有地址均由用户显式填写。
+
+## 1. 角色与部署拓扑
+
+| 角色 | `role` | 职责 | 对外端口 |
+| --- | --- | --- | --- |
+| 协调服务器 | `signaling_only` | 节点注册/鉴权、地址交换、在线存在性、短期中继票据签发、实例与中继目录、灰度准入 | `coordination.listen`（QUIC/UDP + TLS/TCP）、admin、metrics、health |
+| 中继服务器 | `signaling_and_relay` | 独立中继数据面（透明字节转发、配额/限流、E2E 隧道承载）；同时包含信令监听，可只对外发布中继端口 | `relay.listen`（QUIC/UDP + TLS/TCP）以及可选的协调监听 |
+| 合并模式 | `signaling_and_relay`（单实例便利模式） | 单进程同时承担协调与中继，适合开发/小规模部署；生产建议分离 | 443/7443、7444 等 |
+
+关键不变量：
+
+- 客户端与服务器分离；客户端只保存用户填写的服务器配置。
+- 协调与中继使用独立监听器；中继只做透明字节转发，不解析 SSH/IP/应用协议；端到端加密在节点之间建立。
+- 所有实例必须使用相同的 `network.network_id`、`network.cidr`、Node CA 与中继票据验签公钥。
+- 虚拟局域网（机器互通）与 P2P 端口转发（服务互通）仍由同一数据面复用，不创建第二张虚拟网卡或默认路由。
+
+## 2. 配置与 CLI 概览
+
+服务器配置为严格 JSON（`#[serde(deny_unknown_fields)]`），主要字段：
+
+- `region`、`role`、`data_dir`、`network`；
+- `coordination.listen`、`coordination.tls`（`cert_file` / `key_file` / `client_ca_file` / 可选 `client_ca_previous_file`）；
+- `relay`（本地中继配置，含 `relay_id`、`listen`、`advertise_url`、`max_sessions`、`ticket_public_key_file`、可选 `ticket_public_key_previous_file`、`region`、`weight`、`priority`）；
+- `relays`（远端中继目录：`relay_id`、`region`、`url`、`max_sessions`、`weight`、`priority`、`enabled`）；
+- `limits`（带宽、并发、会话时长、月度字节、连接速率、待配对会话、黑白名单）；
+- `observability`（metrics/health 监听、日志格式、采样率、OTLP、是否输出按节点标签）；
+- `rollout`（排水超时、协议范围、admin 监听、热加载开关、证书/票据 TTL、`instance_id`、`advertise_coordination_url`、`canary`、`canary_traffic_percent`）；
+- `shared_state`（`backend`: `sqlite`（默认）或 `memory`，实例心跳间隔与 TTL）。
+
+完整示例：`vela-server example-config` 或 `vela/deploy/k8s/configmap.yaml`。
+
+### 2.1 服务器运维子命令
+
+```bash
+vela-server --json check --config /etc/vela/server.json --check-files
+vela-server --json init --data-dir /var/lib/vela-server --role signaling-and-relay \
+  --listen 0.0.0.0:7443 --relay-listen 0.0.0.0:7444 \
+  --server-name coord.example.com --server-name relay.example.com
+vela-server --json run --config /etc/vela/server.json
+vela-server --json status --config /etc/vela/server.json            # 离线状态
+vela-server --json status --config /etc/vela/server.json --live     # 运行实例状态（mTLS admin）
+vela-server --json reload --config /etc/vela/server.json            # 触发热加载
+vela-server --json drain  --config /etc/vela/server.json --reason maintenance
+vela-server --json resume --config /etc/vela/server.json
+vela-server --json rollout status --config /etc/vela/server.json
+vela-server --json rollout set-canary --config /etc/vela/server.json \
+  --instance-id relay-1 --percent 10                                # 0 = 停止灰度/回滚
+vela-server --json instances list --config /etc/vela/server.json
+vela-server --json relays list --config /etc/vela/server.json
+vela-server --json cert rotate --config /etc/vela/server.json --kind server
+vela-server --json cert rotate --config /etc/vela/server.json --kind ticket
+vela-server --json cert rotate --config /etc/vela/server.json --kind ca
+```
+
+`init` 的 `--role` 接受 `signaling-only` / `signaling-and-relay`（CLI 值使用 kebab-case；JSON 配置使用 `signaling_only` / `signaling_and_relay`）。管理面 CLI 默认从配置的 `rollout.admin_listen` 推导 mTLS admin URL，使用数据目录中的 `admin.crt` / `admin.key` / `admin-ca.crt`；可用 `--admin-url`、`--admin-cert`、`--admin-key`、`--admin-ca` 覆盖。
+
+### 2.2 环境变量覆盖（容器 / StatefulSet）
+
+配置文件是唯一真源；下列 `VELA_*` 变量仅在**运行时**覆盖对应字段，热加载后会再次应用，便于同一配置模板运行多副本：
+
+| 变量 | 覆盖字段 |
+| --- | --- |
+| `VELA_INSTANCE_ID` | `rollout.instance_id` |
+| `VELA_REGION` | `region` |
+| `VELA_DATA_DIR` | `data_dir`（命令行 `--data-dir` 仍优先） |
+| `VELA_COORDINATION_LISTEN` | `coordination.listen` |
+| `VELA_COORDINATION_ADVERTISE_URL` | `rollout.advertise_coordination_url` |
+| `VELA_ADMIN_LISTEN` | `rollout.admin_listen` |
+| `VELA_METRICS_LISTEN` / `VELA_HEALTH_LISTEN` | `observability.*_listen` |
+| `VELA_OTLP_ENDPOINT` / `VELA_OTLP_SERVICE_NAME` | OTLP 导出配置 |
+| `VELA_HOT_RELOAD` | `rollout.hot_reload`（布尔值） |
+| `VELA_CANARY` / `VELA_CANARY_PERCENT` | 灰度准入开关与比例（初始值；运行期优先使用共享 `rollout:*` 元数据） |
+| `VELA_RELAY_ID` / `VELA_RELAY_LISTEN` / `VELA_RELAY_ADVERTISE_URL` / `VELA_RELAY_REGION` | 本地 `relay` 配置（仅 `signaling_and_relay` 实例） |
+
+## 3. 本机 / systemd 部署
+
+1. 构建或安装 `vela-server` 到 `/usr/local/bin`。
+2. 创建低权限用户与数据目录：
+
+   ```bash
+   sudo useradd --system --home /var/lib/vela-server --shell /usr/sbin/nologin vela
+   sudo install -d -o vela -g vela -m 0750 /var/lib/vela-server /etc/vela
+   ```
+
+3. 生成 CA、证书、票据密钥与配置（不要将私钥输出到终端/日志；文件权限应为 `0600`）：
+
+   ```bash
+   sudo VELA_SERVER_BIN=/usr/local/bin/vela-server \
+     deploy/scripts/gen-certs.sh --data-dir /var/lib/vela-server \
+     --server-name coord.example.com --server-name relay.example.com
+   ```
+
+4. 按实际地址、区域、中继目录与网络参数编辑 `/etc/vela/coordination.json` 与 `/etc/vela/relay.json`。协调实例配置 `role=signaling_only` 且不要配置 `relay`；中继实例配置 `role=signaling_and_relay` 与 `relay` 段，并设置 `relay.tls.client_ca_file`（强制 mTLS）。
+5. 安装 `deploy/systemd/vela-server-coordination.service` 与 `deploy/systemd/vela-server-relay.service`（单实例便利模式可用 `vela-server.service`），然后：
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now vela-server-coordination vela-server-relay
+   sudo systemctl reload vela-server-coordination   # SIGHUP 触发热加载
+   ```
+
+systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`RestrictAddressFamilies` 等加固项，停止超时大于默认 `drain_timeout_s`。
+
+## 4. 多实例与多区域
+
+### 4.1 弱状态后端
+
+协调与中继通过 `WeakState` 抽象共享弱状态，默认 `shared_state.backend = "sqlite"`，使用与节点注册/VIP 分配相同的 SQLite 数据库（WAL + busy timeout）：
+
+- `server_instances`：实例注册、角色、region、canary、负载与心跳；
+- `node_presence`：节点在线状态与 TTL（节点 migrates 后由新实例覆盖）；
+- `pending_relays`：跨实例待配对中继会话、票据与备用中继；
+- `relay_load`：中继实例容量、当前会话数、权重/优先级与健康状态；
+- `node_usage_periods`：按 UTC 自然月分桶的节点流量配额；
+- `server_meta`：运行期灰度覆盖（`rollout:<instance_id>`）。
+
+票据本身是短期 Ed25519 自验证令牌，不依赖协调实例内存；节点可连接任意健康协调实例并通过 `peer.sync` 恢复状态。`shared_state.backend = "memory"` 仅用于单实例/测试。
+
+**部署边界（重要）**：
+
+- 单机多实例或共享卷（NFS/CephFS 等支持 POSIX 锁的 RWX 卷）可直接共享同一 SQLite 文件（同区域小规模）。
+- 跨主机/跨区域大规模生产需要把 `WeakState` 替换为外部共享存储适配器（接口已抽象）；当前仓库**未实现** Redis/etcd 等外部适配器，跨主机共享 SQLite 不在已验证范围内。此时仍可通过每区域静态 `relays` 目录与节点多端点故障切换获得可用性，但节点在线状态与配额在所有实例间不共享。
+
+### 4.2 区域感知中继调度
+
+协调服务器把本地 `relay`（若存在）、`relays` 静态目录与 `relay_load` 心跳合并为候选集，选择顺序：
+
+1. 节点 `hello` / `relay.allocate` 中携带的 `preferred_relay_url`（若健康且未满载）；
+2. 与协调实例相同 `region`；
+3. `priority` 数值更小；
+4. 负载率 `(active_sessions + 1) / max_sessions` 更低；
+5. `weight` 更大；
+6. `relay_id` 稳定排序。
+
+票据绑定选中的 `relay_id`/`relay_url`，并在 `RelayAllocation` 中附带 `fallback_relay_urls`。所有中继满载时返回 `rate_limited`（带 `retry_after_ms`）；无任何中继且为 `signaling_only` 时返回 `unavailable`（`details.reason = signaling_only`）。
+
+### 4.3 实例与节点故障切换
+
+- 每个实例通过 `rollout.advertise_coordination_url` 在目录中公布自身；节点配置写入主协调端点与 `failover_coordination_urls`，并在 `hello` / `peer.sync` / `heartbeat` / `server.draining` 事件中动态学习其他健康实例地址。
+- 节点断线重连按候选列表顺序尝试，遇到 `unavailable`（排水/灰度重定向）或连接失败时立即切换到下一个端点；连接成功后更新 `NetworkStatus.server` 与 `EnrolledState.coordination_url`。
+- 中继连接失败时依次尝试分配到的 `relay_url`、`fallback_relay_urls` 与配置的 `failover_relay_urls`；全部失败后重新向协调服务器申请分配。
+- 实例关闭/节点离线时只清理本实例持有的 `node_presence`，不会误删已迁移到其他实例的节点状态。
+
+## 5. Docker 与 Compose
+
+构建镜像（仓库根目录）：
+
+```bash
+docker build -f deploy/docker/Dockerfile -t vela-server:local .
+```
+
+Dockerfile 使用多阶段构建，运行镜像为 `debian:bookworm-slim`，非 root 用户 `10001:10001`，包含 `curl` 健康检查。默认 Rust 构建镜像为 `rust:1.100-bookworm`，可通过 `--build-arg RUST_VERSION=1.92-bookworm` 调整。
+
+生成本机多实例集群配置（协调 A/B + 中继 A/B，共享 CA/SQLite）：
+
+```bash
+deploy/scripts/bootstrap-cluster.sh
+# 如需域名 advertise：
+deploy/scripts/bootstrap-cluster.sh --mode domain --domain vela.example.com
+```
+
+脚本写入 `deploy/docker/data`（挂载为容器内 `/var/lib/vela-server`）和 `deploy/docker/config` 下四份配置。默认 `loopback` 模式使用本机映射端口：
+
+| 实例 | 协调/信令 | 中继 | Admin | Metrics | Health |
+| --- | --- | --- | --- | --- | --- |
+| coord-a | 127.0.0.1:17443 | — | 17445 | 19101 | 18081 |
+| coord-b | 127.0.0.1:27443 | — | 27445 | 29101 | 28081 |
+| relay-a | （容器内 7443，不发布） | 127.0.0.1:17444 | — | 19102 | 18082 |
+| relay-b | （容器内 7443，不发布） | 127.0.0.1:27444 | — | 29102 | 28082 |
+
+启动与观测：
+
+```bash
+docker compose -f deploy/docker/compose.yaml build
+docker compose -f deploy/docker/compose.yaml up -d
+docker compose -f deploy/docker/compose.yaml --profile observability up -d
+```
+
+Compose 内 `otel-collector` 暴露 OTLP/HTTP（4318）与 Prometheus exporter（8889），`prometheus` 抓取四个实例的 `/metrics`（9090）。默认配置关闭 OTLP；需要时在对应实例设置 `VELA_OTLP_ENDPOINT=http://otel-collector:4318`（或写入 `observability.otlp_endpoint`）。
+
+停止与升级：`docker compose stop coord-a` 会发送 SIGTERM，`stop_grace_period: 330s` 大于默认 `drain_timeout_s=300`，实例会先进入排水（`/readyz` 503、通知节点迁移）再等待中继会话结束。
+
+## 6. Kubernetes
+
+清单位于 `deploy/k8s/`：
+
+- `namespace.yaml`、`pvc.yaml`（`vela-data`，默认 ReadWriteMany）；
+- `init-job.yaml`：一次性引导 Job（生成 CA/证书/票据密钥/DB，证书 SAN 含 headless Service 通配符）；
+- `configmap.yaml`：`coordinator.json` 与 `relay.json` 模板；
+- `coordination-statefulset.yaml`（2 副本）与 `relay-statefulset.yaml`（2 副本）：`RollingUpdate`、`startup/readiness/liveness` 探针、`preStop` 调 `vela-server drain`、`terminationGracePeriodSeconds: 330`、只读根文件系统、`drop ALL`、资源请求/限制；
+- `services.yaml`（headless + ClusterIP）、`pdb.yaml`、`networkpolicy.yaml`、`servicemonitor.yaml`（可选 Prometheus Operator）、`kustomization.yaml`。
+
+部署步骤：
+
+```bash
+# 1. 构建并推送镜像到你的 registry，并替换清单中的 vela-server:local
+# 2. 按实际环境修改 pvc.yaml 的 StorageClass、configmap.yaml 的 network_id/cidr/limits
+kubectl apply -f deploy/k8s/namespace.yaml
+kubectl apply -f deploy/k8s/pvc.yaml
+kubectl apply -f deploy/k8s/init-job.yaml
+kubectl -n vela-system wait --for=condition=complete job/vela-bootstrap --timeout=180s
+kubectl apply -k deploy/k8s
+# 可选：kubectl apply -f deploy/k8s/servicemonitor.yaml
+```
+
+说明与限制：
+
+- StatefulSet 名称固定为 `coordination` / `relay`，headless Service DNS 形如 `relay-0.vela-relay-headless.vela-system.svc.cluster.local`；`VELA_RELAY_ID=$(POD_NAME)`、`VELA_INSTANCE_ID=$(POD_NAME)` 与 `VELA_RELAY_ADVERTISE_URL` 使多副本拥有唯一 ID 与地址。`coordinator.json` 的静态 `relays` 与示例中的 `relay-0/1` 对应；新增 relay 副本后如果共享 SQLite，`relay_load` 心跳会自动发现新实例（也可同步更新 ConfigMap）。
+- 外部真实客户端需要可路由的中继/协调地址：将 `VELA_RELAY_ADVERTISE_URL`、`VELA_COORDINATION_ADVERTISE_URL` 改为外部 DNS/LoadBalancer/NodePort 地址，并按需把 `vela-relay` / `vela-coordination` Service 改为 `LoadBalancer` 或使用 L4 入口。示例中的 ClusterIP 仅适合集群内冒烟。
+- 当前 `networkpolicies` 允许集群内任意来源访问 `7443/7444`、以及任意命名空间访问 `8080/9100`；生产环境应收紧为节点出口 IP 与监控命名空间。
+- 多区域部署建议按区域使用独立 StatefulSet（覆盖 `VELA_REGION` / `VELA_RELAY_REGION`）与独立共享存储；跨区域共享一个 SQLite 文件不适合高延迟链路。
+- 本仓库的开发环境没有 Docker/Kubernetes 运行时，因此上述清单做了 YAML/JSON 静态校验，但**未在本环境实际拉起 Docker 或 K8s 集群验证**。
+
+## 7. 配置热加载
+
+配置项及生效方式：
+
+- **可热更**：`limits.*`、`observability.*`（除 `log_format`）、`rollout.canary*` / `drain_timeout_s` / `cert_ttl_s` / `relay_ticket_ttl_s` / `node_offline_timeout_s` / `hot_reload`、`relays.*`、`relay.max_sessions` / `weight` / `priority` / `region` / `advertise_url`、`coordination.listen`、`relay.listen`、`shared_state.instance_heartbeat_s` / `instance_ttl_s`，以及磁盘上的证书/私钥/CA/票据密钥文件（重新读取并热切换）。
+- **需重启**：`role`、`data_dir`、`network.*`、`rollout.admin_listen`、`rollout.instance_id`、`shared_state.backend`、`observability.log_format`。这些字段变化会被报告在 `restart_required` 中，运行时保留旧值，其余可热更字段仍会生效。
+
+触发方式：
+
+1. `rollout.hot_reload = true` 时后台每秒比较配置文件哈希；
+2. Unix `SIGHUP`（`systemctl reload` 或 `kill -HUP`）；
+3. `vela-server reload --config <file>`（通过 mTLS admin 面触发）。
+
+行为保证：
+
+- 先完整校验新配置；非法 JSON/字段不会影响运行中的配置，返回 `reloaded=false` 与 `rejected_reason`，并记录审计/指标。
+- 监听地址变化时先绑定新 QUIC/TCP 监听器，成功后停止旧 accept 循环；旧 QUIC endpoint 会保留到已有连接关闭或超过 `drain_timeout_s`，已有连接不中断。TCP 旧监听立即停止接受新连接，已接受连接继续。
+- TLS 证书更新使用 `Endpoint::set_server_config`（仅影响新连接）与 TCP acceptor 槽热替换；已有 TLS 会话不受影响。
+- 热加载成功后 `vela_server_config_generation` 递增；审计记录 `config.reload`（含 `changed_fields`、`restart_required`）。
+
+## 8. 证书与密钥轮换
+
+脚本：`deploy/scripts/gen-certs.sh`（初始化）、`deploy/scripts/rotate-certs.sh`（轮换并可选 reload）。
+
+### 8.1 服务端 / 管理证书
+
+```bash
+deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind server --reload
+```
+
+- 使用现有 Node CA 重签 `server.crt`/`server.key`，保留现有 SAN，可追加 `--server-name`；旧文件备份到 `<data_dir>/backups/rotate-<UTC>/`。
+- `--reload` 调用 `vela-server reload`，协调与中继的新连接立即使用新证书；旧连接继续。
+- 回滚：停止/排水实例 → 从备份目录复制回原文件 → 启动/重载。
+- `--kind admin-server` 重签管理面证书；当前管理监听在运行时不会热替换 TLS，需重启管理监听（滚动重启实例），命令输出会提示。
+
+### 8.2 中继票据密钥（零中断双公钥）
+
+```bash
+deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --reload
+```
+
+- 生成新 Ed25519 密钥，旧公钥写入 `ticket.pub.prev`，旧文件备份。
+- 中继实例在 `ticket_public_key_file` 之外自动加载 `ticket_public_key_previous_file`（未配置时默认检查数据目录的 `ticket.pub.prev`），因此过渡窗口内新旧票据均可验证。
+- 过渡窗口至少覆盖 `rollout.relay_ticket_ttl_s`；确认所有实例已重载后，可删除 `ticket.pub.prev` 并重启/重载。
+
+### 8.3 CA 滚动（Node CA / Admin CA）
+
+`--kind ca` 只生成 `ca-rollover.crt/key` 与 `admin-ca-rollover.crt/key`，不替换当前信任锚。推荐流程：
+
+1. 在每台协调/中继服务器执行 `cert rotate --kind ca`，得到 rollover CA（相同文件需分发到所有实例）。
+2. 在所有协调/中继实例的 `client_ca_file` 旁配置 `client_ca_previous_file` 指向旧 CA（或将旧 CA 拼接进 `client_ca_file`），先让服务端信任“新 + 旧”节点证书。
+3. 用 rollover Node CA 重新签发服务器/中继证书（当前 CLI 的 `server` 轮换使用数据目录中的当前 Node CA；需要先完成 CA 切换或按脚本手工用 rollover CA 签发）。
+4. 分批续期/重新入网节点证书（节点续期由节点在证书到期前自动发起，指向的当前 CA 仍是 `ca.crt`；因此实际 cutover 需要先用 rollover CA 作为服务器签发 CA 并让节点信任新 CA）。
+5. 所有节点完成切换后，将 rollover CA 原子替换为 `ca.crt`/`ca.key`，移除 previous CA，滚动重启或热重载实例。
+
+完整的自动化 CA 双信任切换（自动签发与节点双侧并发切换）未在 M5 中脚本化；上述为人工可控流程，需在预生产环境演练。
+
+## 9. 灰度升级、排水与回滚
+
+### 9.1 排水
+
+- `vela-server drain --config <file> [--reason ...]` 或 `SIGTERM`（正常关闭）触发：
+  - `/readyz` 立即返回 `503`（`draining`）；
+  - 拒绝新的 `node.register`、`node.hello`、`relay.allocate`（返回 `unavailable`，`details` 带 `reason=draining`、`retry_after_ms`、`coordination_urls`、`relay_directory`；不消耗注册令牌）；
+  - 向所有在线事件订阅节点广播 `server.draining`，节点立即切换到其他健康协调端点；
+  - 已有信令连接、心跳、证书续期与在途中继会话保持；`relay.drain` 等待在途中继会话完成至 `drain_timeout_s`，超时强制关闭。
+- `vela-server resume` 取消排水并把 `/readyz` 恢复为 `200`。
+- Kubernetes `preStop` 调用 `vela-server drain --admin-url https://127.0.0.1:7445`，随后 `SIGTERM` 由 `terminationGracePeriodSeconds` 覆盖排水窗口。
+
+### 9.2 灰度准入与回滚
+
+- 实例可设置 `rollout.canary = true` 与 `rollout.canary_traffic_percent = 0..100`（或启动 env `VELA_CANARY` / `VELA_CANARY_PERCENT`）。
+- 准入使用确定性哈希 `SHA-256(instance_id || ":" || node_id) % 100 < percent`：未命中的节点在 `register`/`hello` 阶段收到 `unavailable` + `reason=canary_rollout` + 健康稳定实例列表；`register` 在消费一次性令牌**之前**拒绝，因此令牌不会浪费。
+- 运行期调整：`vela-server rollout set-canary --instance-id <id> --percent <0-100>`（写入共享 `server_meta` 的 `rollout:<id>`，所有实例心跳会读取）。`--percent 0` 等效回滚/停止灰度准入。
+- 配合镜像/配置版本回滚（K8s `kubectl rollout undo statefulset/relay`、Compose 切回旧镜像 tag）：先 `drain` 新实例，等待节点迁移，再替换/回滚实例；新旧版本协议兼容由 `rollout.min_protocol_version` / `max_protocol_version` 协商保护。
+- 当前未实现自动“金丝雀指标评估 → 自动 promote/rollback”；需运维或外部发布系统根据 Prometheus 指标（`vela_coordination_canary_rejections_total`、错误率、延迟直方图）决策。
+
+## 10. 可观测性
+
+### 10.1 健康与状态
+
+`observability.health_listen`：
+
+- `GET /livez` → `200 ok`（进程存活）；
+- `GET /readyz` → `200 ready`；排水或未就绪 → `503 draining/not ready`；
+- `GET /status` → JSON（region、role、instance_id、version、draining、ready、config_generation、uptime、online_nodes、active_relay_sessions）。
+
+`observability.metrics_listen`：`/metrics`（Prometheus 文本）、`/livez`、`/status`。
+
+### 10.2 Prometheus 指标
+
+在 M3 指标基础上 M5 新增/扩展：
+
+- 协调：`vela_coordination_requests_total{method}`、`vela_coordination_request_duration_seconds`（直方图）、`vela_coordination_rpc_errors_total{method,code}`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`；
+- 中继：`vela_relay_pending_sessions`、`vela_relay_capacity_sessions`、`vela_relay_rejections_total{reason}`、`vela_relay_session_duration_seconds`（直方图）、`vela_relay_session_bytes_total`、`vela_relay_quota_rejections_total`、`vela_relay_rate_limit_rejections_total`；可选 `vela_relay_node_usage_bytes{node_id}`（仅 `observability.metrics_per_node_labels=true`，默认关闭防止高基数）；
+- 实例：`vela_server_build_info{region,role,instance_id,version}`、`vela_server_uptime_seconds`、`vela_server_draining`、`vela_server_ready`、`vela_server_config_generation`、`vela_server_config_reloads_total`、`vela_server_config_reload_failures_total`、`vela_server_canary_traffic_percent`、`vela_server_trace_dropped_spans_total`。
+
+所有指标都带 `region`、`role` 标签（保持既有指标名兼容）。
+
+### 10.3 OpenTelemetry（可选，默认关闭）
+
+配置（默认 `otlp_endpoint: null`，不建立任何外部连接、不引入外部 SDK 依赖）：
+
+```json
+{
+  "observability": {
+    "otlp_endpoint": "http://otel-collector:4318",
+    "otlp_timeout_ms": 3000,
+    "otlp_service_name": "vela-server",
+    "otlp_ca_file": null,
+    "trace_sample_ratio": 0.05
+  }
+}
+```
+
+- 内置 OTLP/HTTP JSON 导出器（`POST <endpoint>/v1/traces`），批量 64 spans / 1 秒刷新，队列满时丢弃并增加 `vela_server_trace_dropped_spans_total`。
+- HTTPS endpoint 需 `otlp_ca_file` 指向信任 CA（否则启动/重载拒绝配置）；OTLP/gRPC 未实现，请使用 collector 的 HTTP receiver（默认 4318）。
+- Span 覆盖：`coordination.<method>`（method、transport、node_id、duration_ms、结果 code）、`relay.register`、`relay.session`（session_id、relay_id、node_a/b、duration_ms、session_bytes）、`config.reload`。不记录请求体、载荷字节、令牌、票据或私钥；敏感属性名会被丢弃，值中的 PEM/`vela_enroll_`/`password=`/`token=` 会替换为 `[redacted]`。
+- 采样由 `trace_sample_ratio` 控制；OTLP 关闭时 `TraceRecorder` 为无操作，不产生后台任务。
+
+### 10.4 日志与审计
+
+- 结构化日志字段：组件上下文、`instance_id`、`node`、`relay_id`、`session`、`code`、`remote`、耗时/字节；日志不输出载荷、令牌、私钥或完整请求体。
+- 审计（`server_audit`）：`node.register`、`cert.renew`、`relay.allocate`、`node.revoke`、`token.*`、`vip.*`、`config.reload`（success/failure + `changed_fields`/`restart_required`）、`instance.drain`/`resume`、`rollout.set`；不记录令牌/私钥/票据。
+
+## 11. 备份与恢复
+
+需要备份的内容（`<data_dir>`）：
+
+- `server.db`（含 WAL/SHM 时先停实例或使用 SQLite 在线备份）：节点、令牌哈希、VIP、月度用量、实例目录、弱状态、审计；
+- `ca.crt`/`ca.key`、`admin-ca.crt`/`admin-ca.key`、`server.crt`/`server.key`、`admin-server.*`、`admin.crt`/`admin.key`、`ticket.pub`/`ticket.key`（及 `.prev`）、`server.json`。
+
+恢复步骤：停止所有实例 → 恢复文件并确保私钥 `0600` → `vela-server check --config <file> --check-files` → 启动一个协调实例 → 启动其余实例与中继 → `vela-server --json instances list` / `status --live` 验证。
+
+## 12. 压测与故障演练
+
+可重复运行脚本（默认 release；`PROFILE=debug` 可快速本地验证）：
+
+```bash
+deploy/scripts/fault-drill.sh > /tmp/vela-fault-drill.json
+deploy/scripts/load-test.sh   > /tmp/vela-load.json
+```
+
+底层工具 `crates/vela-agent/examples/m5_drill.rs` 支持：
+
+- `rolling`：两协调实例 + 两节点；触发排水，等待全部节点迁移并校验 `/readyz`；
+- `failover`：两协调实例 + 节点；直接停止主协调信令端点，等待切换到备用；
+- `load`：多对节点并发建立中继会话，通过 `RunningNode::inject_packet` 注入真实 IPv4 包并统计 payload/relay 吞吐；
+- `quota`：小配额下注入流量，校验 `relay_quota_rejections`、持久化月度用量与配额边界。
+
+实测记录与参数见 `docs/operations/benchmarks.md`。
+
+## 13. 已知限制与未验证项
+
+- **跨主机多区域共享弱状态**：`WeakState` 抽象与 SQLite 共享实现已交付；未实现 Redis/etcd 等外部后端。跨区域部署需评估共享 SQLite 的延迟/锁限制或实现外部适配器。
+- **多副本 relay 的唯一 relay_id**：每个 relay 实例必须使用唯一 `relay_id` 与可达的 `advertise_url`；K8s 示例通过 StatefulSet pod 名与 env 覆盖实现，Compose 通过独立配置文件实现。
+- **Docker / Kubernetes 实机验证**：当前构建环境没有 Docker/Kubernetes，仅完成 YAML/JSON 静态校验与脚本语法校验；首次上线前请按本文档在预生产集群验证。
+- **CA 自动切换**：`cert rotate --kind ca` 生成滚动 CA，但双信任切换与节点批量续期仍需人工编排；没有自动原子切换。
+- **管理面 TLS 热替换**：`admin-server` 证书轮换需要重启管理监听；数据面协调/中继 TLS 可热替换。
+- **OTLP**：仅支持 OTLP/HTTP JSON，不支持 gRPC；HTTPS 需自备 CA 文件。
+- **cargo audit**：CI 已集成 `cargo audit`；本次本地环境因 crates.io 镜像（rsproxy）返回 502/504 且 GitHub Release 下载超时，未能在本机完成真实 advisory 扫描（详见 `docs/operations/benchmarks.md` 的“未验证项”）。
+- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测，但本阶段未在真实 Windows/macOS 桌面或集群上验证服务器多实例故障切换。
+- **大规模/真实公网带宽基准**：本地 loopback 小样本结果不代表生产容量；请在目标硬件与网络环境用 `load-test.sh` 重新测量。

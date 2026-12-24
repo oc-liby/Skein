@@ -1,0 +1,313 @@
+//! TLS 1.3 and QUIC transport construction shared by every network role.
+//!
+//! The same certificates and ALPN policy are used for QUIC/UDP (preferred) and
+//! TLS-over-TCP fallback so signatures, peer identity checks, and revocation
+//! behavior remain identical on both transports.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::server::WebPkiClientVerifier;
+use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
+use vela_types::{ErrorCode, NodeId, VelaError, VelaResult};
+
+use crate::crypto::{node_id_from_cert_der, parse_certificates_pem, parse_private_key_pem};
+
+#[allow(deprecated)]
+pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+pub fn build_root_store(ca_pem: &str) -> VelaResult<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    for cert in parse_certificates_pem(ca_pem)? {
+        roots
+            .add(CertificateDer::from(cert))
+            .map_err(|error| VelaError::validation(format!("invalid CA certificate: {error}")))?;
+    }
+    Ok(roots)
+}
+
+fn load_cert_chain(cert_pem: &str) -> VelaResult<Vec<CertificateDer<'static>>> {
+    Ok(parse_certificates_pem(cert_pem)?
+        .into_iter()
+        .map(CertificateDer::from)
+        .collect())
+}
+
+fn load_private_key(key_pem: &str) -> VelaResult<PrivateKeyDer<'static>> {
+    let der = parse_private_key_pem(key_pem)?;
+    Ok(PrivateKeyDer::Pkcs8(
+        rustls::pki_types::PrivatePkcs8KeyDer::from(der),
+    ))
+}
+
+/// Builds a TLS 1.3 server configuration. When `client_ca_pem` is present,
+/// `allow_unauthenticated` controls whether anonymous clients may connect
+/// (used by the coordination listener so enrollment can present a token
+/// before a node certificate exists). All non-enrollment RPCs still require
+/// an authenticated mTLS peer certificate at the application layer.
+pub fn build_server_tls_config(
+    cert_pem: &str,
+    key_pem: &str,
+    client_ca_pem: Option<&str>,
+    alpn: &[&[u8]],
+    allow_unauthenticated: bool,
+) -> VelaResult<ServerConfig> {
+    let provider = crypto_provider();
+    let verifier = match client_ca_pem {
+        Some(ca_pem) => {
+            let roots = build_root_store(ca_pem)?;
+            let builder =
+                WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone());
+            let builder = if allow_unauthenticated {
+                builder.allow_unauthenticated()
+            } else {
+                builder
+            };
+            builder
+                .build()
+                .map_err(|error| VelaError::validation(format!("invalid client CA: {error}")))?
+        }
+        None => WebPkiClientVerifier::no_client_auth(),
+    };
+    let certs = load_cert_chain(cert_pem)?;
+    let key = load_private_key(key_pem)?;
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| VelaError::internal(format!("configure TLS 1.3 server: {error}")))?
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(certs, key)
+        .map_err(|error| VelaError::validation(format!("invalid server certificate: {error}")))?;
+    config.alpn_protocols = alpn.iter().map(|value| value.to_vec()).collect();
+    Ok(config)
+}
+
+pub fn build_client_tls_config(
+    ca_pem: &str,
+    identity: Option<(&str, &str)>,
+    alpn: &[&[u8]],
+) -> VelaResult<ClientConfig> {
+    let provider = crypto_provider();
+    let roots = build_root_store(ca_pem)?;
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| VelaError::internal(format!("configure TLS 1.3 client: {error}")))?
+        .with_root_certificates(roots);
+    let mut config = match identity {
+        Some((cert_pem, key_pem)) => {
+            let certs = load_cert_chain(cert_pem)?;
+            let key = load_private_key(key_pem)?;
+            builder.with_client_auth_cert(certs, key).map_err(|error| {
+                VelaError::validation(format!("invalid client certificate: {error}"))
+            })?
+        }
+        None => builder.with_no_client_auth(),
+    };
+    config.alpn_protocols = alpn.iter().map(|value| value.to_vec()).collect();
+    Ok(config)
+}
+
+fn build_transport_config(
+    max_idle_timeout: Duration,
+    keep_alive_interval: Option<Duration>,
+) -> VelaResult<Arc<quinn::TransportConfig>> {
+    let mut transport = quinn::TransportConfig::default();
+    let idle = quinn::IdleTimeout::try_from(max_idle_timeout)
+        .map_err(|error| VelaError::validation(format!("invalid QUIC idle timeout: {error}")))?;
+    transport.max_idle_timeout(Some(idle));
+    transport.keep_alive_interval(keep_alive_interval);
+    transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(128));
+    transport.max_concurrent_uni_streams(quinn::VarInt::from_u32(64));
+    Ok(Arc::new(transport))
+}
+
+pub fn build_quic_server_config(
+    tls: ServerConfig,
+    max_idle_timeout: Duration,
+    keep_alive_interval: Option<Duration>,
+) -> VelaResult<quinn::ServerConfig> {
+    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
+        .map_err(|error| VelaError::internal(format!("QUIC server TLS config: {error}")))?;
+    let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
+    config.transport_config(build_transport_config(
+        max_idle_timeout,
+        keep_alive_interval,
+    )?);
+    Ok(config)
+}
+
+pub fn build_quic_client_config(
+    tls: ClientConfig,
+    max_idle_timeout: Duration,
+    keep_alive_interval: Option<Duration>,
+) -> VelaResult<quinn::ClientConfig> {
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
+        .map_err(|error| VelaError::internal(format!("QUIC client TLS config: {error}")))?;
+    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
+    config.transport_config(build_transport_config(
+        max_idle_timeout,
+        keep_alive_interval,
+    )?);
+    Ok(config)
+}
+
+pub async fn connect_quic(
+    endpoint: &quinn::Endpoint,
+    addr: SocketAddr,
+    server_name: &str,
+    client_config: quinn::ClientConfig,
+    timeout: Duration,
+) -> VelaResult<quinn::Connection> {
+    let connecting = endpoint
+        .connect_with(client_config, addr, server_name)
+        .map_err(|error| {
+            VelaError::unavailable(format!(
+                "cannot initiate QUIC connection to {addr}: {error}"
+            ))
+            .with_retryable(true)
+        })?;
+    match tokio::time::timeout(timeout, connecting).await {
+        Ok(Ok(connection)) => Ok(connection),
+        Ok(Err(error)) => Err(VelaError::unavailable(format!(
+            "QUIC connection to {addr} failed: {error}"
+        ))
+        .with_retryable(true)),
+        Err(_) => Err(VelaError::new(
+            ErrorCode::Timeout,
+            format!(
+                "QUIC connection to {addr} timed out after {} ms",
+                timeout.as_millis()
+            ),
+        )),
+    }
+}
+
+pub async fn connect_tls_tcp(
+    addr: SocketAddr,
+    server_name: &str,
+    tls: Arc<ClientConfig>,
+    timeout: Duration,
+) -> VelaResult<tokio_rustls::client::TlsStream<TcpStream>> {
+    let name = ServerName::try_from(server_name.to_owned())
+        .map_err(|error| VelaError::validation(format!("invalid TLS server name: {error}")))?;
+    let connector = TlsConnector::from(tls);
+    let future = async move {
+        let stream = TcpStream::connect(addr)
+            .await
+            .map_err(|error| VelaError::unavailable(format!("TCP connect to {addr}: {error}")))?;
+        let _ = stream.set_nodelay(true);
+        connector
+            .connect(name, stream)
+            .await
+            .map_err(|error| VelaError::unavailable(format!("TLS handshake with {addr}: {error}")))
+    };
+    match tokio::time::timeout(timeout, future).await {
+        Ok(result) => result.map_err(|error| error.with_retryable(true)),
+        Err(_) => Err(VelaError::new(
+            ErrorCode::Timeout,
+            format!("TLS/TCP connection to {addr} timed out"),
+        )),
+    }
+}
+
+pub async fn accept_tls_tcp(
+    listener: &TcpListener,
+    acceptor: TlsAcceptor,
+) -> VelaResult<tokio_rustls::server::TlsStream<TcpStream>> {
+    let (stream, _) = listener
+        .accept()
+        .await
+        .map_err(|error| VelaError::unavailable(format!("TCP accept: {error}")))?;
+    let _ = stream.set_nodelay(true);
+    acceptor
+        .accept(stream)
+        .await
+        .map_err(|error| VelaError::new(ErrorCode::AuthFailed, format!("TLS accept: {error}")))
+}
+
+pub fn certificate_from_peer_identity(
+    identity: Option<Box<dyn std::any::Any>>,
+) -> VelaResult<Vec<u8>> {
+    let identity = identity.ok_or_else(|| {
+        VelaError::new(
+            ErrorCode::AuthFailed,
+            "peer did not present a client certificate",
+        )
+    })?;
+    let certs = identity
+        .downcast::<Vec<CertificateDer<'static>>>()
+        .map_err(|_| VelaError::new(ErrorCode::AuthFailed, "unexpected peer identity type"))?;
+    certs
+        .first()
+        .map(|cert| cert.as_ref().to_vec())
+        .ok_or_else(|| VelaError::new(ErrorCode::AuthFailed, "peer certificate chain is empty"))
+}
+
+pub fn node_id_from_peer_certs(certs: Option<&[CertificateDer<'static>]>) -> VelaResult<NodeId> {
+    let cert = certs.and_then(|chain| chain.first()).ok_or_else(|| {
+        VelaError::new(
+            ErrorCode::AuthFailed,
+            "peer did not present a client certificate",
+        )
+    })?;
+    node_id_from_cert_der(cert.as_ref())
+}
+
+pub fn node_id_from_quic_connection(connection: &quinn::Connection) -> VelaResult<NodeId> {
+    let cert = certificate_from_peer_identity(connection.peer_identity())?;
+    node_id_from_cert_der(&cert)
+}
+
+pub fn is_rate_limited(error: &VelaError) -> bool {
+    error.code == ErrorCode::RateLimited
+}
+
+pub fn is_auth_failed(error: &VelaError) -> bool {
+    matches!(
+        error.code,
+        ErrorCode::AuthFailed | ErrorCode::Unauthorized | ErrorCode::PermissionDenied
+    )
+}
+
+pub fn tls_acceptor(config: Arc<ServerConfig>) -> TlsAcceptor {
+    TlsAcceptor::from(config)
+}
+
+pub fn tls_connector(config: Arc<ClientConfig>) -> TlsConnector {
+    TlsConnector::from(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::CertificateAuthority;
+
+    #[test]
+    fn builds_tls_and_quic_configs_from_issued_certificates() {
+        let ca = CertificateAuthority::generate("Vela Test CA").unwrap();
+        let server = ca
+            .issue_server_certificate(
+                &["localhost".to_owned()],
+                &["127.0.0.1".parse().unwrap()],
+                7,
+            )
+            .unwrap();
+        let server_tls = build_server_tls_config(
+            &server.cert_pem,
+            server.key_pem.as_deref().unwrap(),
+            Some(ca.cert_pem()),
+            &[b"vela-agent/1"],
+            true,
+        )
+        .unwrap();
+        build_quic_server_config(server_tls, Duration::from_secs(10), None).unwrap();
+
+        let client_tls = build_client_tls_config(ca.cert_pem(), None, &[b"vela-agent/1"]).unwrap();
+        build_quic_client_config(client_tls, Duration::from_secs(10), None).unwrap();
+    }
+}

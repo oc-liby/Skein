@@ -1,0 +1,19 @@
+# Optional: requires the Prometheus Operator CRDs.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vela-server
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vela-server
+  namespaceSelector:
+    matchNames:
+      - vela-system
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

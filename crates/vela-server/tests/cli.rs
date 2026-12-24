@@ -1,0 +1,180 @@
+//! Regression tests for the server CLI's JSON piping workflow.
+
+use std::collections::HashSet;
+use std::net::{TcpListener, UdpSocket};
+use std::process::Command;
+use std::sync::{LazyLock, Mutex};
+
+use serde_json::Value;
+
+#[test]
+fn example_config_stdout_is_valid_and_passes_check() {
+    let directory = tempfile::tempdir().unwrap();
+    let example = Command::new(env!("CARGO_BIN_EXE_vela-server"))
+        .arg("example-config")
+        .output()
+        .unwrap();
+    assert!(example.status.success());
+    let parsed: Value =
+        serde_json::from_slice(&example.stdout).expect("example-config stdout must be pure JSON");
+    assert_eq!(parsed["role"], "signaling_and_relay");
+
+    let config_path = directory.path().join("server.json");
+    std::fs::write(&config_path, &example.stdout).unwrap();
+    let check = Command::new(env!("CARGO_BIN_EXE_vela-server"))
+        .args(["--json", "check", "--config"])
+        .arg(&config_path)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let checked: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(checked["ok"], true);
+    assert_eq!(checked["plan"]["role"], "signaling_and_relay");
+}
+
+static ALLOCATED_PORTS: LazyLock<Mutex<HashSet<u16>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn claim_port(port: u16) -> bool {
+    ALLOCATED_PORTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(port)
+}
+
+fn free_dual_port() -> u16 {
+    for _ in 0..200 {
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = udp.local_addr().unwrap().port();
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() && claim_port(port) {
+            return port;
+        }
+    }
+    panic!("no free dual port");
+}
+
+fn free_tcp_port() -> u16 {
+    for _ in 0..200 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        if claim_port(port) {
+            return port;
+        }
+    }
+    panic!("no free tcp port");
+}
+
+fn run_json(args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_vela-server"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "vela-server {args:?} failed\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("stdout must be JSON")
+}
+
+#[test]
+fn init_token_status_node_and_vip_cli_flow() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("server-data");
+    let coord = free_dual_port();
+    let relay = free_dual_port();
+    let admin = free_tcp_port();
+    let metrics = free_tcp_port();
+    let health = free_tcp_port();
+    let init = run_json(&[
+        "--json",
+        "init",
+        "--data-dir",
+        data_dir.to_str().unwrap(),
+        "--listen",
+        &format!("127.0.0.1:{coord}"),
+        "--relay-listen",
+        &format!("127.0.0.1:{relay}"),
+        "--advertise-url",
+        &format!("quic://127.0.0.1:{relay}"),
+        "--admin-listen",
+        &format!("127.0.0.1:{admin}"),
+        "--metrics-listen",
+        &format!("127.0.0.1:{metrics}"),
+        "--health-listen",
+        &format!("127.0.0.1:{health}"),
+        "--region",
+        "cli-test",
+        "--network-name",
+        "cli-net",
+        "--cidr",
+        "10.93.0.0/24",
+        "--server-name",
+        "localhost",
+    ]);
+    assert_eq!(init["ok"], true);
+    let result = &init["result"];
+    let config_path = result["config_path"].as_str().unwrap().to_owned();
+    let network_id = result["network"]["network_id"].as_str().unwrap().to_owned();
+    assert_eq!(result["network"]["cidr"], "10.93.0.0/24");
+
+    let check = run_json(&["--json", "check", "--config", &config_path, "--check-files"]);
+    assert_eq!(check["ok"], true);
+
+    let created = run_json(&[
+        "--json",
+        "token",
+        "create",
+        "--config",
+        &config_path,
+        "--tenant-id",
+        "tenant-cli",
+        "--node-name",
+        "node-cli",
+        "--ttl-seconds",
+        "300",
+    ]);
+    assert_eq!(created["ok"], true);
+    let token = created["result"]["token"].as_str().unwrap();
+    let token_id = created["result"]["token_id"].as_str().unwrap();
+    assert!(token.starts_with("vela_enroll_"));
+
+    let list = run_json(&["--json", "token", "list", "--config", &config_path]);
+    let items = list["result"]["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["token_id"] == token_id));
+    assert!(
+        items
+            .iter()
+            .all(|item| item.get("token").is_none() && item.get("token_hash").is_none())
+    );
+
+    let status = run_json(&["--json", "status", "--config", &config_path]);
+    assert_eq!(status["ok"], true);
+    assert_eq!(status["result"]["total_nodes"], 0);
+    assert_eq!(status["result"]["active_enrollment_tokens"], 1);
+    assert_eq!(status["result"]["network"]["network_id"], network_id);
+
+    let nodes = run_json(&["--json", "node", "list", "--config", &config_path]);
+    assert_eq!(nodes["result"]["items"].as_array().unwrap().len(), 0);
+    let vips = run_json(&["--json", "vip", "list", "--config", &config_path]);
+    assert_eq!(vips["result"]["items"].as_array().unwrap().len(), 0);
+
+    let revoked = run_json(&[
+        "--json",
+        "token",
+        "revoke",
+        "--config",
+        &config_path,
+        "--token-id",
+        token_id,
+    ]);
+    assert_eq!(revoked["result"]["revoked"], true);
+    let status_after = run_json(&["--json", "status", "--config", &config_path]);
+    assert_eq!(status_after["result"]["active_enrollment_tokens"], 0);
+}

@@ -1,0 +1,226 @@
+# 虚拟局域网与 P2P 内网穿透边界
+
+## 1. 产品定位与不变量
+
+虚拟局域网与 P2P 内网穿透是 Vela 的加分能力，服务于 SSH 管理与终端操作，不压过核心叙事，也不允许出现两套相互竞争的组网实现。
+
+四条硬性不变量：
+
+1. **只建一张虚拟网**：整个产品同时最多由一个网络运行时拥有虚拟网卡（Windows Wintun、Linux TUN、macOS utun）、虚拟网段与路由表项。
+2. **虚拟局域网负责机器互通**：`network` / `node` / `virtual_ip` 命名空间拥有节点身份、虚拟 IP、底层 P2P/中继数据面与路径状态。
+3. **P2P 转发负责服务/端口互通**：`forward` / `service` / `local_port` 命名空间只把本机端口映射到虚拟局域网内节点的服务端口，复用已有连通性，不重复打洞、不重复中继、不创建虚拟网卡或默认路由。
+4. **服务器由用户提供**：客户端不内置任何官方协调/中继服务器地址；用户手动填写协调服务器地址，以及可选的中继服务器地址。后续若增加官方服务器，只能是独立可选能力，不改变当前配置模型与协议。
+
+> 当前状态（M4）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows/macOS 虚拟网卡与转发引擎为代码路径/交叉编译验证。客户端仍不内置任何官方服务器。
+
+## 2. 资源命名空间
+
+### 2.1 机器互通：`network` / `node` / `virtual_ip`
+
+| 资源/概念 | ID 前缀 | 职责 |
+| --- | --- | --- |
+| `network` | `net_` | 一个虚拟局域网的配置：名称、虚拟网段 CIDR、MTU、接口 metric、所属服务器配置 |
+| `node` | `node_` | 已入网机器/Agent：节点身份公钥指纹、在线状态、虚拟 IP、能力集、NAT 类型 |
+| `virtual_ip` | `vip_` | 虚拟 IP 分配记录：network、node、address |
+| 虚拟网卡 | — | 本地唯一网络接口，状态字段见 §4.1 |
+| 对端路径 | — | 到每个对端节点的实时路径：直连 / 中继 / 不可达与指标 |
+
+### 2.2 服务互通：`forward` / `service` / `local_port`
+
+| 资源/概念 | ID 前缀 | 职责 |
+| --- | --- | --- |
+| `forward` | `fwd_` | 一条端口转发的绑定与生命周期：协议、本机地址/端口、关联 service、状态 |
+| `service` | `svc_` | 目标节点上的服务定义：协议（TCP/UDP）、远端虚拟 IP、远端端口、目标策略 |
+| `local_port` | 字段 | 本机监听端口，默认绑定 `127.0.0.1`，避免无意暴露到局域网 |
+
+关键边界：
+
+- `forward` **不拥有**虚拟网卡、不安装路由、不参与 NAT 打洞、不直接连接中继服务器。
+- `forward` 打开本机监听端口后，通过虚拟局域网的目标虚拟 IP 发起连接；底层自动使用该对端节点当前路径（P2P 直连或中继）。
+- 当对端路径从直连切到中继（或反向）时，peer 状态机关闭旧链路并立刻在新路径上重建，**同一 `outbound_rx` 队列持续存在**；转发层不重建监听、不要求用户重建 `forward`，已有连接由内核 TCP 重传/新链路继续承载，UDP 会话映射保持不变。
+- `service` 是显式目标白名单：`forward` 只能引用已存在的 `service_id`。`TargetPolicy` 支持 `allowed_cidrs`（默认空 = 仅虚拟网段）、`denied_cidrs`、`allowed_ports`、`denied_ports`；拒绝规则优先。目标必须在虚拟网段内，且与 `node_id` 当前虚拟 IP 一致。
+- `forward` 默认绑定 `127.0.0.1`；绑定非回环地址必须显式传 `allow_non_loopback=true`，成功与失败均写审计。端口冲突在数据库配置层和 OS bind 层双重检测。
+- 每个转发支持 `max_connections`（TCP 并发连接 / UDP 客户端会话上限，1–4096）、`idle_timeout_ms`（1000–86400000）与 `connect_timeout_ms`（默认 10 秒）；统计 `connections_active/total/rejected`、`bytes_sent/received`、`datagrams_sent/received`、最近建连延迟与最近数据面错误。
+- 状态机：`stopped`（用户停止）/`starting`/`active`（监听已绑定且网络、虚拟网卡、目标节点与路径均就绪）/`degraded`（网络在线但目标节点离线或路径不可达，监听已关闭，保留 `enabled=true` 以便自动恢复）/`failed`（网络断开、虚拟网卡不可用或本地启动失败，监听已关闭）。路径切换过程中短暂 `connecting` 有 10 秒宽容期，不拆掉活动监听。
+
+### 2.3 CLI 命名（M3/M4 已实现）
+
+与现有 `vela host`、`vela group`、`vela operation` 保持同一风格，网络与转发在 CLI 中**分开命名**：
+
+```text
+# M3 已实现（经本地 daemon 与统一 IPC）
+vela network status|connect|disconnect|token create
+vela node list|enroll|deploy|install-command|revoke
+vela vip list
+
+# M4 已实现
+vela service list|get|create|update|delete
+vela forward list|get|create|update|delete|start|stop|status
+vela network direct-mode auto|relay-only
+```
+
+资源命名严格分开：`network/node/virtual_ip` 属于机器互通，`forward/service/local_port` 属于服务/端口互通。CLI、IPC、事件、GUI 与 SQLite 表均遵循同一命名空间。
+
+## 3. 三种开源项目组合关系（概念层）
+
+```text
+┌──────────────────────────── 统一 Vela 产品 ────────────────────────────┐
+│                                                                        │
+│  SSH 连接管理器（核心）       虚拟局域网（加分）      P2P 端口转发（加分） │
+│  ┌──────────────────┐        ┌────────────────┐    ┌─────────────────┐ │
+│  │ host / group     │        │ network        │    │ forward         │ │
+│  │ session / PTY    │        │ node / vip     │◄───│ service         │ │
+│  │ SFTP / exec      │        │ TUN/Wintun     │复用│ local_port      │ │
+│  │ jump / proxy     │        │ 直连/中继路径  │    │ 仅端口映射      │ │
+│  └────────┬─────────┘        └───────▲────────┘    └─────────────────┘ │
+│           │                          │ 主动出站                          │
+│           └────── 通过虚拟 IP 连接 ───┘                                 │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                          ┌─────────▼─────────┐
+                          │ 目标机 vela-agent │
+                          │ 正规节点程序/服务 │
+                          └───────────────────┘
+```
+
+三者共享同一个 Rust `core`/`types` 契约、同一个 daemon 状态机、同一个 GUI、同一个本地 CLI 与同一个事件流，但保持资源所有权清晰：
+
+1. **SSH 连接管理器**：产品核心，`host` 配置可指定 `network_node_id` 与虚拟 IP，从而经由虚拟局域网访问目标机 SSH。
+2. **虚拟局域网**：只负责让机器互相可达并提供真实路径状态，不感知 SSH 或具体应用协议。
+3. **P2P 内网穿透**：把服务映射到本地端口，复用虚拟局域网数据面，不新增底层打洞/中继/TUN。
+4. **目标机节点 Agent**：作为正规软件安装（服务/守护进程），主动出站加入网络，不要求目标机开放入站端口，不作为 C2 载荷或命令执行后门。
+
+## 4. 实时状态模型（GUI 与 CLI 共同契约）
+
+产品不能只显示“已连接”。所有网络状态通过 RPC 查询 + 事件订阅实时更新，并在 GUI 与 CLI 中暴露相同字段。
+
+### 4.1 虚拟网卡状态 `VirtualInterfaceState`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `present` | bool | 虚拟网卡是否存在 |
+| `interface_name` | string? | 接口名（如 `vela0`、`utun7`、Wintun 适配器名） |
+| `up` | bool | 接口是否启用 |
+| `local_virtual_ip` | string? | 本地虚拟 IP |
+| `virtual_cidr` | string? | 虚拟网段（如 `10.88.0.0/24`） |
+| `mtu` | u16? | MTU |
+| `metric` | u32? | 接口 metric |
+| `routes_installed` | bool | 虚拟网段路由是否已安装；不得劫持默认路由 |
+
+### 4.2 节点与路径状态 `PeerPathState`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `network_id` | `NetworkId` | 所属网络 |
+| `node_id` | `NodeId` | 对端节点 |
+| `virtual_ip` | string? | 对端虚拟 IP |
+| `online` | bool | 节点是否在线 |
+| `path` | `PathKind` | `connecting` / `direct` / `relayed` / `unreachable` |
+| `transport` | `TransportProtocol?` | `quic` / `udp` / `tcp` / `unknown` |
+| `direct_addr` | string? | 直连时对端地址（IP:port） |
+| `candidate_addrs` | string[] | 交换得到的候选地址（本地/反射/中继提示） |
+| `nat_type` | string? | 当前实现的启发式 NAT 类型（`cone` / `unknown`；对称 NAT 探测属 M5） |
+| `metrics` | `PathMetrics` | 可选延迟 `rtt_ms`、抖动 `jitter_ms`、丢包 `packet_loss_pct`、吞吐 `throughput_tx_bps/rx_bps` |
+| `relay` | `RelayInfo?` | `server`（用户填写地址）、`relay_session_id`、`quota_used_bytes`、`quota_limit_bytes` |
+| `updated_at` | timestamp | 最近状态更新时间 |
+
+此外网络级状态必须包含：
+
+- 当前服务器：用户填写的协调地址（`coordination_url`）与可选中继地址（`relay_url`）；
+- 服务器角色：`signaling_only`（仅信令）或 `signaling_and_relay`（信令+中继）；
+- 本地节点在线状态、虚拟 IP、接口名/网段/路由与 MTU/metric；
+- 当前网络/节点路径汇总（直连数量、中继数量、不可达数量、连接中数量）。
+- 快照 `seq`：与 daemon 持久事件 `event_log.seq` 对齐，用于和 `network.*` 实时事件衔接或在重连后执行 `event.replay` 补齐。
+
+### 4.3 路径变化事件
+
+`PathChangeEvent` 类型已定型，以下主题在 M3 已启用并持久化到 `event_log`（`EventEnvelope.seq` 单调递增，可由 `vela events --after-seq`/`event.replay` 重放）：
+
+- `network.path.changed`：payload 为 `PathChangeEvent`，包含 `network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`。
+- `network.node.state`：payload 为 `NodeStateEvent`，包含节点快照与 `change`（上线/离线/虚拟 IP 变化等）。
+- `forward.created/updated/deleted`：转发配置生命周期事件，payload 为 `ForwardSpec` 或 `DeleteResult`。
+- `forward.state`：转发运行状态变化，payload 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous`、`status`、`reason?`、`last_error?`、`occurred_at`）。
+- `forward.traffic`：ephemeral 流量事件（不落盘，高半区 seq），payload 为 `ForwardTrafficEvent`（含 `path` 与 `ForwardStats`），每秒仅在统计变化时推送。
+- `service.created/updated/deleted`：服务定义与目标策略变更事件。
+
+`PathChangeKind`：
+
+| 值 | 含义 |
+| --- | --- |
+| `direct_established` | P2P 直连建立 |
+| `direct_failed_fallback_relay` | 打洞/直连失败，切换到中继 |
+| `relay_upgraded_to_direct` | 条件改善，从中继升级为直连 |
+| `address_updated` | 本端或对端候选地址变化并完成重协商 |
+| `disconnected` | 对端离线或路径断开 |
+| `reconnecting` | 正在重连/重新探测路径 |
+
+事件带单调递增 `seq`；`NetworkStatus.seq` 返回当前 daemon 事件序号，订阅者断线重连后先取全量状态快照，再以 `seq` 衔接实时事件（保留窗口内用 `event.replay` 补齐，缺口按 `resync_required` 回退全量快照）。路径选择带滞回：中继下连续成功探测才升级直连，直连连续丢失经过阈值才回落中继。
+
+### 4.4 GUI 与 CLI 展示要求
+
+- GUI：已实现「虚拟局域网」与「P2P 端口转发」页面。网络页展示网卡/接口/VIP/网段/路由、服务器地址与角色、当前 `direct_mode`、节点在线与 VIP、每个对端的路径徽标（直连/中继/不可达/连接中）、直连/候选地址、NAT、延迟/丢包/吞吐、中继会话与配额、MTU/metric、路径变化事件流，并提供连接/断开、自动/仅中继切换、注册令牌/安装命令/从 SSH 主机部署入口。转发页提供服务定义与转发 CRUD、启停、实时状态/路径/连接数/流量/延迟与事件流；CLI 操作通过共享事件与轮询在 GUI 中实时同步。
+- CLI（已实现）：`vela network status --json`、`vela node list --json`、`vela vip list --json`、`vela service ...`、`vela forward ...`、`vela events --topic "network.*|forward.*|service.*"` 提供完整字段；AI 可订阅路径、转发状态与流量事件，不依赖解析人类文案。
+- 禁止只返回布尔“已连接”；不可用字段必须为 `null`/缺省并在 UI 标注“不可用”，不能填假值。
+
+## 5. 入网与连通模型
+
+### 5.1 节点加入
+
+1. 用户在自部署协调服务器创建网络/租户并生成**短期、一次性注册令牌**（或安装命令）。
+2. 目标机安装 `vela-agent`（正规安装包/服务）：生成本机 Ed25519 密钥对，私钥只保存在本机受保护目录；用注册令牌通过 TLS 1.3 出站连接协调服务器，提交节点公钥与能力集，换取节点证书/短期会话凭据。
+3. 本地机器上的 daemon（内嵌节点运行时）用同样流程加入同一网络。
+4. 协调服务器完成地址交换后，双方节点尝试 QUIC/UDP 打洞；成功后数据面直连，打洞失败则分配中继。
+5. 目标机无需开放任何入站端口，也无需手动配置防火墙/端口映射。
+
+### 5.2 部署入口（M3 已实现部分）
+
+- 生成注册令牌/安装命令：`vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）与 `vela node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
+- 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
+- 从已知 SSH 主机部署：`vela node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
+- 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS/MSI 与 macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
+- AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
+- Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
+
+### 5.3 SSH 经由虚拟局域网
+
+- 主机配置可设置 `network_node_id`，connect 时解析该节点的当前虚拟 IP；
+- SSH 引擎把虚拟 IP 当作目标地址，经本机虚拟网卡路由；
+- 直连或中继对 SSH 层透明；SSH 连接保持端到端加密，虚拟局域网本身再有节点间加密，中继只看到密文。
+
+## 6. 平台实现要点
+
+| 平台 | 虚拟网卡 | 权限/路由 | 验证状态与备注 |
+| --- | --- | --- | --- |
+| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 `wintun.dll` + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric），全 workspace `x86_64-pc-windows-gnu` 交叉检查通过；**未在 Windows 实机运行** |
+| Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变 |
+| macOS | utun | 需要管理员授权（未来可评估 Network Extension） | 代码路径已实现（`com.apple.net.utun_control` + `ifconfig`/`route`），`x86_64-apple-darwin` 交叉检查通过；**未在 macOS 实机运行** |
+
+同一时刻只允许一个网络运行时管理虚拟网卡：daemon `NetworkManager` 拒绝并发 `network.connect`（`conflict`），并在断开/退出时清理接口与路由；如果未来支持多网络，必须做接口复用/路由聚合设计，禁止简单叠加多个 TUN。当前实现为单活动网络。
+
+## 7. 失败、重连与冲突
+
+- 协调服务器不可达：M5 节点按主端点 + `failover_coordination_urls`（含 `hello`/`peer.sync`/`heartbeat`/`server.draining` 动态学习到的健康实例）依次尝试，遇到 `unavailable`（排水/灰度）立即降级当前端点并切换；全部不可达时进入带抖动的指数退避重连；已有直连/中继数据面在连接存活期间继续工作；CLI 状态显示 `reconnecting`/最后错误与候选端点。
+- 打洞失败：自动分配中继并发出 `direct_failed_fallback_relay`；随后后台周期性探测直连，成功则发 `relay_upgraded_to_direct`。
+- 中继不可达/配额耗尽：协调服务器签发的 `RelayAllocation` 携带 `fallback_relay_urls`；节点按分配主中继 → 备用中继 → 配置的 failover/目录端点依次尝试，全部失败后重新申请分配；配额耗尽返回 `rate_limited` + `retry_after_ms`；已建立直连不受影响；SSH 会话按重连策略处理。
+- 本地 IP/端口变化：通过 `peer.address_update` 重新交换候选地址并触发 `address_updated`；当前通过重建路径恢复，QUIC 连接迁移未实现/未验证。
+- 直连候选：多个候选地址（srflx、host 非回环、回环）按非回环优先排序，并在 `direct_timeout` 内**并发竞速** QUIC 握手，避免单个不可达候选耗尽超时；本端虚拟网段内的地址（TUN/Wintun/utun 虚拟 IP）从 underlay 候选中排除，收到对端候选时也做同样过滤，防止经由虚拟网卡/当前中继链路递归连接自身。握手早于 peer task 注册时，入站连接进入每对端最多 4 条的 pending 队列，注册后立即投递。
+- 转发端口冲突：`forward` 创建时先检查配置表（同协议/端口与通配地址重叠）再检查 OS bind；分别返回 `conflict` + `details.reason=local_port_conflict` 或 `local_port_in_use`。外部端口被占用/转发启动失败不会触发新的打洞/中继。
+- 目标策略拒绝：目标不在虚拟网段、被 `denied_cidrs/denied_ports` 命中、或未命中 `allowed_cidrs/allowed_ports` 时返回 `permission_denied`（退出码 4），`details.reason` 为稳定原因码，并写失败审计。
+- 运行中更新：修改绑定端口、协议、关联服务或目标/限制时，先停止旧监听、尝试绑定新配置；失败时回滚并恢复旧监听，数据库保持旧定义。运行状态启停不推进配置 `revision`。
+- 异常退出/重启：daemon 关闭时主动停止全部转发监听；进程异常退出由内核释放套接字。重启后 `enabled=true` 的转发在 daemon 启动与虚拟局域网重连后由 250ms 对账循环自动恢复；`enabled` 与最近状态/错误持久化在 SQLite，运行中流量不落盘。
+- 卸载/退出：停止节点运行时、删除虚拟网段路由、关闭虚拟网卡、释放节点会话；Linux TUN 退出清理已由集成测试验证；Windows/macOS 清理路径仅交叉编译。
+
+## 8. 交付状态与后续里程碑
+
+| 能力 | 状态 | 归属 |
+| --- | --- | --- |
+| `network/node/virtual_ip/forward/service` 类型与资源命名 | 已定型 | M0 |
+| Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
+| 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过 | M3 |
+| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows/macOS 代码路径通过交叉编译、未实机 | M3 |
+| CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
+| 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
+| 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
+| 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
+| GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |
+| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | 代码路径/CI 编译，未实机 | M6 实机验证 |

@@ -1,0 +1,825 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  FolderOpen,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
+import { errorMessage } from "../api/client";
+import { daemonApi } from "../api/daemon";
+import type {
+  Operation,
+  SftpGetParams,
+  SftpPreviewEnvelope,
+  SftpPutParams,
+  SftpTransferResult,
+  TransferDirection,
+  TransferVerifyMode,
+} from "../api/types";
+import {
+  CopyButton,
+  EmptyState,
+  Field,
+  InlineError,
+  ProgressBar,
+  StatusBadge,
+  operationTone,
+} from "../components/ui";
+import { useI18n } from "../i18n";
+import { useAppStore } from "../state/store";
+import {
+  formatBytes,
+  formatDateTime,
+  formatDuration,
+  shortId,
+} from "../utils/format";
+import { newIdempotencyKey } from "../utils/ids";
+
+function activeStatus(status: string): boolean {
+  return status === "queued" || status === "running";
+}
+
+export function FilesPage() {
+  const { t, locale } = useI18n();
+  const {
+    hosts,
+    sessions,
+    operations,
+    sftpProgress,
+    bridgeStatus,
+    intent,
+    clearIntent,
+    upsertOperation,
+    waitForOperation,
+    cancelOperation,
+    refreshOperations,
+    showToast,
+  } = useAppStore();
+
+  const connectedSessions = useMemo(
+    () => sessions.filter((session) => session.status === "connected"),
+    [sessions],
+  );
+  const [targetMode, setTargetMode] = useState<"host" | "session">("host");
+  const [hostId, setHostId] = useState("");
+  const [sessionId, setSessionId] = useState("");
+  const [direction, setDirection] = useState<TransferDirection>("put");
+  const [localPath, setLocalPath] = useState("");
+  const [remotePath, setRemotePath] = useState("");
+  const [verify, setVerify] = useState<TransferVerifyMode>("size");
+  const [resume, setResume] = useState(false);
+  const [overwrite, setOverwrite] = useState(true);
+  const [chunkSize, setChunkSize] = useState("");
+  const [maxBytes, setMaxBytes] = useState("");
+  const [rateLimit, setRateLimit] = useState("");
+  const [preview, setPreview] = useState<SftpPreviewEnvelope | null>(null);
+  const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"preview" | "start" | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const submitKey = useRef<{ signature: string; key: string } | null>(null);
+
+  useEffect(() => {
+    if (!bridgeStatus.daemon_connected) return;
+    void refreshOperations().catch(() => {});
+  }, [bridgeStatus.daemon_connected, refreshOperations]);
+
+  useEffect(() => {
+    if (!hostId && hosts.length > 0) {
+      setHostId(hosts[0].id);
+    }
+  }, [hostId, hosts]);
+
+  useEffect(() => {
+    if (!sessionId && connectedSessions.length > 0) {
+      setSessionId(connectedSessions[0].id);
+    }
+    if (
+      connectedSessions.length === 0 &&
+      targetMode === "session" &&
+      hosts.length > 0
+    ) {
+      setTargetMode("host");
+    }
+  }, [connectedSessions, hostId, hosts.length, sessionId, targetMode]);
+
+  useEffect(() => {
+    if (intent?.startsWith("host:")) {
+      const id = intent.slice("host:".length);
+      if (hosts.some((host) => host.id === id)) {
+        setTargetMode("host");
+        setHostId(id);
+      }
+      clearIntent();
+    }
+  }, [clearIntent, hosts, intent]);
+
+  const transferOperations = useMemo(
+    () =>
+      operations
+        .filter(
+          (operation) =>
+            operation.kind === "sftp.put" || operation.kind === "sftp.get",
+        )
+        .sort((left, right) => right.created_at.localeCompare(left.created_at)),
+    [operations],
+  );
+
+  const selectedOperation =
+    operations.find((operation) => operation.id === selectedOperationId) ??
+    transferOperations[0] ??
+    null;
+
+  const selectedProgress = selectedOperation
+    ? sftpProgress[selectedOperation.id] ?? null
+    : null;
+
+  const result = useMemo<SftpTransferResult | null>(() => {
+    if (
+      !selectedOperation?.result ||
+      typeof selectedOperation.result !== "object" ||
+      selectedOperation.result === null
+    ) {
+      return null;
+    }
+    return selectedOperation.result as SftpTransferResult;
+  }, [selectedOperation]);
+
+  const parsedProgress = (() => {
+    if (
+      selectedOperation?.status === "succeeded" ||
+      selectedOperation?.status === "failed" ||
+      selectedOperation?.status === "cancelled"
+    ) {
+      return 1;
+    }
+    if (selectedProgress?.percent !== undefined) {
+      return Math.min(1, Math.max(0, selectedProgress.percent / 100));
+    }
+    return selectedOperation?.progress ?? 0;
+  })();
+
+  const buildParams = (): SftpPutParams | SftpGetParams | null => {
+    const local = localPath.trim();
+    const remote = remotePath.trim();
+    if (!local || !remote) {
+      setFormError(t("files.pathRequired"));
+      return null;
+    }
+    if (targetMode === "host" && !hostId) {
+      setFormError(t("files.targetRequired"));
+      return null;
+    }
+    if (targetMode === "session" && !sessionId) {
+      setFormError(t("files.targetRequired"));
+      return null;
+    }
+    const optionalNumber = (
+      raw: string,
+      min: number,
+      max: number,
+      errorKey: Parameters<typeof t>[0],
+    ): number | null | undefined => {
+      if (!raw.trim()) return undefined;
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < min || value > max) {
+        setFormError(t(errorKey));
+        return null;
+      }
+      return value;
+    };
+    const parsedChunk = optionalNumber(
+      chunkSize,
+      4_096,
+      4_194_304,
+      "validation.chunkSize",
+    );
+    if (parsedChunk === null) return null;
+    const parsedMax = optionalNumber(
+      maxBytes,
+      1,
+      68_719_476_736,
+      "validation.maxFileBytes",
+    );
+    if (parsedMax === null) return null;
+    const parsedRate = optionalNumber(
+      rateLimit,
+      1_024,
+      10_737_418_240,
+      "validation.rateLimit",
+    );
+    if (parsedRate === null) return null;
+
+    return {
+      ...(targetMode === "host"
+        ? { host_id: hostId }
+        : { session_id: sessionId }),
+      local_path: local,
+      remote_path: remote,
+      verify,
+      resume,
+      overwrite,
+      ...(parsedChunk !== undefined ? { chunk_size_bytes: parsedChunk } : {}),
+      ...(parsedMax !== undefined ? { max_bytes: parsedMax } : {}),
+      ...(parsedRate !== undefined ? { rate_limit_bps: parsedRate } : {}),
+    };
+  };
+
+  const handlePreview = async () => {
+    setFormError(null);
+    const params = buildParams();
+    if (!params) return;
+    setBusy("preview");
+    setPreview(null);
+    try {
+      const outcome =
+        direction === "put"
+          ? await daemonApi.sftpPut(params, { dry_run: true })
+          : await daemonApi.sftpGet(params, { dry_run: true });
+      setPreview(outcome.result as SftpPreviewEnvelope);
+    } catch (error) {
+      setFormError(errorMessage(error));
+      showToast({
+        tone: "error",
+        title: t("files.previewFailed"),
+        message: errorMessage(error),
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleStart = async () => {
+    setFormError(null);
+    const params = buildParams();
+    if (!params) return;
+    setBusy("start");
+    try {
+      const signature = JSON.stringify({ direction, params });
+      if (!submitKey.current || submitKey.current.signature !== signature) {
+        submitKey.current = {
+          signature,
+          key: newIdempotencyKey("gui-sftp"),
+        };
+      }
+      const outcome =
+        direction === "put"
+          ? await daemonApi.sftpPut(params, {
+              idempotency_key: submitKey.current.key,
+            })
+          : await daemonApi.sftpGet(params, {
+              idempotency_key: submitKey.current.key,
+            });
+      const operation = outcome.result as Operation;
+      upsertOperation(operation);
+      setSelectedOperationId(operation.id);
+      setPreview(null);
+      showToast({
+        tone: "success",
+        title: t("files.started"),
+        message: operation.id,
+      });
+    } catch (error) {
+      setFormError(errorMessage(error));
+      showToast({
+        tone: "error",
+        title: t("files.startFailed"),
+        message: errorMessage(error),
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!selectedOperation) return;
+    const updated = await cancelOperation(selectedOperation.id);
+    if (updated) {
+      showToast({
+        tone: updated.status === "cancelled" ? "success" : "info",
+        title:
+          updated.status === "cancelled"
+            ? t("files.cancelled")
+            : t("operations.notCancellable"),
+      });
+    }
+  };
+
+  const handleWait = async () => {
+    if (!selectedOperation) return;
+    const updated = await waitForOperation(selectedOperation.id, 10_000);
+    if (updated && activeStatus(updated.status)) {
+      showToast({ tone: "info", title: t("operations.waitTimedOut") });
+    }
+  };
+
+  const wholeNumberError = (raw: string, min: number, max: number) => {
+    if (!raw.trim()) return false;
+    const value = Number(raw);
+    return !Number.isInteger(value) || value < min || value > max;
+  };
+  const rangeInvalid =
+    wholeNumberError(chunkSize, 4_096, 4_194_304) ||
+    wholeNumberError(maxBytes, 1, 68_719_476_736) ||
+    wholeNumberError(rateLimit, 1_024, 10_737_418_240);
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h2>{t("files.title")}</h2>
+          <p>{t("files.desc")}</p>
+        </div>
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => void refreshOperations().catch(() => {})}
+        >
+          <RefreshCw size={14} />
+          {t("common.refresh")}
+        </button>
+      </div>
+
+      <div className="files-layout">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h3>{t("files.direction")}</h3>
+              <p>{t("files.dropHint")}</p>
+            </div>
+            <div className="segment-control" style={{ minWidth: 190 }}>
+              <button
+                type="button"
+                className={`segment-button${direction === "put" ? " active" : ""}`}
+                onClick={() => {
+                  setDirection("put");
+                  setPreview(null);
+                }}
+              >
+                <ArrowUpFromLine size={13} style={{ marginRight: 5 }} />
+                {t("files.upload")}
+              </button>
+              <button
+                type="button"
+                className={`segment-button${direction === "get" ? " active" : ""}`}
+                onClick={() => {
+                  setDirection("get");
+                  setPreview(null);
+                }}
+              >
+                <ArrowDownToLine size={13} style={{ marginRight: 5 }} />
+                {t("files.download")}
+              </button>
+            </div>
+          </div>
+          <div className="transfer-panel">
+            <div className="stack">
+              {formError ? <InlineError message={formError} /> : null}
+              <div className="form-grid">
+                <Field label={t("files.target")} className="span-2">
+                  <div className="segment-control">
+                    <button
+                      type="button"
+                      className={`segment-button${targetMode === "host" ? " active" : ""}`}
+                      onClick={() => setTargetMode("host")}
+                    >
+                      {t("files.targetHost")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`segment-button${targetMode === "session" ? " active" : ""}`}
+                      onClick={() => setTargetMode("session")}
+                      disabled={connectedSessions.length === 0}
+                    >
+                      {t("files.targetSession")}
+                    </button>
+                  </div>
+                </Field>
+                {targetMode === "host" ? (
+                  <Field label={t("files.host")} required className="span-2">
+                    <select
+                      className="select"
+                      value={hostId}
+                      onChange={(event) => {
+                        setHostId(event.target.value);
+                        setPreview(null);
+                      }}
+                    >
+                      <option value="">{t("common.selectPlaceholder")}</option>
+                      {hosts.map((host) => (
+                        <option key={host.id} value={host.id}>
+                          {host.name} · {host.username}@{host.hostname}:{host.port}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ) : (
+                  <Field label={t("files.session")} required className="span-2">
+                    <select
+                      className="select"
+                      value={sessionId}
+                      onChange={(event) => {
+                        setSessionId(event.target.value);
+                        setPreview(null);
+                      }}
+                    >
+                      <option value="">{t("common.selectPlaceholder")}</option>
+                      {connectedSessions.map((session) => (
+                        <option key={session.id} value={session.id}>
+                          {session.title} · {session.hostname}:{session.port}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
+                <Field
+                  label={
+                    direction === "put"
+                      ? t("files.localPathPut")
+                      : t("files.localPathGet")
+                  }
+                  required
+                >
+                  <input
+                    className="input mono"
+                    value={localPath}
+                    onChange={(event) => {
+                      setLocalPath(event.target.value);
+                      setPreview(null);
+                    }}
+                    placeholder={direction === "put" ? "/home/user/file.bin" : "/tmp/file.bin"}
+                    spellCheck={false}
+                  />
+                </Field>
+                <Field
+                  label={
+                    direction === "put"
+                      ? t("files.remotePathPut")
+                      : t("files.remotePathGet")
+                  }
+                  required
+                >
+                  <input
+                    className="input mono"
+                    value={remotePath}
+                    onChange={(event) => {
+                      setRemotePath(event.target.value);
+                      setPreview(null);
+                    }}
+                    placeholder="/tmp/file.bin"
+                    spellCheck={false}
+                  />
+                </Field>
+              </div>
+
+              <details>
+                <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 650 }}>
+                  {t("files.advanced")}
+                </summary>
+                <div className="form-grid" style={{ marginTop: 10 }}>
+                  <Field label={t("files.verify")}>
+                    <select
+                      className="select"
+                      value={verify}
+                      onChange={(event) =>
+                        setVerify(event.target.value as TransferVerifyMode)
+                      }
+                    >
+                      <option value="size">{t("files.verifySize")}</option>
+                      <option value="sha256">{t("files.verifySha")}</option>
+                    </select>
+                  </Field>
+                  <div style={{ display: "flex", alignItems: "flex-end", paddingBottom: 8 }}>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={overwrite}
+                        onChange={(event) => setOverwrite(event.target.checked)}
+                      />
+                      <span>{t("files.overwrite")}</span>
+                    </label>
+                  </div>
+                  <div className="span-2">
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={resume}
+                        onChange={(event) => setResume(event.target.checked)}
+                      />
+                      <span>{t("files.resume")}</span>
+                    </label>
+                  </div>
+                  <Field
+                    label={t("files.chunkSize")}
+                    error={
+                      wholeNumberError(chunkSize, 4_096, 4_194_304)
+                        ? t("validation.chunkSize")
+                        : undefined
+                    }
+                  >
+                    <input
+                      className={`input${wholeNumberError(chunkSize, 4_096, 4_194_304) ? " invalid" : ""}`}
+                      type="number"
+                      value={chunkSize}
+                      onChange={(event) => setChunkSize(event.target.value)}
+                      placeholder="32768"
+                    />
+                  </Field>
+                  <Field
+                    label={t("files.maxBytes")}
+                    error={
+                      wholeNumberError(maxBytes, 1, 68_719_476_736)
+                        ? t("validation.maxFileBytes")
+                        : undefined
+                    }
+                  >
+                    <input
+                      className={`input${wholeNumberError(maxBytes, 1, 68_719_476_736) ? " invalid" : ""}`}
+                      type="number"
+                      value={maxBytes}
+                      onChange={(event) => setMaxBytes(event.target.value)}
+                      placeholder="536870912"
+                    />
+                  </Field>
+                  <Field
+                    label={t("files.rateLimit")}
+                    className="span-2"
+                    error={
+                      wholeNumberError(rateLimit, 1_024, 10_737_418_240)
+                        ? t("validation.rateLimit")
+                        : undefined
+                    }
+                  >
+                    <input
+                      className={`input${wholeNumberError(rateLimit, 1_024, 10_737_418_240) ? " invalid" : ""}`}
+                      type="number"
+                      value={rateLimit}
+                      onChange={(event) => setRateLimit(event.target.value)}
+                      placeholder="0"
+                    />
+                  </Field>
+                </div>
+              </details>
+
+              <div className="inline-info">{t("files.remoteBrowseNote")}</div>
+
+              {preview ? (
+                <div className="transfer-progress-card">
+                  <div className="transfer-progress-head">
+                    <strong>{t("files.previewTitle")}</strong>
+                    <StatusBadge tone="info">{t("files.dryRun")}</StatusBadge>
+                  </div>
+                  <dl className="kv-grid">
+                    <div className="kv-item">
+                      <dt>{t("files.direction")}</dt>
+                      <dd>{t(`direction.${preview.direction}`)}</dd>
+                    </div>
+                    <div className="kv-item">
+                      <dt>{t("files.verify")}</dt>
+                      <dd>{t(`verify.${preview.verify}`)}</dd>
+                    </div>
+                    <div className="kv-item">
+                      <dt>{t("files.fileBytes")}</dt>
+                      <dd>
+                        {preview.local_size_bytes !== null &&
+                        preview.local_size_bytes !== undefined
+                          ? formatBytes(preview.local_size_bytes)
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div className="kv-item">
+                      <dt>{t("files.chunkSize")}</dt>
+                      <dd>{formatBytes(preview.chunk_size_bytes)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : null}
+
+              <div className="row wrap" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => void handlePreview()}
+                  disabled={busy !== null || rangeInvalid}
+                >
+                  {busy === "preview" ? <span className="spinner small" /> : <FolderOpen size={14} />}
+                  {t("files.preview")}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => void handleStart()}
+                  disabled={busy !== null || rangeInvalid}
+                >
+                  {busy === "start" ? (
+                    <span className="spinner small" />
+                  ) : direction === "put" ? (
+                    <ArrowUpFromLine size={14} />
+                  ) : (
+                    <ArrowDownToLine size={14} />
+                  )}
+                  {t("files.start")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="stack">
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h3>{t("files.activeTitle")}</h3>
+                <p>{t("files.dropHint")}</p>
+              </div>
+              {selectedOperation ? (
+                <StatusBadge
+                  tone={operationTone(selectedOperation.status)}
+                  dot
+                  pulse={activeStatus(selectedOperation.status)}
+                >
+                  {t(
+                    `status.${selectedOperation.status}` as Parameters<typeof t>[0],
+                  )}
+                </StatusBadge>
+              ) : null}
+            </div>
+            <div className="card-body">
+              {!selectedOperation ? (
+                <EmptyState
+                  compact
+                  icon={<FolderOpen size={22} />}
+                  title={t("files.noActive")}
+                  description={t("files.dryRun")}
+                />
+              ) : (
+                <div className="stack">
+                  <div className="row between">
+                    <div className="row wrap">
+                      <StatusBadge tone="teal">
+                        {selectedOperation.kind === "sftp.put"
+                          ? t("direction.put")
+                          : t("direction.get")}
+                      </StatusBadge>
+                      <span className="mono" style={{ fontSize: 10.5 }}>
+                        {shortId(selectedOperation.id, 10)}
+                      </span>
+                    </div>
+                    <CopyButton text={selectedOperation.id} />
+                  </div>
+
+                  <div>
+                    <div className="progress-row" style={{ marginBottom: 5 }}>
+                      <ProgressBar
+                        value={parsedProgress}
+                        tone={
+                          selectedOperation.status === "failed"
+                            ? "danger"
+                            : selectedOperation.status === "cancelled"
+                              ? "amber"
+                              : "teal"
+                        }
+                        animated={activeStatus(selectedOperation.status)}
+                      />
+                      <span className="mono" style={{ fontSize: 10.5 }}>
+                        {Math.round(parsedProgress * 100)}%
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: 10.5 }}>
+                      {selectedProgress
+                        ? `${formatBytes(selectedProgress.transferred_bytes)} / ${formatBytes(selectedProgress.total_bytes)}`
+                        : (selectedOperation.message ??
+                          formatDateTime(selectedOperation.created_at, locale))}
+                    </div>
+                  </div>
+
+                  {activeStatus(selectedOperation.status) ? (
+                    <div className="row wrap">
+                      <button
+                        type="button"
+                        className="btn sm secondary"
+                        onClick={() => void handleWait()}
+                      >
+                        {t("files.wait")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        onClick={() => void handleCancel()}
+                      >
+                        <XCircle size={13} />
+                        {t("files.cancel")}
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {selectedOperation.error ? (
+                    <InlineError
+                      message={`[${selectedOperation.error.code}] ${selectedOperation.error.message}`}
+                    />
+                  ) : null}
+
+                  {result ? (
+                    <dl className="kv-grid">
+                      <div className="kv-item">
+                        <dt>{t("files.fileBytes")}</dt>
+                        <dd>{formatBytes(result.file_bytes)}</dd>
+                      </div>
+                      <div className="kv-item">
+                        <dt>{t("files.resumedBytes")}</dt>
+                        <dd>{formatBytes(result.resumed_bytes)}</dd>
+                      </div>
+                      <div className="kv-item">
+                        <dt>{t("files.verifiedBy")}</dt>
+                        <dd>{t(`verify.${result.verified_by}`)}</dd>
+                      </div>
+                      <div className="kv-item">
+                        <dt>{t("files.duration")}</dt>
+                        <dd>{formatDuration(result.duration_ms)}</dd>
+                      </div>
+                      <div className="kv-item" style={{ gridColumn: "1 / -1" }}>
+                        <dt>{t("files.sha256")}</dt>
+                        <dd className="hash">{result.sha256}</dd>
+                      </div>
+                    </dl>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h3>{t("files.history")}</h3>
+                <p>{t("files.pickOperation")}</p>
+              </div>
+              <StatusBadge tone="neutral">{transferOperations.length}</StatusBadge>
+            </div>
+            {transferOperations.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<FolderOpen size={20} />}
+                title={t("files.emptyHistory")}
+              />
+            ) : (
+              <div className="pane-scroll" style={{ maxHeight: 360 }}>
+                {transferOperations.map((operation) => {
+                  const opResult =
+                    operation.result &&
+                    typeof operation.result === "object" &&
+                    operation.result !== null
+                      ? (operation.result as SftpTransferResult)
+                      : null;
+                  return (
+                    <div
+                      key={operation.id}
+                      className={`history-row${
+                        selectedOperation?.id === operation.id ? " selected" : ""
+                      }`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedOperationId(operation.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedOperationId(operation.id);
+                        }
+                      }}
+                    >
+                      <StatusBadge
+                        tone={operationTone(operation.status)}
+                        dot={activeStatus(operation.status)}
+                        pulse={activeStatus(operation.status)}
+                      >
+                        {operation.kind === "sftp.put"
+                          ? t("direction.put")
+                          : t("direction.get")}
+                      </StatusBadge>
+                      <div className="compact-row-main">
+                        <div className="compact-row-title mono" style={{ fontSize: 10.5 }}>
+                          {opResult?.remote_path ?? operation.resource_id ?? operation.id}
+                        </div>
+                        <div className="compact-row-sub">
+                          {t(
+                            `status.${operation.status}` as Parameters<typeof t>[0],
+                          )}{" "}
+                          · {formatDateTime(operation.created_at, locale)}
+                        </div>
+                      </div>
+                      <span className="muted" style={{ fontSize: 10 }}>
+                        {activeStatus(operation.status)
+                          ? `${Math.round((operation.progress ?? 0) * 100)}%`
+                          : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Generate Node/Admin CAs, server/admin certificates, relay ticket signing
+# keys, and an initialized SQLite database for a self-hosted Vela server.
+#
+# Usage:
+#   deploy/scripts/gen-certs.sh --data-dir /var/lib/vela-server \
+#     --server-name coord.example.com --server-name relay.example.com
+#
+# The script never prints private keys. Generated private key files are 0600.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DATA_DIR=""
+REGION="local"
+CIDR="10.88.0.0/24"
+ROLE="signaling_and_relay"
+FORCE=0
+SERVER_NAMES=()
+NETWORK_NAME="default"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --data-dir) DATA_DIR="$2"; shift 2 ;;
+    --region) REGION="$2"; shift 2 ;;
+    --cidr) CIDR="$2"; shift 2 ;;
+    --role) ROLE="$2"; shift 2 ;;
+    --network-name) NETWORK_NAME="$2"; shift 2 ;;
+    --server-name) SERVER_NAMES+=("--server-name" "$2"); shift 2 ;;
+    --force) FORCE=1; shift ;;
+    -h|--help)
+      sed -n '2,10p' "$0"
+      exit 0
+      ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ -z "$DATA_DIR" ]]; then
+  echo "error: --data-dir is required" >&2
+  exit 2
+fi
+
+VELA_BIN="${VELA_SERVER_BIN:-}"
+if [[ -z "$VELA_BIN" ]]; then
+  if [[ -x "$ROOT/target/release/vela-server" ]]; then
+    VELA_BIN="$ROOT/target/release/vela-server"
+  elif [[ -x "$ROOT/target/debug/vela-server" ]]; then
+    VELA_BIN="$ROOT/target/debug/vela-server"
+  else
+    (cd "$ROOT" && cargo build --release -p vela-server --bin vela-server)
+    VELA_BIN="$ROOT/target/release/vela-server"
+  fi
+fi
+
+case "$ROLE" in
+  signaling_only|signaling-only) ROLE_ARG="signaling-only" ;;
+  signaling_and_relay|signaling-and-relay) ROLE_ARG="signaling-and-relay" ;;
+  *)
+    echo "error: --role must be signaling_only|signaling-and-relay" >&2
+    exit 2
+    ;;
+esac
+
+ARGS=(
+  --json init
+  --data-dir "$DATA_DIR"
+  --region "$REGION"
+  --role "$ROLE_ARG"
+  --listen 0.0.0.0:7443
+  --relay-listen 0.0.0.0:7444
+  --admin-listen 0.0.0.0:7445
+  --metrics-listen 0.0.0.0:9100
+  --health-listen 0.0.0.0:8080
+  --network-name "$NETWORK_NAME"
+  --cidr "$CIDR"
+)
+if [[ ${#SERVER_NAMES[@]} -gt 0 ]]; then
+  ARGS+=("${SERVER_NAMES[@]}")
+fi
+if [[ "$FORCE" -eq 1 ]]; then
+  ARGS+=(--force)
+fi
+
+"$VELA_BIN" "${ARGS[@]}" >/dev/null
+
+echo "Initialized Vela server data in $DATA_DIR"
+echo "Files:"
+for file in ca.crt ca.key admin-ca.crt admin-ca.key server.crt server.key \
+            admin-server.crt admin-server.key admin.crt admin.key \
+            ticket.pub ticket.key server.json server.db; do
+  path="$DATA_DIR/$file"
+  if [[ -e "$path" ]]; then
+    if [[ -f "$path" ]]; then
+      stat -c '  %a %n' "$path" 2>/dev/null || ls -l "$path"
+    else
+      echo "  $path"
+    fi
+  fi
+done
+echo
+echo "Private key files must be readable only by the vela-server user (0600)."
+echo "Next: edit server.json, configure advertise URLs, and start vela-server run --config <file>."

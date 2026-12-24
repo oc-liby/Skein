@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: relay
+  namespace: vela-system
+  labels:
+    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/component: relay
+spec:
+  serviceName: vela-relay-headless
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/component: relay
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vela-server
+        app.kubernetes.io/component: relay
+    spec:
+      terminationGracePeriodSeconds: 330
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: vela-server
+          image: vela-server:local
+          imagePullPolicy: IfNotPresent
+          args: ["run", "--config", "/etc/vela/server.json"]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: VELA_INSTANCE_ID
+              value: "$(POD_NAME)"
+            - name: VELA_DATA_DIR
+              value: /var/lib/vela-server
+            - name: VELA_RELAY_ID
+              value: "$(POD_NAME)"
+            - name: VELA_RELAY_LISTEN
+              value: 0.0.0.0:7444
+            - name: VELA_RELAY_ADVERTISE_URL
+              value: "quic://$(POD_NAME).vela-relay-headless.vela-system.svc.cluster.local:7444"
+            - name: VELA_ADMIN_LISTEN
+              value: 0.0.0.0:7445
+            - name: VELA_METRICS_LISTEN
+              value: 0.0.0.0:9100
+            - name: VELA_HEALTH_LISTEN
+              value: 0.0.0.0:8080
+            - name: VELA_HOT_RELOAD
+              value: "true"
+            # Coordinate region-aware relay selection by setting the same
+            # VELA_RELAY_REGION on all replicas in a regional deployment.
+            - name: VELA_RELAY_REGION
+              value: region-a
+          ports:
+            - name: relay-udp
+              containerPort: 7444
+              protocol: UDP
+            - name: relay-tcp
+              containerPort: 7444
+              protocol: TCP
+            - name: admin
+              containerPort: 7445
+              protocol: TCP
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /usr/local/bin/vela-server
+                  - drain
+                  - --config
+                  - /etc/vela/server.json
+                  - --admin-url
+                  - https://127.0.0.1:7445
+                  - --reason
+                  - k8s-prestop
+          resources:
+            requests:
+              cpu: 200m
+              memory: 128Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vela/server.json
+              subPath: relay.json
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/vela-server
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: vela-server-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: vela-data
+        - name: tmp
+          emptyDir: {}

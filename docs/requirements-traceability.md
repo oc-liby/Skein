@@ -1,0 +1,215 @@
+# 需求逐条追踪表（M6）
+
+本文把主人产品需求 1–10 节逐条映射到代码、测试、文档与明确限制。状态含义：
+
+- **已实现并验证**：代码、测试、CLI 契约与文档同步，且在 Linux x86_64 实际运行验证。
+- **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
+- **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
+
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows/macOS 的原生桌面、签名安装包与 Wintun/utun 运行尚未在本机实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+
+## 1. 产品定位
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs` | 终端交互针对远程 PTY（`russh`）；本机 PTY shell 未实现，见第 9 节 |
+| 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate` | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows/macOS 托盘交互待原生桌面验收 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows/macOS 交叉编译/CI 单测；平台差异见 `docs/platform-compatibility.md` | 本机仅 Linux 实机；Windows/macOS 安装包、签名、公证由脚本/CI 模板提供，未在本机验证 |
+| 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
+| 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
+
+## 2. 核心功能
+
+### 2.1 主机/连接配置
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 增删改查 | 已实现并验证 | `vela-core::services`（`HostService`）、`vela-daemon::dispatcher`、`vela-store::hosts`、CLI `vela host *`、GUI `HostsPage`/`HostEditor`；集成测试 `crates/vela-cli/tests/vertical_slice.rs`、`crates/vela-store/tests/store_flow.rs` | 删除被跳板机引用的主机会返回 `conflict` |
+| 分组 | 已实现并验证 | `groups` 表与 `GroupService`；CLI `vela group *`；GUI 分组侧栏与 `GroupDialog`；唯一性/排序/引用保护 | 删除分组时主机 `group_id` 置空 |
+| 标签 | 已实现并验证 | `host_tags` 表、`HostDraft.tags`、搜索过滤、GUI 标签输入与展示 | 标签仅用于组织与过滤，不承载权限 |
+| 搜索 | 已实现并验证 | `HostListQuery` 支持 search/group/tag；SQL `LIKE` 转义；`vela host list --search`；测试见 `vertical_slice.rs`、`store_flow.rs` | 搜索大小写不敏感；不做全文检索 |
+| 导入导出 | 已实现并验证 | `HostExportDocument`（`vela.hosts` v1）覆盖分组、标签、凭据引用、`network_node_id`、代理、跳板、超时/keepalive/编码/主机密钥策略/算法/重连参数；`host.export`/`host.import` 支持 dry-run、冲突策略、干跑预览、坐标/跳板环校验；测试 `m2_control_plane.rs::host_export_import_*` | 不导出任何秘密，只导出 `credential_ref` |
+| 连通性测试 | 已实现并验证 | `host.test_connection` 异步 operation，走真实 SSH 认证与代理/跳板路径，返回 `route`/`authenticated`/`error_code`；CLI `vela host test`；测试 `vertical_slice.rs`、`m2_proxy_jump.rs` | 不执行远程命令，只建立会话并断开 |
+| SSH 主机证书 CA 信任 | 已实现并验证 | `crates/vela-core/src/ssh.rs` 自实现 known_hosts 解析：支持 `@cert-authority`、`@revoked`、通配符/hashed 主机模式、证书主体验证、有效期与签名校验；`host_key_policy=strict/accept_new/insecure` 与 pin 仍生效；单测 `validates_host_certificates_against_known_hosts_ca_entries`、`plain_key_verification_coexists_with_ca_entries`、`matches_wildcard_and_hashed_known_hosts_patterns` | 需在主机 `known_hosts_path` 或 `~/.ssh/known_hosts`/Vela known_hosts 写入 `@cert-authority` 行；`accept_new` 不会自动信任未配置 CA 的证书（安全默认） |
+| 主机密钥策略与算法偏好 | 已实现并验证 | `strict`/`accept_new`/`insecure`、SHA-256/512 pin、KEX/cipher/MAC/host-key 算法偏好；测试 `m2_ssh.rs::disconnect_reconnect_and_host_key_policy_verification` | `insecure` 仅用于明确调试场景并在日志告警 |
+
+### 2.2 会话、终端与命令
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 已打开 SSH 会话列表 | 已实现并验证 | `session.list`/`session.get`，CLI `vela session list`，GUI 会话页与 `SessionsPage`；`m2_ssh.rs` 验证多会话与关闭 | 会话记录持久化为检查点（SQLite v7），daemon 重启后自动重连同一 ID |
+| 多标签、多主机、多会话 | 已实现并验证 | GUI `SessionsPage` 使用 `role=tablist/tab`、每会话独立 xterm.js 视图与输出 hub；CLI 支持并发多会话；测试 `m2_ssh.rs` 打开多个会话并分别读输出 | xterm.js 的可访问性/屏幕阅读器体验未做真实辅助技术验收 |
+| 交互式终端 PTY | 已实现并验证 | `russh` 远程 PTY（`open_pty_channel`）、xterm.js、resize、编码、环形缓冲；测试 `pty_sessions_events_resize_encoding_ring_and_exec_on_session` | 本机 PTY shell（`portable-pty`）未实现；当前“PTY”指远程 SSH PTY，见第 9 节 |
+| 非交互执行命令 | 已实现并验证 | `exec.start` operation，`ExecResult`（退出码/信号/stdout/stderr/耗时/截断），支持 host 或 session 目标、超时、取消、2 MiB 输出上限；CLI `vela exec`；测试 `m2_ssh.rs` | 不从 stdin 流式喂入远程命令；命令参数按 CLI 规则拼接 |
+| 读取会话输出 | 已实现并验证 | `session.read` 绝对字节 offset、`next_offset`/`oldest_offset`/`latest_offset`/`truncated`；环形缓冲与多编码边界；CLI/GUI | 输出不落盘；daemon 崩溃后历史输出不恢复，仅恢复会话连接 |
+| 向会话发送输入 | 已实现并验证 | `session.send`，`MAX_SESSION_INPUT_BYTES` 限制、编码转换、actor 队列背压；CLI/GUI | 非连接状态返回明确错误 |
+| 调整终端尺寸 | 已实现并验证 | `session.resize`，列/行/像素尺寸校验、PTY window-change、事件 `session.resized`、检查点更新；CLI/GUI fit | 非连接状态拒绝 |
+| 会话状态、断线检测、重连 | 已实现并验证 | `SessionStatus` 状态机、keepalive、指数退避重连、耗尽后 `failed` 可关闭、事件 `session.status`；测试 `disconnect_reconnect_*`、`reconnect_exhaustion_*`；daemon 重启恢复见 `crates/vela-cli/tests/m6_recovery.rs` | 无法恢复崩溃前的远端 shell 进程；恢复的是同一会话 ID/参数的重新连接，历史输出不恢复 |
+| 超时与编码设置 | 已实现并验证 | 主机 `connect_timeout_ms`、keepalive、exec/SFTP 超时；会话编码 UTF-8/GBK/GB18030/Big5/Shift_JIS/EUC-JP/Latin-1/Windows-1252；测试 `m2_ssh.rs`/`encoding.rs` | 编码为流式解码，不保留不可解码字节 |
+
+### 2.3 文件传输
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 文件上传 | 已实现并验证 | `sftp.put` operation，分块流、进度事件、取消、大小上限、SHA-256 校验、限速、断点续传（`.vela-part`）；CLI/GUI `FilesPage`；测试 `m2_sftp.rs` | 远端目录浏览器未实现，GUI 使用路径输入 |
+| 文件下载 | 已实现并验证 | `sftp.get` operation，staging 文件、完整性校验、前缀校验续传、取消；测试 `m2_sftp.rs` | 同上 |
+| 会话目标 SFTP | 已实现并验证 | 复用已有会话的 SSH 连接打开 SFTP channel；测试 `m2_sftp.rs` | 需要会话处于 `connected` |
+
+### 2.4 跳板、代理、虚拟 IP
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 跳板机 | 已实现并验证 | `jump_host_ids` 递归展开、环检测、引用保护；多跳真实 SSH 集成测试 `m2_proxy_jump.rs`（两跳 + SFTP） | 跳板主机必须有可认证凭据 |
+| 代理 | 已实现并验证 | SOCKS5（含用户名/密码）、HTTP CONNECT（Basic）、`proxy_credential_ref`、代理明文密码禁止出现在 URL；本地 mock 代理测试 `m2_proxy_jump.rs` | 仅支持 `socks5://` 与 `http://`；不支持 proxy auto-config/PAC |
+| 通过虚拟局域网 IP 连接 | 已实现并验证（Linux） | 主机 `network_node_id` 在连接时解析为节点当前虚拟 IP；`vela-core::ssh::apply_network_resolution` + `NetworkManager::resolve_node_ip`；测试 `resolves_network_node_target_to_current_virtual_ip`、`rejects_network_target_without_running_virtual_lan`；M3 真实 TUN/节点测试 | 节点离线/无 VIP 返回明确错误；Windows/macOS TUN 代码路径未实机 |
+
+### 2.5 设置、日志、状态、审计
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 设置管理 | 已实现并验证 | `settings.get/set/list` 强 schema/范围/默认值/敏感引用校验；`settings.updated` 事件与审计；CLI `vela settings`、GUI 设置页；测试 `m2_control_plane.rs` | 目前设置键见 `docs/cli-contract.md`；无 GUI 主题/语言写入 daemon（属于前端本地偏好） |
+| 日志 | 已实现并验证 | `tracing` 结构化日志、内存环形捕获、`diagnose` 脱敏日志摘要、launchd/systemd/服务日志接入；`vela diagnose --json` | 桌面直接启动 daemon 时写入 `data_dir/run/daemon-launch.log`（5 MiB 轮转）；不提供全局日志上传 |
+| 状态 | 已实现并验证 | `system.health`、`system.version`、`forward.status`、`network.status`、GUI 总览/诊断页 | 状态读取是本地 IPC，不开放 TCP |
+| 审计 | 已实现并验证 | `audit.list`/`audit.export`（NDJSON、过滤、存储层递归脱敏）、写操作与失败请求记录；测试 `m2_control_plane.rs`、`store_flow.rs` | 审计保留行数可配置；不记录秘密 |
+
+## 3. AI 操作接口
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 产品提供本地 CLI | 已实现并验证 | `crates/vela-cli`（`vela`），独立 bin，共享 `vela-core`/`vela-types`；`clap` + `serde_json` | CLI 不直接打开数据库 |
+| CLI 调用时 daemon 必须在运行 | 已实现并验证 | 所有 RPC 必须通过 `IpcClient` 连接正在运行的 daemon；缺失 daemon 返回 `unavailable`（退出码 6）；测试 `vertical_slice.rs::health_version_missing_daemon_*` | CLI 本身不会隐式启动 daemon；GUI 提供一键启动 |
+| CLI 连接运行实例，不直接操作数据库 | 已实现并验证 | `crates/vela-ipc` 本地 IPC（Unix Socket / Windows Named Pipe）与 HMAC-SHA256 握手；CLI 无 SQLite 依赖 | 无 |
+| CLI 与 GUI 同一套能力 | 已实现并验证 | GUI `DaemonBridge` 与 CLI 使用同一 `vela-daemon` dispatcher/RPC；M3/M4/M5/M6 测试与 Xvfb 冒烟验证 CLI 写入触发 GUI 实时同步 | 桌面生命周期控制（自启、启动 daemon）是 GUI 本机能力，不属于 daemon RPC |
+| AI 操作后 GUI 实时同步 | 已实现并验证 | 事件总线 + `vela-gui` 事件长连接（订阅 + `event.replay` + 缺口 resync）；测试/冒烟见 `m4_forward.rs` 与平台兼容文档阶段四记录 | GUI 只读/写经 daemon；不模拟点击 |
+| 结构化 JSON 输出 | 已实现并验证 | `vela --json` 统一 `{ok,result,error,operation_id,meta}`；所有资源有前缀 ID（`host_`/`ses_`/`op_`/`cred_`/`node_`/`svc_`/`fwd_` 等） | 人类模式为文本渲染，AI 应使用 `--json` |
+| 统一错误码 | 已实现并验证 | `vela-types::error::ErrorCode`（含 `validation_failed`、`not_found`、`conflict`、`idempotency_conflict`、`unauthorized`、`auth_failed`、`permission_denied`、`timeout`、`cancelled`、`rate_limited`、`unavailable`、`host_key_unknown`、`host_key_mismatch`、`integrity_mismatch` 等）与稳定退出码；测试 `error.rs` | 错误结构见 `docs/cli-contract.md` |
+| 异步 operation_id | 已实现并验证 | `exec.start`、`host.test_connection`、`sftp.put/get`、`network.connect`、`node.deploy` 返回 `operation_id`；持久化 `operations` 表；daemon 重启后未完成操作标记 `interrupted`；测试 `vertical_slice.rs`、`m6_recovery.rs` | 中断操作不可恢复执行；需重新提交 |
+| 查询、等待、取消 | 已实现并验证 | `operation.get/list/wait/cancel`，CLI `vela operation *`；取消传播到 exec/SFTP/网络/部署；测试 `vertical_slice.rs`、`m2_sftp.rs`、`m6_recovery.rs` | 只对声明可取消的未终态操作有效；终态取消返回 `operation_not_cancellable` |
+| 事件订阅 | 已实现并验证 | `event.subscribe/unsubscribe/replay`；`vela events` 长连接 NDJSON、`--after-seq`、topic 过滤、缺口 `resync_required`；事件清单见 `docs/event-replay.md` | 输出/进度/流量为 ephemeral 事件，不落盘、不可重放 |
+| dry-run | 已实现并验证 | 全局 `--dry-run` 与请求级 `dry_run`；主机/分组/凭据/导入/网络/转发/部署/exec/SFTP 等预览；测试覆盖 | dry-run 不写库、不触发真实网络/SSH |
+| 幂等键 | 已实现并验证 | 全局 `--idempotency-key`；写操作持久化幂等结果与请求哈希，冲突返回 `idempotency_conflict`；测试 `vertical_slice.rs`、`m2_control_plane.rs` | 幂等记录保留 24 小时；不同请求复用同键返回冲突 |
+| 批量操作 | 已实现并验证 | `batch.execute` / `vela batch`，支持 `stop_on_error`、逐项 `dry_run`/幂等键、部分失败结果；测试 `vertical_slice.rs` | 敏感操作（如 `network.token.create`）禁止进入 batch |
+| 长连接会话 | 已实现并验证 | `vela events` 长连接；PTY/exec/SFTP 操作复用长连接 SSH 会话；IPC 长连接多路复用 | CLI 单次命令默认短连接，事件订阅为长连接；无 WebSocket/HTTP |
+| 覆盖全部产品能力 | 已实现并验证 | Host/Group/Credential/Session/Exec/SFTP/Settings/Audit/Diagnose/Network/Node/Service/Forward 均有 RPC 与 CLI；`system.version` 动态列出所有方法 | 桌面自启/托盘属于本机桌面壳，不在 daemon RPC；其状态由 GUI 读取 |
+| 凭据不暴露，只传 credential_ref | 已实现并验证 | `credential.import` 只从 stdin 单向写保险库，响应仅元数据；主机/代理只存 `credential_ref`；内存/磁盘/日志无明文测试 `m2_credentials.rs`、`vault.rs`、`m2_ssh.rs` | AI 不应也无法读取秘密；不可用凭据返回 `credential_not_found` |
+
+## 4. 虚拟局域网
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 目标机运行节点程序，主动连接协调/中继 | 已实现并验证（Linux） | `crates/vela-agent`（Ed25519 身份、CSR/PoP、入网/续期/吊销、QUIC/TCP 回退、心跳、自动重连）；测试 `m3_identity.rs`、`m3_runtime.rs`、`m5_failover.rs` | Windows/macOS Agent 未原生验证 |
+| 本地节点加入同一服务器，组成虚拟局域网 | 已实现并验证 | daemon 内嵌 `vela-network` 节点；`vela network connect/status/disconnect`；M3 双节点真实 TUN/ICMP 测试 | 需要用户部署协调/中继服务器 |
+| 自动组成虚拟局域网与虚拟 IP | 已实现并验证 | `network` 配置、协调服务器 VIP 分配、`network.node.state`、`vela vip list`；测试 `m3_runtime.rs`、`m3_network.rs` | 节点离线时 VIP 不可用；VIP 分配由协调服务器权威决定 |
+| 本地虚拟网卡和虚拟网段路由 | 已实现并验证（Linux） | Linux `/dev/net/tun`（`IFF_TUN|IFF_NO_PI`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理、不改默认路由）；Windows Wintun/ macOS utun 代码路径；测试 `m3_tun.rs` | Windows Wintun DLL 需在安装包/环境中提供；macOS utun 未实机 |
+| 浏览器等本地程序访问虚拟局域网服务 | 已实现（Linux） | TUN 模式安装主机路由；M3 真实内核 ICMP 与 TCP/UDP 转发测试 | 实际浏览器访问未自动化；依赖本机路由与目标服务监听 |
+| SSH 管理器通过虚拟 IP 访问目标机 | 已实现并验证 | 主机 `network_node_id` → 节点当前 VIP 解析（见 2.4） | 同上 |
+| 目标机无需开放入站端口 | 已实现并验证 | 节点主动出站连接协调/中继；NAT 出站打洞/中继；测试 `m3_runtime.rs` | 仍需允许出站 UDP/TCP；严格防火墙可能只允许中继 |
+| 部署节点程序 / 安装 Agent / 注册令牌或安装命令 / 从已知 SSH 主机部署 | 已实现并验证（Linux） | `node.install-command` 生成 Linux systemd user/system、macOS LaunchAgent、Windows 服务命令；`network.token.create` 生成一次性短期注册令牌；`node.deploy` 通过已知 SSH 主机上传 Agent、校验 SHA-256、0600 临时令牌、enroll 后删除、支持 `systemd_user|systemd_system|user_process|files_only`；测试 `m3_deploy.rs` | 远程 Windows SSH 部署未实现（仅安装命令模板）；安装命令中一次性 token 需由用户当作秘密处理 |
+| AI 可通过 CLI 完成注册、部署、状态 | 已实现并验证 | `vela network token create`、`vela node list/enroll/deploy/install-command/revoke`、`vela network status`；dry-run/幂等/operation wait/cancel | token 输出只返回一次，不写入数据库/审计 |
+| 客户端不内置服务器，用户填写服务器地址 | 已实现并验证 | `NetworkConnectParams` 无默认 URL；`server` 配置由用户填写；`node install-command` 使用用户提供地址；测试 `example_config_is_valid_and_has_no_builtin_server_defaults` | 无 |
+| 客户端/服务端程序分离 | 已实现并验证 | 客户端 `vela-gui`/`vela-daemon`/`vela`/`vela-agent`；服务端 `vela-server` 独立 bin 与部署资产 | 无 |
+
+## 5. P2P 内网穿透
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 虚拟局域网负责机器互通/P2P/中继，端口转发负责服务级 | 已实现并验证 | `docs/network-boundaries.md`；`network/node/virtual_ip` 与 `service/forward/local_port` 资源分离；M4 双节点转发测试 | 无 |
+| 复用虚拟局域网连通性，不重复打洞/中继/网卡/路由 | 已实现并验证 | `ForwardManager` 直接绑定本机回环端口并通过 `NetworkManager` 的虚拟网段/已有路径连接；M4 测试断言启停前后宿主/netns 网卡与默认路由不变 | 目标服务需监听目标虚拟 IP（或受控的 `0.0.0.0`） |
+| AI CLI 资源命名分开 | 已实现并验证 | `vela network/node/vip` 与 `vela service/forward` 独立子命令与 RPC；`ServiceId`/`ForwardId` 独立前缀；`system.version` 列出全部方法 | 无 |
+| 打洞成功数据面不走服务器；失败回退中继 | 已实现并验证 | `vela-network` QUIC 直连优先、失败回退中继、中继→直连升级；M3/M4 真实双节点测试验证抓包密文与路径切换 | 真实对称 NAT/物理网卡切换未验证；NAT 类型为 `cone|unknown` 启发式 |
+| 信令协调仍需要 | 已实现并验证 | 协调服务器负责地址交换、票据签发、在线状态；数据面路径事件/状态 | 无 |
+| 与虚拟局域网不冲突 | 已实现并验证 | 同一 `NetworkManager`/TUN 单一实例；`forward` 不创建接口/默认路由；M4 断言无新增网卡/路由 | 无 |
+
+## 6. 实时状态
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| GUI 和 CLI 实时显示虚拟局域网状态 | 已实现并验证 | `network.status` 快照 + `network.node.state` / `network.path.changed` 事件；GUI `NetworkPage`；CLI `vela network status`；M4 事件序列测试 | 状态是快照+事件；GUI 使用事件驱动刷新 |
+| 虚拟网卡状态、接口名、本地 VIP、虚拟网段、路由状态 | 已实现并验证 | `NetworkStatus.interface`/`virtual_cidr`/`local_node`/`route` 字段；Linux TUN 实测 | 具体字段见 `docs/cli-contract.md` / `vela-types/src/network.rs` |
+| 节点在线状态、虚拟 IP | 已实现并验证 | `nodes[]`/`local_node`；`network.node.list`、`vela vip list` | 在线状态依赖协调服务器心跳/TTL |
+| 每对端路径：P2P 直连/中继/不可达 | 已实现并验证 | `PeerPathState.path`（`direct`/`relayed`/`unreachable` 等）、`reason`、`updated_at`；M3/M4 测试 | 无 |
+| 当前服务器地址、服务器角色 | 已实现并验证 | `NetworkStatus.server`、`server_role`（`signaling_only`/`signaling_and_relay`） | 无 |
+| 直连地址、候选地址、NAT 类型（可选） | 已实现 | `direct_addr`/`candidate_addrs`/`nat_type`（`cone|unknown`）；M3 测试 | 真实 STUN/对称 NAT 精确探测未实现 |
+| 延迟、丢包、吞吐（可选） | 已实现 | `rtt_ms`/`jitter_ms`/`loss`/吞吐统计与 `forward.traffic`；M4/M5 指标 | 为路径探测/转发统计，不等同于全链路 QoS 测量 |
+| 路径变化事件 | 已实现并验证 | `network.path.changed` 持久事件（直连建立、回退中继、升级直连、断开等），可订阅/重放；M3/M4 测试 | episodic 路径更新频繁时受事件限流影响 |
+| 中继服务器信息、中继会话 ID、配额 | 已实现并验证 | `RelayInfo`、`relay_session_id`、`relay_quota`/`node_usage`；中继票据不出现在状态中；`m3_limits.rs` | 配额按节点/UTC 月周期；跨主机共享依赖 WeakState 后端 |
+| MTU、接口 metric | 已实现 | `NetworkStatus.mtu`/`interface_metric`；Linux TUN 配置与测试 | Windows/macOS 未实机 |
+| 路径状态动态更新、GUI/CLI 可订阅 | 已实现并验证 | `events.subscribe`/`vela events --topic network.*`；GUI 事件桥接；M3/M4 测试 | 无 |
+
+## 7. 中继与协调服务器
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| 信令协调与数据中继分离 | 已实现并验证 | `vela-server` 的 `signaling_only` 与 `signaling_and_relay` 角色；独立监听器/进程/Compose/K8s 清单；配置校验 | 单进程合并模式仅便利开发/小规模 |
+| 协调：注册、鉴权、地址交换、NAT 辅助、中继分配 | 已实现并验证 | `node.hello`/`peer.sync`/`peer.address_update`/`relay.allocate`/`relay.release`/`cert.renew`/`heartbeat`/`goodbye`/`events.subscribe`；测试 `m3_identity.rs`、`m3_runtime.rs`、`m5_operations.rs` | 无 |
+| 中继透明字节流，不解析 SSH/应用协议 | 已实现并验证 | `crates/vela-server/src/relay.rs` 只转发 bytes；内层 TLS 1.3 mTLS 节点间加密；测试抓取密文断言 | 无法防流量分析（长度/时序）；中继不解析明文 |
+| 节点主动出站连接中继 | 已实现并验证 | `relay_client` 主动连接；节点无需入站端口；测试 `m3_runtime.rs` | 仍需出站网络可达 |
+| 端到端加密，中继不可见明文 | 已实现并验证 | `vela-node-e2e/1` 内层 TLS 1.3 mTLS，证书绑定 `node_id`；测试断言中继抓包不含明文 | 密钥/证书轮换需重连，未实现无中断数据面热轮换 |
+| 节点身份证书/密钥/mTLS，非简单共享令牌 | 已实现并验证 | Ed25519 节点身份、Node CA/Admin CA 分离、CSR/PoP、证书签发/续期/吊销；匿名注册后认证 RPC 强制 mTLS | CA 自动 cutover 未实现，需按文档人工滚动 |
+| 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现并验证（有限范围） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享实现；`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` | 外部 Redis/etcd 适配器未实现；跨主机共享 SQLite 仅限同机/共享卷，未在高延迟多区域验证 |
+| 每节点/每租户带宽、并发、时长、流量配额 | 已实现并验证 | 带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、租户维度；测试 `m3_limits.rs`、`m5_operations.rs` | 租户配额边界需按部署配置；无跨主机外部状态时仅局部一致 |
+| 限流、防滥用、黑白名单、异常连接检测 | 已实现并验证 | 连接速率限制、认证失败封禁、allow/deny 名单、待配对会话上限、异常拒绝指标；测试 `m3_limits.rs` | 无 GeoIP/威胁情报；异常检测基于速率/失败/配额 |
+| 完整可观测性：指标、日志、追踪、审计 | 已实现并验证（除实机外部栈） | Prometheus `/metrics`（延迟直方图/错误/配额/路径）、`/livez`/`/readyz`/`/status`、JSON/文本日志、OTLP/HTTP JSON 追踪（默认关闭、采样、脱敏）、审计与配置热加载记录；测试 `m5_operations.rs` | Docker/K8s 实际拉起未验证；OTLP 本机测试通过 mock collector，未验证真实后端 |
+| 配置热加载、健康检查、灰度、优雅下线 | 已实现并验证 | 文件哈希+SIGHUP+mTLS admin `reload`；先绑新监听再停旧；`/readyz` 503 排水；`server.draining` 迁移；`rollout set-canary`；`drain`/`resume`；证书/票据轮换；测试 `m5_operations.rs` | 生产真实负载均衡/K8s 长时间稳定性未验证 |
+| 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；Compose/K8s 多副本清单；M5 测试 | 跨主机外部共享状态未实现；K8s 未实机 |
+| 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/vela-server` 独立 bin、`vela-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
+| 协议版本化/能力协商/QUIC 优先 TCP 回退/连接恢复/地址重协商/断线重连/优雅关闭/幂等/异步 operation/统一错误/事件流 | 已实现并验证 | Agent/Server `[1,1]` 版本/能力协商，QUIC 优先 + TCP/TLS 回退，QUIC 同端口 UDP mux，心跳/重连/故障端点，优雅排水，幂等分配/操作状态与统一错误；测试 `m3_*`/`m5_*` | QUIC 连接迁移（Wi-Fi/蜂窝切换）未在物理网卡验证 |
+
+## 8. 三个开源项目组合关系
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| SSH 连接管理器为核心 | 已实现并验证 | `vela-core` + `vela-daemon` + `vela-gui` + `vela`；SSH/PTY/SFTP/跳板/代理为稳定主链路 | 无 |
+| P2P 内网穿透复用虚拟局域网直连 | 已实现并验证 | `vela-core::forward` + `vela-daemon::forward`；M4 真实双节点测试 | 不重复实现底层打洞/中继 |
+| 目标机节点 Agent 为正规程序 | 已实现并验证 | `vela-agent` 身份、出站连接、enroll/run/install-command/deploy；无隐蔽持久化/C2 语义 | 远程 Windows 部署未实现；Agent 需管理员权限安装 TUN |
+| 统一 GUI、统一 CLI、统一状态 | 已实现并验证 | 单一 daemon/事件总线；GUI/CLI 共享 IPC 与状态；Xvfb 冒烟与端到端测试 | 桌面壳生命周期控制为本地补充能力，不在 daemon RPC |
+
+## 9. 技术选型
+
+| 要求 | 状态 | 实现与证据 | 限制/说明 |
+| --- | --- | --- | --- |
+| Rust | 已实现 | workspace edition 2024，Rust 1.92+（当前 1.100.1） | 无 |
+| GUI：Tauri + Rust，前端 React/Vue/Svelte | 已实现 | Tauri 2.13 + React 19 + TypeScript + Vite 8；`crates/vela-gui` | Windows/macOS 原生桌面验收待做 |
+| 核心逻辑共享 crate | 已实现 | `vela-types`/`vela-core`/`vela-network`/`vela-store`/`vela-ipc` 被 daemon/CLI/GUI/agent/server 共享 | 无 |
+| 本地 CLI 独立 bin，共享 core | 已实现 | `crates/vela-cli` 产出 `vela`；无 SQLite 直连 | 无 |
+| 目标机 Agent Rust 编译各平台 | 已实现（交叉编译/CI），Linux 实测 | `crates/vela-agent`；`.github/workflows/ci.yml` Windows/macOS 编译与单测 | Windows/macOS 原生运行未验证 |
+| SSH：优先 russh | 已实现并验证 | `russh 0.66.2` + `russh-sftp 4.0`；真实 OpenSSH 集成测试 | 无 |
+| 终端：portable-pty | **未实现（明确偏差）** | 远程 SSH PTY 已由 `russh` 完整实现；`portable-pty` 本机 PTY shell 未实现（Cargo.lock 中未引入该依赖） | 原因：产品主链路是远程 SSH 终端；本机 shell 涉及本地进程 PTY/权限/会话模型扩展，留作后续；若需求将 `portable-pty` 视为强制本机功能，该项需补做 |
+| CLI：clap + serde_json | 已实现 | `clap 4.6`、`serde_json 1.0` | 无 |
+| 存储：SQLite/rusqlite + serde | 已实现 | `rusqlite 0.44` bundled、WAL、校验和迁移 v1–v7、serde JSON 字段；`vela-store` | 无 |
+| 本地 IPC：Unix Socket / Windows Named Pipe | 已实现并验证 | `vela-ipc`；Unix socket 路径长度/权限/陈旧清理；Windows Named Pipe 当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；测试 `vela-ipc` 单测与 Windows 交叉编译 | Windows 命名管道运行时 ACL 未在原生 Windows 实测 |
+| 虚拟网卡：Wintun / Linux/macOS TUN/TAP | 已实现（Linux 实测，其余代码路径） | `vela-network/src/tun/{linux,windows,macos}.rs`；Linux `/dev/net/tun` 真实测试；Windows 动态加载 `wintun.dll`；macOS utun；不修改默认路由 | Windows Wintun 必须由安装包/管理员提供 DLL；macOS utun 未实机 |
+| P2P/中继优先复用成熟实现，core 统一管理 | 设计取舍已落地，验证受限 | 研究参考 `Gullix` 与 `ligolo-ng`（`docs/reference-projects.md`）；为避免协议/虚拟网卡/配额/中继边界不匹配，在 `vela-network` 中实现统一协议与数据面，由 `vela-core`/daemon 管理 | 未直接嵌入 Gullix/ligolo-ng；不是“从零重复造轮子”的细节原因见参考项目文档；若要求强制复用第三方运行时，需要重新评估协议与许可证 |
+
+## 10. 输出要求
+
+| 要求 | 状态 | 实现与证据 |
+| --- | --- | --- |
+| 按成熟产品标准设计，不按最小可用版本 | 已实现 | 完整架构、统一错误模型、幂等/审计/脱敏、证书/mTLS、配额/限流、可观测性、部署资产、崩溃恢复、跨平台打包/签名模板与需求追踪表 |
+| 不设计成 Web 服务器产品 | 已实现并验证 | 控制面仅本地 IPC，无监听 TCP HTTP API；所有 CLI/GUI 经 Unix Socket/Named Pipe；`health` 证明 daemon 不开放网络端口 |
+| AI 接口是本地 CLI，不模拟点击 GUI | 已实现并验证 | `vela` 直接调用 daemon RPC；无 UI 自动化；GUI/CLI 同源能力 |
+| 节点部署不是 C2 载荷 | 已实现并验证 | `vela-agent` 是正规节点/服务程序，安装命令与 systemd/launchd/WinSW 模板公开透明；无隐藏嵌套/回连 C2 行为 |
+| 不重复设计两套打洞/中继/虚拟网卡 | 已实现并验证 | 只有 `vela-network`/`NetworkManager` 一套数据面；`forward` 复用其路径；M4 断言无第二张网卡/路由 |
+| 明确区分机器互通与端口/服务互通 | 已实现并验证 | `docs/network-boundaries.md`、资源命名分离、GUI 独立页面、CLI 独立子命令 |
+| 跨平台、安全、审计、可观测性、实时状态、AI 可操作性 | 已实现（平台验证范围见上） | 见第 2–9 节；安全审查见 `docs/security-review.md`；可观测性见 `docs/security-observability.md` |
+
+## M6 对照发现与补齐记录
+
+本轮 M6 逐条核对后直接补齐：
+
+1. **SSH 主机证书 CA 信任**：原先显式返回 `host_certificate_unsupported`；现支持 `@cert-authority`/`@revoked`、通配符/hashed 主机、证书主体/有效期/签名校验，保持 `strict`/`accept_new`/`insecure` 与 pin 语义。
+2. **daemon 崩溃/重启恢复**：新增 SQLite v7 `sessions` 检查点（不含输出和秘密）；daemon 启动时对启动时存在的检查点按原 `SessionId` 重连，正常关闭/失败/关闭会话时清理检查点；`m6_recovery.rs` 真实 kill 进程验证；修复优雅关闭误清除 `auto_connect`，M4 真实双节点测试验证 daemon 重启后网络/路由与活动转发自动恢复。
+3. **桌面生命周期**：GUI 检测 daemon/系统服务并提供一键启动；开机自启（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）与托盘状态/菜单同步；`--minimized` 托盘启动。
+4. **系统服务与打包**：systemd user/system、launchd、WinSW 模板；daemon 安装/卸载/状态脚本；Tauri bundle 配置；Linux deb/tar.gz 实际构建；Windows/macOS 打包与签名/公证模板；发布/校验和/SBOM 流水线。
+5. **更新与发布安全**：默认关闭、无官方服务器；`vela.update.v1` 清单、Ed25519 签名校验、SHA-256、用户确认/回滚策略；`bundle.createUpdaterArtifacts=false`。
+6. **文档与验收**：安装/CLI-AI/备份恢复/故障排查/安全审查/更新/发布/M6 验收文档与逐条追踪表。
+
+仍未补齐或明确受限：
+
+- **本机 PTY shell（portable-pty）**：远程 PTY 已完成；本机 shell 未实现（见第 9 节）。原因：需新增本地进程 PTY 会话类型、权限/沙箱策略、跨平台 shell 与 GUI 本机标签语义；不阻塞远程 SSH 主链路。
+- **凭据/DEK 轮换与跨机加密迁移**：保险库已有逐凭据 DEK 与 OS keychain/文件后备，但自动轮换、跨机迁移未实现。
+- **远端 SFTP 目录浏览**：上传/下载、续传、校验完成；目录浏览仍是后续增强。
+- **目标端 `127.0.0.1` 服务代理**：目标服务需监听 VIP 或受控 `0.0.0.0`；显式白名单代理未实现。
+- **外部共享状态适配器**：多实例共享基于共享 SQLite；Redis/etcd 等跨主机适配器未实现。
+- **Docker/K8s 实机验证、Windows/macOS 原生桌面/TUN/服务实机验证、`cargo audit` 本机扫描**：资产/配置/CI 已交付，本环境无运行时或网络条件，不能声称已实机通过。
+- **自动安装更新器**：已交付签名清单、验证器与策略；默认不启用自动下载/安装，也不内置官方更新服务器，用户通过所选渠道分发安装包。

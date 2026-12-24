@@ -1,0 +1,83 @@
+# Install, uninstall, or inspect the Vela daemon as a regular Windows service
+# using WinSW (https://github.com/winsw/winsw). This is a standard local
+# service wrapper, not a C2 or hidden persistence mechanism.
+param(
+    [ValidateSet("install", "uninstall", "status")]
+    [string]$Action = "install",
+    [string]$WinswPath = $env:WINSW_EXE,
+    [string]$VelaDaemonPath = "",
+    [string]$InstallDir = "$env:ProgramFiles\Vela",
+    [string]$DataDir = "$env:ProgramData\Vela\Daemon",
+    [string]$LogDir = "$env:ProgramData\Vela\Logs",
+    [switch]$NoStart,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = "Stop"
+$RootDir = Split-Path -Parent $PSScriptRoot
+$TemplatePath = Join-Path $RootDir "deploy\windows\vela-daemon-service.xml"
+$ServiceExe = Join-Path $InstallDir "vela-daemon-service.exe"
+
+if ([string]::IsNullOrWhiteSpace($VelaDaemonPath)) {
+    $VelaDaemonPath = Join-Path $InstallDir "vela-daemon.exe"
+}
+
+if ($Action -eq "install" -and [string]::IsNullOrWhiteSpace($WinswPath)) {
+    throw "WinSW is required. Download WinSW v2, verify its SHA-256, and pass -WinswPath or set WINSW_EXE."
+}
+
+switch ($Action) {
+    "install" {
+        if (-not (Test-Path -LiteralPath $VelaDaemonPath)) {
+            throw "vela-daemon executable not found: $VelaDaemonPath"
+        }
+        if (-not (Test-Path -LiteralPath $WinswPath)) {
+            throw "WinSW executable not found: $WinswPath"
+        }
+        if (-not (Test-Path -LiteralPath $TemplatePath)) {
+            throw "Service template not found: $TemplatePath"
+        }
+        $xml = Get-Content -Raw -LiteralPath $TemplatePath
+        $xml = $xml.Replace("@@VELA_DAEMON_EXE@@", $VelaDaemonPath)
+        $xml = $xml.Replace("@@DATA_DIR@@", $DataDir)
+        $xml = $xml.Replace("@@INSTALL_DIR@@", $InstallDir)
+        $xml = $xml.Replace("@@LOG_DIR@@", $LogDir)
+        if ($DryRun) {
+            Write-Host "dry-run: would install service files to $InstallDir"
+            Write-Host $xml
+            exit 0
+        }
+        New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir, $LogDir | Out-Null
+        Copy-Item -Force -LiteralPath $WinswPath -Destination $ServiceExe
+        Set-Content -Encoding UTF8 -LiteralPath "$ServiceExe.xml" -Value $xml
+        & $ServiceExe install
+        if ($LASTEXITCODE -ne 0) { throw "WinSW install failed with exit code $LASTEXITCODE" }
+        if (-not $NoStart) {
+            & $ServiceExe start
+            if ($LASTEXITCODE -ne 0) { throw "WinSW start failed with exit code $LASTEXITCODE" }
+        }
+        Write-Host "installed VelaDaemon (data directory: $DataDir)"
+    }
+    "uninstall" {
+        if ($DryRun) {
+            Write-Host "dry-run: would stop and remove VelaDaemon"
+            exit 0
+        }
+        if (Test-Path -LiteralPath $ServiceExe) {
+            & $ServiceExe stop | Out-Null
+            & $ServiceExe uninstall
+        } else {
+            sc.exe stop VelaDaemon | Out-Null
+            sc.exe delete VelaDaemon | Out-Null
+        }
+        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $ServiceExe, "$ServiceExe.xml"
+        Write-Host "removed VelaDaemon (data and logs are preserved)"
+    }
+    "status" {
+        if (Test-Path -LiteralPath $ServiceExe) {
+            & $ServiceExe status
+        } else {
+            sc.exe query VelaDaemon
+        }
+    }
+}

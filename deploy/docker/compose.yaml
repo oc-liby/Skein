@@ -1,0 +1,128 @@
+# Local multi-instance deployment example: coordination and relay processes
+# are separate containers sharing one self-hosted data directory (CA material,
+# SQLite weak state, and durable node records).
+#
+# Bootstrap the CA, database, and four instance configs first:
+#   deploy/scripts/bootstrap-cluster.sh
+# Then:
+#   docker compose -f deploy/docker/compose.yaml up -d
+# Optional observability stack:
+#   docker compose -f deploy/docker/compose.yaml --profile observability up -d
+#
+# All ports are bound to 127.0.0.1 by default. Replace advertise URLs and
+# firewall rules before exposing an instance to real networks.
+
+name: vela-m5
+
+services:
+  coord-a:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: vela-server:local
+    command: ["run", "--config", "/etc/vela/coord-a.json"]
+    restart: unless-stopped
+    stop_grace_period: 330s
+    volumes:
+      - ./config:/etc/vela:ro
+      - ./data:/var/lib/vela-server
+    ports:
+      - "127.0.0.1:17443:7443/udp"
+      - "127.0.0.1:17443:7443/tcp"
+      - "127.0.0.1:17445:7445"
+      - "127.0.0.1:19101:9100"
+      - "127.0.0.1:18081:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  coord-b:
+    image: vela-server:local
+    command: ["run", "--config", "/etc/vela/coord-b.json"]
+    restart: unless-stopped
+    stop_grace_period: 330s
+    depends_on:
+      coord-a:
+        condition: service_started
+    volumes:
+      - ./config:/etc/vela:ro
+      - ./data:/var/lib/vela-server
+    ports:
+      - "127.0.0.1:27443:7443/udp"
+      - "127.0.0.1:27443:7443/tcp"
+      - "127.0.0.1:27445:7445"
+      - "127.0.0.1:29101:9100"
+      - "127.0.0.1:28081:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  relay-a:
+    image: vela-server:local
+    command: ["run", "--config", "/etc/vela/relay-a.json"]
+    restart: unless-stopped
+    stop_grace_period: 330s
+    depends_on:
+      coord-a:
+        condition: service_started
+    volumes:
+      - ./config:/etc/vela:ro
+      - ./data:/var/lib/vela-server
+    ports:
+      - "127.0.0.1:17444:7444/udp"
+      - "127.0.0.1:17444:7444/tcp"
+      - "127.0.0.1:19102:9100"
+      - "127.0.0.1:18082:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  relay-b:
+    image: vela-server:local
+    command: ["run", "--config", "/etc/vela/relay-b.json"]
+    restart: unless-stopped
+    stop_grace_period: 330s
+    depends_on:
+      coord-a:
+        condition: service_started
+    volumes:
+      - ./config:/etc/vela:ro
+      - ./data:/var/lib/vela-server
+    ports:
+      - "127.0.0.1:27444:7444/udp"
+      - "127.0.0.1:27444:7444/tcp"
+      - "127.0.0.1:29102:9100"
+      - "127.0.0.1:28082:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  otel-collector:
+    profiles: ["observability"]
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8889:8889"
+
+  prometheus:
+    profiles: ["observability"]
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"

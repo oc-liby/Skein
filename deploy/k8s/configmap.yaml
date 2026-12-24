@@ -1,0 +1,165 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vela-server-config
+  namespace: vela-system
+data:
+  # Replace the network id/cidr, region, limits, and relay directory entries
+  # with values matching your deployment. All instances must use the same
+  # network_id, cidr, CA, and ticket verification key.
+  coordinator.json: |
+    {
+      "region": "region-a",
+      "role": "signaling_only",
+      "coordination": {
+        "listen": "0.0.0.0:7443",
+        "tls": {
+          "cert_file": "/var/lib/vela-server/server.crt",
+          "key_file": "/var/lib/vela-server/server.key",
+          "client_ca_file": "/var/lib/vela-server/ca.crt"
+        }
+      },
+      "relays": [
+        {
+          "relay_id": "relay-0",
+          "region": "region-a",
+          "url": "quic://relay-0.vela-relay-headless.vela-system.svc.cluster.local:7444",
+          "max_sessions": 10000,
+          "weight": 100,
+          "priority": 100,
+          "enabled": true
+        },
+        {
+          "relay_id": "relay-1",
+          "region": "region-b",
+          "url": "quic://relay-1.vela-relay-headless.vela-system.svc.cluster.local:7444",
+          "max_sessions": 10000,
+          "weight": 100,
+          "priority": 100,
+          "enabled": true
+        }
+      ],
+      "data_dir": "/var/lib/vela-server",
+      "network": {
+        "network_id": "net_00000000000000000000000000000001",
+        "name": "default",
+        "cidr": "10.88.0.0/24",
+        "mtu": 1380,
+        "interface_metric": 5300
+      },
+      "limits": {
+        "per_node_bandwidth_bps": 50000000,
+        "per_node_max_sessions": 256,
+        "per_node_max_session_duration_s": 86400,
+        "per_node_max_monthly_bytes": 107374182400,
+        "max_connections_per_ip_per_minute": 600,
+        "idle_timeout_s": 60,
+        "per_node_max_pending_sessions": 64,
+        "allowlist": [],
+        "denylist": []
+      },
+      "observability": {
+        "metrics_listen": "0.0.0.0:9100",
+        "health_listen": "0.0.0.0:8080",
+        "log_format": "json",
+        "trace_sample_ratio": 0.05,
+        "audit_enabled": true,
+        "otlp_timeout_ms": 3000,
+        "metrics_per_node_labels": false
+      },
+      "rollout": {
+        "drain_timeout_s": 300,
+        "min_protocol_version": 1,
+        "max_protocol_version": 1,
+        "admin_listen": "0.0.0.0:7445",
+        "hot_reload": true,
+        "cert_ttl_s": 86400,
+        "relay_ticket_ttl_s": 60,
+        "node_offline_timeout_s": 30,
+        "instance_id": "coordinator-placeholder",
+        "advertise_coordination_url": "quic://coordinator-placeholder:7443",
+        "canary": false,
+        "canary_traffic_percent": 0
+      },
+      "shared_state": {
+        "backend": "sqlite",
+        "instance_heartbeat_s": 5,
+        "instance_ttl_s": 15
+      }
+    }
+  relay.json: |
+    {
+      "region": "region-a",
+      "role": "signaling_and_relay",
+      "coordination": {
+        "listen": "0.0.0.0:7443",
+        "tls": {
+          "cert_file": "/var/lib/vela-server/server.crt",
+          "key_file": "/var/lib/vela-server/server.key",
+          "client_ca_file": "/var/lib/vela-server/ca.crt"
+        }
+      },
+      "relay": {
+        "listen": "0.0.0.0:7444",
+        "advertise_url": "quic://relay-placeholder:7444",
+        "relay_id": "relay-placeholder",
+        "max_sessions": 10000,
+        "tls": {
+          "cert_file": "/var/lib/vela-server/server.crt",
+          "key_file": "/var/lib/vela-server/server.key",
+          "client_ca_file": "/var/lib/vela-server/ca.crt"
+        },
+        "ticket_public_key_file": "/var/lib/vela-server/ticket.pub",
+        "region": "region-a",
+        "weight": 100,
+        "priority": 100
+      },
+      "relays": [],
+      "data_dir": "/var/lib/vela-server",
+      "network": {
+        "network_id": "net_00000000000000000000000000000001",
+        "name": "default",
+        "cidr": "10.88.0.0/24",
+        "mtu": 1380,
+        "interface_metric": 5300
+      },
+      "limits": {
+        "per_node_bandwidth_bps": 50000000,
+        "per_node_max_sessions": 256,
+        "per_node_max_session_duration_s": 86400,
+        "per_node_max_monthly_bytes": 107374182400,
+        "max_connections_per_ip_per_minute": 600,
+        "idle_timeout_s": 60,
+        "per_node_max_pending_sessions": 64,
+        "allowlist": [],
+        "denylist": []
+      },
+      "observability": {
+        "metrics_listen": "0.0.0.0:9100",
+        "health_listen": "0.0.0.0:8080",
+        "log_format": "json",
+        "trace_sample_ratio": 0.05,
+        "audit_enabled": true,
+        "otlp_timeout_ms": 3000,
+        "metrics_per_node_labels": false
+      },
+      "rollout": {
+        "drain_timeout_s": 300,
+        "min_protocol_version": 1,
+        "max_protocol_version": 1,
+        "admin_listen": "0.0.0.0:7445",
+        "hot_reload": true,
+        "cert_ttl_s": 86400,
+        "relay_ticket_ttl_s": 60,
+        "node_offline_timeout_s": 30,
+        "instance_id": "relay-placeholder",
+        "advertise_coordination_url": null,
+        "canary": false,
+        "canary_traffic_percent": 0
+      },
+      "shared_state": {
+        "backend": "sqlite",
+        "instance_heartbeat_s": 5,
+        "instance_ttl_s": 15
+      }
+    }

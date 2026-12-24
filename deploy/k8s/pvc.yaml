@@ -1,0 +1,21 @@
+# Shared weak-state storage for coordination and relay instances.
+#
+# Vela coordination/relay instances share CA material, the SQLite database
+# (server.db) used for node records/VIPs/quotas/weak state, and relay load
+# heartbeats. This manifest uses a ReadWriteMany volume suitable for a
+# same-region cluster with a POSIX-locking NFS/CephFS class.
+#
+# For multi-region or very large fleets, replace the shared SQLite weak-state
+# backend through the WeakState abstraction described in docs/deployment.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vela-data
+  namespace: vela-system
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 2Gi
+  # storageClassName: nfs-client

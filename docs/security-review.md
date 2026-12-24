@@ -1,0 +1,122 @@
+# 安全审查与发布检查清单
+
+本文记录 Vela M6 的安全设计、已实现的防护、威胁模型、审查发现与明确未验证项。它同时作为发布前检查清单使用。
+
+## 1. 资产与信任边界
+
+| 资产 | 位置 | 保护目标 |
+| --- | --- | --- |
+| SSH 密码、私钥、口令、代理密码 | OS Keychain 或 0600 加密文件保险库 | 不进入 SQLite、日志、事件、审计、IPC 响应；只以 `credential_ref` 引用 |
+| IPC token / 本地 socket/pipe | `<data-dir>/run/ipc.token`；Unix socket / Windows Named Pipe | 仅当前 OS 用户可连接；防止本机其他用户/远程 SMB 命名管道访问 |
+| 节点私钥/证书/CA | `<data-dir>/network/`、目标机 `/etc/vela-agent` 等 | 0600/0700；CSR + PoP；CA 分离；证书吊销 |
+| 服务器管理面与票据密钥 | 用户自建服务器数据目录 | 独立 Admin CA mTLS；私钥 0600；双公钥滚动过渡 |
+| 本地数据库/事件/审计 | `<data-dir>/vela.db` | daemon 独占；WAL；迁移校验和；写操作事务化；审计脱敏 |
+| 发布产物与更新清单 | 用户选择的发布渠道/本地介质 | SHA-256、Ed25519 清单签名、平台适配、用户确认；无内置官方服务器 |
+
+信任边界：
+
+1. 本机当前用户是本地控制面的信任主体；IPC 不开放 TCP/HTTP，不监听网络接口；
+2. 中继服务器不可信：只转发密文字节，节点间内层 TLS 1.3 mTLS 端到端加密；
+3. 协调服务器由用户自行部署并持有网络 CA；客户端只信任用户显式提供的 CA/证书；
+4. 第三方更新源不可信：仅在清单 Ed25519 签名与资产 SHA-256 均校验通过、版本/平台匹配后，由用户确认安装。
+
+## 2. 已实现的控制
+
+### 2.1 本地控制面
+
+- Unix Socket：数据目录/运行目录 0700，token 0600 且拒绝符号链接；Windows Named Pipe 显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；
+- HMAC-SHA256 双向握手（挑战/响应），每数据目录 256-bit 随机 token；协议版本协商；
+- 控制面背压：每连接 32 个在途请求、排队超时、150 秒硬超时、`operation.wait` 专用宽限；大载荷走分块流；
+- 写操作走 SQLite immediate 事务，审计/事件/幂等结果同事务持久化；
+- 访问令牌仅从文件读取，客户端不创建 token；token 权限异常直接拒绝。
+
+### 2.2 凭据保险库
+
+- OS Keychain 优先；不可用时使用 0600 主密钥文件后备（无头环境已实测）；
+- 每条凭据随机 DEK，使用 XChaCha20-Poly1305 信封加密；AAD 绑定 `credential_ref` 与类型，防止密文跨条目重放；
+- CLI 秘密只从 stdin 单向写入，`CredentialMetadata` 不含秘密；`Debug` 输出脱敏；
+- 主机/设置只保存 `credential_ref`，引用存在性与类型校验；被引用凭据删除返回 `conflict`；
+- 内存/磁盘/日志/IPC 无明文测试覆盖（`vault.rs`、`m2_credentials.rs`、`m2_ssh.rs`）。
+
+### 2.3 SSH 安全
+
+- `strict` / `accept_new`（TOFU）/ `insecure` 三策略；SHA-256/SHA-512 pin；
+- known_hosts 支持 `@cert-authority`、`@revoked`、通配符与 HMAC-SHA1 hashed 主机模式；
+- 主机证书：host 类型、主体匹配、有效期、CA 签名、critical options 拒绝、吊销检查；
+- 主机密钥冲突/变更、pin 不匹配、证书无效返回统一 `host_key_mismatch`/`host_key_unknown` 并给出原因；
+- 算法偏好校验，拒绝未知算法名；默认保持 OpenSSH strict KEX 扩展；
+- 跳板链环检测与引用保护；代理 URL 禁止明文密码；认证失败不回显秘密。
+
+### 2.4 节点、中继与协调服务器
+
+- 节点身份 Ed25519，CSR + Proof-of-Possession；Node CA 与 Admin CA 分离；证书续期/吊销；
+- 一次性短期注册令牌：哈希存储、原子消费、恒定时间比较、统一错误；令牌不落 SQLite/审计；
+- 认证后所有节点 RPC 强制 mTLS；管理面独立 Admin CA mTLS；
+- 中继只透明转发字节；节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）绑定 `node_id`；测试抓包断言密文；
+- 中继票据 Ed25519 短期自验证并绑定 `relay_id`/`relay_url`，支持双公钥过渡；
+- 配额/限流：带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、连接速率、认证失败封禁、allow/deny；
+- `/metrics`、`/livez`、`/readyz`、`/status`、OTLP 脱敏追踪；日志/审计不记录秘密或载荷；
+- 配置热加载先校验后生效；非法配置不影响运行态；TLS 证书/密钥热切换只影响新连接。
+
+### 2.5 桌面、更新与供应链
+
+- GUI 与 CLI 只经本地 IPC 操作 daemon；不直接访问数据库；
+- 托盘退出/关闭到托盘、单实例锁、窗口状态校验；一键启动 daemon 不提升权限、不执行任意 shell；
+- 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；
+- 更新清单版本化（`vela.update.v1`），要求 Ed25519 签名；资产按 SHA-256/大小校验；默认不启用自动安装、无官方服务器、不静默安装；
+- 发布流水线：`cargo fmt/clippy/test`、前端 typecheck/test/build、SBOM（CycloneDX 1.5）、第三方许可证清单、`cargo audit` CI、校验和与可选签名；
+- 安装包与包内文档不包含签名私钥或明文凭据；Wintun 下载脚本固定官方 ZIP 与 DLL 的 SHA-256。
+
+## 3. 威胁模型与缓解
+
+| 威胁 | 缓解 | 残余风险 |
+| --- | --- | --- |
+| 本机其他用户连接 daemon | Unix 0700/0600、token HMAC；Windows 显式 DACL + 拒绝远程客户端 | 拥有当前用户会话/调试权限的攻击者可访问进程内存（OS 层问题） |
+| 恶意本地程序读取秘密 | 秘密只在 daemon 内存短暂出现；IPC 只传引用；不写 SQLite/日志/事件 | 内存转储/root 权限不在本产品防护范围 |
+| 中间人攻击 SSH | known_hosts/pin/CA + `strict` 默认推荐 | 用户显式选 `insecure` 会降级 |
+| 中继窃听/篡改 | 节点间内层 TLS 1.3 mTLS + 证书身份绑定 | 流量分析（长度/时序）无法完全消除 |
+| 未授权节点入网 | 一次性短期令牌 + CSR/PoP + CA 签发 + 吊销 + mTLS | 令牌在安装命令中短暂出现，需按秘密处理 |
+| 中继滥用/资源耗尽 | 配额、并发/时长/流量、速率限制、失败封禁、allow/deny | 跨主机共享 SQLite 之外的分布式限流未实现 |
+| 更新包替换/降级 | Ed25519 清单签名 + SHA-256 + 版本/min_version 检查 + 用户确认 | 自动安装器未启用；用户需自行保护信任公钥和分发渠道 |
+| 依赖供应链漏洞 | SBOM/许可证基线、CI `cargo audit`、固定 Cargo.lock | 本机 `cargo audit` 受网络限制未运行；需以 CI/发行环境结果为准 |
+| 主机证书配置错误 | 未配置 CA 时不信任证书；`accept_new` 不自动信任证书；吊销/主体/有效期校验 | `@cert-authority` 文件本身需由管理员保护 |
+| 数据库损坏/崩溃中断 | 单写者、WAL、迁移校验、发送前检查点、优雅关闭、恢复命令 | 无法恢复崩溃前的远端 shell 进程/内存输出 |
+
+## 4. 审查发现与处置
+
+| 发现 | 处置 |
+| --- | --- |
+| 原实现直接拒绝所有 SSH 主机证书 | M6 已实现 `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验，并补单测 |
+| 原实现 daemon 重启后会话丢失 | M6 新增 SQLite v7 `sessions` 检查点与启动恢复；修复“启动后新会话被错误二次恢复”竞态，并加真实崩溃测试 |
+| GUI 离线时只能手动重连 | M6 增加 daemon/服务检测、一键启动、自动重连、托盘状态；自启仅写当前用户配置 |
+| 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows/macOS 打包脚本/CI 模板 |
+| 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
+| `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
+
+## 5. 未验证/未实现项（不得对外声称已通过）
+
+1. Windows 原生命名管道 DACL/跨用户隔离、Wintun 加载与 NSIS/MSI 安装未在本机实测；
+2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
+3. 真实 OS Keychain 桌面环境端到端验证（无头环境使用加密文件后备）；
+4. 凭据/DEK 轮换、跨机加密迁移；
+5. 外部共享状态适配器（Redis/etcd）、跨主机高并发多实例；
+6. Docker/K8s 实际拉起与滚动升级；
+7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；
+8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；
+9. 目标端 `127.0.0.1` 服务代理（当前目标服务需监听 VIP 或受控 `0.0.0.0`）；
+10. 本机 PTY shell（`portable-pty`）与远程 SFTP 目录浏览器。
+
+## 6. 发布前检查清单
+
+- [ ] `cargo fmt --all -- --check`
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
+- [ ] `cargo test --workspace`（Linux 特权集成需 root/TUN；其他平台按 CI 矩阵）
+- [ ] 前端 `npm run typecheck && npm test && npm run build`
+- [ ] `python3 scripts/generate-supply-chain.py --check`
+- [ ] CI `cargo audit` 通过（或记录有依据的忽略项）
+- [ ] Linux `.deb`/`.tar.gz` 构建、安装、启动冒烟与 `SHA256SUMS` 校验
+- [ ] Windows/macOS 在对应原生 Runner 构建；可选签名/公证；无证书时产物明确标注未签名
+- [ ] 更新清单经 Ed25519 签名，发布目录 `SHA256SUMS` 经校验；无私钥进入产物
+- [ ] 未把未验证平台写入“已实测”
+- [ ] 变更未引入明文秘密/日志泄漏；新增字段经过脱敏检查
+- [ ] 文档与 `system.version` 方法/能力声明同步

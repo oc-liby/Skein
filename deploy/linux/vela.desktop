@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Vela
+Comment=Local-first SSH manager, terminal and virtual-LAN workbench
+Exec=/usr/bin/vela-gui %U
+Icon=dev.vela.ssh-manager
+Terminal=false
+Categories=Network;RemoteAccess;Development;
+StartupNotify=true
+StartupWMClass=vela-gui

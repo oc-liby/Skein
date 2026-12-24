@@ -1,0 +1,29 @@
+[Unit]
+Description=Vela combined coordination + relay server (single-instance convenience mode)
+Documentation=https://github.com/vela/vela
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vela
+Group=vela
+ExecStart=/usr/local/bin/vela-server run --config /etc/vela/server.json
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=360
+LimitNOFILE=131072
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/vela-server
+Environment=VELA_HOT_RELOAD=true
+
+[Install]
+WantedBy=multi-user.target

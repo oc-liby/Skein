@@ -1,0 +1,52 @@
+# Vela 设计文档
+
+本目录描述 Vela 的目标架构与当前落地契约。代码与文档保持同步：每一项标记“已实现”的能力都能在 workspace 中找到实现与测试；“计划中”的能力明确写出归属里程碑，不暗示已经可用。当前代码处于 **M6 桌面产品收尾（桌面生命周期、服务安装器、崩溃恢复、打包发布、签名更新方案与逐条需求追踪）+ M5 生产化 + M4 P2P 服务级端口转发 + M3 虚拟局域网核心 + M2 阶段三 + M1 运维基础 + 桌面 GUI**：SSH/PTY/SFTP、跳板/代理、主机证书 CA、虚拟局域网、服务/端口转发、GUI、单实例与多实例协调/中继、节点多端点故障切换、端到端加密中继、共享 SQLite 弱状态、区域感知中继调度、证书/票据轮换、OTLP/HTTP 追踪导出、Docker/Compose/systemd/launchd/WinSW/K8s 资产、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包签名模板均已落地。未在本环境实机验证的 Docker/K8s、`cargo audit`、Windows/macOS 原生运行/安装、签名公证、跨主机外部共享状态适配器与自动安装更新器在里程碑与验收文档中明确标注。
+
+## 阅读路径
+
+1. 先读 [architecture.md](architecture.md) 理解进程拓扑、crate 依赖与核心不变量。
+2. 实现/接入本地控制面时读 [ipc-contract.md](ipc-contract.md) 与 [cli-contract.md](cli-contract.md)。
+3. 实现/接入事件流与断线恢复时读 [event-replay.md](event-replay.md)。
+4. 处理数据与凭据时读 [data-model.md](data-model.md) 与 [credential-model.md](credential-model.md)。
+5. 做组网/穿透时读 [network-boundaries.md](network-boundaries.md) 与 [agent-relay-protocol.md](agent-relay-protocol.md)。
+6. 发布或审计时读 [security-observability.md](security-observability.md)、[platform-compatibility.md](platform-compatibility.md)、[milestones.md](milestones.md)。
+7. 需要了解与参考项目关系时读 [reference-projects.md](reference-projects.md)。
+8. 部署、多实例/多区域、热加载、证书轮换、灰度排水、Compose/K8s 与误操作恢复读 [deployment.md](deployment.md)；实测压测/故障演练记录读 [operations/benchmarks.md](operations/benchmarks.md) 与仓库根目录的 `THIRD_PARTY_LICENSES.md` / `sbom.cdx.json`。
+9. 安装/升级/卸载、桌面自启与系统服务读 [installation.md](installation.md)；CLI/AI 使用读 [cli-ai-guide.md](cli-ai-guide.md)；备份恢复读 [backup-restore.md](backup-restore.md)；故障排查读 [troubleshooting.md](troubleshooting.md)。
+10. 发布与更新读 [release-process.md](release-process.md)、[updates.md](updates.md)、[security-review.md](security-review.md)；M6 实测与需求逐条核对读 [operations/m6-acceptance.md](operations/m6-acceptance.md)、[requirements-traceability.md](requirements-traceability.md)。
+
+## 实现状态矩阵
+
+| 能力域 | 当前状态 | 代码位置 | 后续里程碑 |
+| --- | --- | --- | --- |
+| 资源 ID / 统一错误码 / RPC 模型 | 已实现 | `vela-types` | 随 API 版本演进 |
+| 主机 CRUD、分组、标签、搜索、`credential_ref`、SSH 算法/主机密钥/重连配置 | 已实现，端到端测试 | `vela-core`、`vela-store`、`vela-daemon`、`vela-cli` | — |
+| 主机导入/导出（JSON、dry-run、冲突策略、无秘密） | 已实现，CLI/daemon 集成测试 | `vela-types`、`vela-daemon`、`vela-store`、`vela-cli` | — |
+| 跳板机 ProxyJump 多跳、SOCKS5/HTTP CONNECT 代理 | 已实现，真实两跳 sshd 与本地认证代理测试；M3 已交付 `network_node_id` → 节点当前虚拟 IP 解析；M6 已交付 known_hosts `@cert-authority`/`@revoked` 主机证书 CA 信任 | `vela-core`、`vela-daemon`、`vela-cli`、`vela-network` | 需管理员维护 CA 信任文件 |
+| 乐观锁 revision | 已实现 | `vela-store`、`vela-cli` | — |
+| 凭据保险库（OS Keychain 优先 + 信封加密文件后备）、元数据 CLI、引用校验 | 已实现，真实文件/无明文测试 | `vela-core`、`vela-store`、`vela-daemon`、`vela-cli` | 轮换/迁移、OS Keychain 桌面端实测（M2 后续） |
+| dry-run / 幂等键 / 批量 | 已实现 | `vela-core`、`vela-store`、`vela-daemon`、`vela-cli` | 更大规模批量/跨资源事务（按需） |
+| 异步 operation 查询/等待/取消 | 已实现（`host.test_connection`、`exec`、`sftp.put/get`、`network.connect`、`node.deploy`；含 dry-run/幂等/取消；转发启停为同步本地操作） | `vela-daemon`、`vela-store`、`vela-network` | 更多网络运维操作（M5） |
+| 实时事件订阅与游标重放 | 已实现（host/group/operation/network.*/service.*/forward.created/updated/deleted/state/session/sftp.progress/settings.updated/host.imported；`forward.traffic` 为 ephemeral；`event.replay` + 保留策略 + 缺口检测） | `vela-types`、`vela-store`、`vela-daemon`、`vela-cli` | 归档/压缩（后续） |
+| 本地 IPC 认证、版本协商与控制面硬化 | 已实现：Unix 实测、Windows 显式 DACL/拒绝远程客户端/ACL 校验、32 在途上限/背压/硬超时、Windows 交叉编译 | `vela-ipc`、`vela-daemon` | Windows 原生运行时 ACL 实测 |
+| SQLite v7 迁移、WAL、审计、事件日志、设置、网络/转发配置、会话检查点 | 已实现（M3 `network_configs`；M4 `services`/`forwards`；M5 故障切换端点；M6 `sessions` 崩溃恢复检查点；不含令牌/私钥/输出） | `vela-store`、`vela-daemon` | 备份/恢复脚本已交付；daemon RPC 备份为后续 |
+| 审计查询/导出与诊断 | 已实现（过滤、NDJSON、递归脱敏、`vela diagnose --json`） | `vela-core`、`vela-store`、`vela-daemon`、`vela-cli` | 诊断包导出（后续） |
+| 常驻 daemon、单实例锁、优雅关闭 | 已实现 | `vela-daemon`、`scripts/install-daemon.sh`、`deploy/systemd/*`、`deploy/launchd/*`、`deploy/windows/*` | systemd user/system 与 launchd/WinSW 模板已交付；Windows/macOS 实机验收 |
+| Tauri 桌面 GUI（Vite/React/TS/xterm.js、托盘、单实例、窗口状态） | 已实现：本地 IPC 桥接、主机/分组/凭据/多标签终端/SFTP/虚拟局域网/转发/操作中心/事件/审计/设置/诊断、中英与浅深主题；M4 实时同步；M6 daemon 检测/一键启动/自启/托盘状态；前端 26 项单测与构建通过 | `vela-gui` | Windows/macOS 原生桌面托盘与安装包实测；正式签名由发布环境提供 |
+| `russh` 引擎：密码/公钥/Agent、known_hosts、固定 pin、算法偏好、超时/keepalive | 已实现，真实 `sshd` 集成测试；M6 支持 `@cert-authority`/`@revoked` 主机证书 CA | `vela-core` | 证书主体/critical options 严格校验；CA 自动 cutover 仍为人工流程 |
+| 非交互命令执行 `vela exec` | 已实现（主机或已有会话、异步 operation、等待/取消/超时/输出上限） | `vela-core`、`vela-daemon`、`vela-cli` | 输入流式传输（按需） |
+| 远程 PTY 会话、输出环形缓冲、发送/读取/resize、编码转换、断线重连 | 已实现，真实 `sshd` 集成测试；M6 增加 SQLite v7 会话检查点与 daemon 崩溃后按原 ID 重连 | `vela-core`、`vela-daemon`、`vela-cli` | 本机 PTY shell（portable-pty）未实现；远端 shell 进程/历史输出不恢复 |
+| SFTP 上传/下载 | 已实现：主机或会话目标、流式分块、进度、取消、大小上限、SHA-256、限速、断点续传 | `vela-core`、`vela-daemon`、`vela-cli` | 目录递归/通配符传输（按需） |
+| 虚拟局域网节点 / 身份 / 打洞 / 中继 / 状态事件 | 已实现：Ed25519/Node CA/Admin CA/一次性令牌、QUIC+TCP 回退、UDP mux 打洞、非回环优先并发候选竞速、直连↔中继滞回、E2E TLS 1.3（密文断言）、双节点真实集成测试与 GUI 网络页面；M5 增加多协调端点故障切换、`server.draining` 即时迁移、可选中继回退与灰度重定向 | `vela-network`、`vela-agent`、`vela-daemon`、`vela-types`、`vela-gui` | 真实物理网络切换、跨平台实机（后续） |
+| 虚拟网卡（Linux TUN / Wintun / utun） | Linux TUN 已实现并真实测试（`/32` 地址、虚拟网段路由、MTU/metric、退出清理、默认路由不变）；Windows Wintun 与 macOS utun 代码路径交叉编译通过；M6 增加 Wintun 固定哈希下载与安装资源/NSIS hook | `vela-network`、`scripts/fetch-wintun.ps1` | Windows/macOS 实机运行与安装验证 |
+| 协调服务器与中继服务器数据面 | M5 已实现：mTLS、票据/配对、透明转发、配额/限流/黑白名单/封禁、Prometheus/健康/排水、Admin CA 管理面；多实例共享 SQLite 弱状态、区域/负载/权重中继调度、热加载（含 TLS 与监听地址无中断重绑定）、灰度准入与回滚、排水/恢复、证书与票据双公钥轮换、OTLP/HTTP JSON 追踪、Prometheus 延迟/错误/配额指标、Docker/Compose/systemd/K8s 资产 | `vela-server`、`vela-network`、`vela-agent`、`deploy/` | 外部共享状态适配器（Redis/etcd 等）、Docker/K8s 实机验收（后续） |
+| 节点入网/部署 CLI 与 SSH 部署入口 | 已实现：`vela network/node/vip`、`vela-agent enroll/run/install-command`、经已知 SSH 主机部署（POSIX：systemd/user_process/files_only）、安装命令模板（Linux/macOS/Windows）；M5 增加 `--failover-coordination-url` / `--failover-relay-url` | `vela-daemon`、`vela-cli`、`vela-agent` | 远程 Windows SSH 部署与签名安装包（M6） |
+| 供应链与工程基线 | 已实现：三平台 CI、`THIRD_PARTY_LICENSES.md`、CycloneDX 1.5 `sbom.cdx.json`、许可证/SBOM 可重复生成与检查、`cargo audit` CI、M6 发布流水线/校验和/Ed25519 更新清单验证器 | `.github/workflows/{ci,release}.yml`、`scripts/`、仓库根产物 | 本机 `cargo audit`、真实签名证书与 Docker/K8s 实机验证（受本环境网络/运行时限制） |
+| P2P 服务级端口转发 | 已实现：`service`/`forward` CRUD、目标策略、TCP/UDP 回环监听、端口冲突/并发/空闲超时、状态机与自动恢复、`forward.state`/`forward.traffic`、CLI 与 GUI；双节点真实直连/中继/切换/离线/重连验收通过 | `vela-core`、`vela-types`、`vela-store`、`vela-daemon`、`vela-cli`、`vela-gui` | 目标端 loopback 显式代理与窗口/租户策略（后续） |
+
+## 文档写作约定
+
+- **已实现**：当前仓库有可运行实现，并有单元/集成/端到端测试。
+- **契约已定型**：类型、错误码、资源命名或配置模型已落代码，运行时尚未实现。
+- **计划中**：仅存在于设计文档，归属明确里程碑。
+- 所有命令、路径、字段名与代码保持一致；涉及未实现能力时明确标注，不把目标设计表述成现状。

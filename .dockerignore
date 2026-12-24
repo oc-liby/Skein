@@ -1,0 +1,10 @@
+target
+.git
+.github
+crates/vela-gui/frontend/node_modules
+crates/vela-gui/frontend/dist
+deploy/docker/data
+deploy/docker/config
+*.db
+*.db-shm
+*.db-wal

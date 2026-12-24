@@ -1,0 +1,27 @@
+[package]
+name = "vela-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vela"
+path = "src/main.rs"
+
+[dependencies]
+vela-types.workspace = true
+vela-ipc.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+vela-daemon = { path = "../vela-daemon" }
+vela-server.workspace = true
+vela-network.workspace = true
+vela-agent.workspace = true
+tempfile.workspace = true
+libc.workspace = true

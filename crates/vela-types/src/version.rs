@@ -1,0 +1,74 @@
+//! Product and wire-protocol version constants.
+
+pub const PRODUCT_NAME: &str = "vela";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const API_VERSION: &str = "v1";
+
+/// Local IPC protocol range implemented by this build.
+pub const IPC_PROTOCOL_MIN: u16 = 1;
+pub const IPC_PROTOCOL_MAX: u16 = 1;
+
+/// Node/agent protocol range. Consumed by the agent and server crates.
+pub const AGENT_PROTOCOL_MIN: u16 = 1;
+pub const AGENT_PROTOCOL_MAX: u16 = 1;
+
+/// Upper bound for one local IPC frame. Larger payloads must use streaming APIs.
+pub const MAX_IPC_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+pub const DEFAULT_PAGE_LIMIT: u32 = 50;
+pub const MAX_PAGE_LIMIT: u32 = 200;
+pub const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
+pub const MAX_WAIT_TIMEOUT_MS: u64 = 300_000;
+
+pub const DEFAULT_SESSION_COLS: u16 = 80;
+pub const DEFAULT_SESSION_ROWS: u16 = 24;
+pub const DEFAULT_SESSION_TERM: &str = "xterm-256color";
+pub const MIN_SESSION_COLS: u16 = 1;
+pub const MAX_SESSION_COLS: u16 = 1000;
+pub const MIN_SESSION_ROWS: u16 = 1;
+pub const MAX_SESSION_ROWS: u16 = 1000;
+pub const DEFAULT_SESSION_OUTPUT_BUFFER_BYTES: u32 = 256 * 1024;
+pub const MIN_SESSION_OUTPUT_BUFFER_BYTES: u32 = 4 * 1024;
+pub const MAX_SESSION_OUTPUT_BUFFER_BYTES: u32 = 16 * 1024 * 1024;
+pub const DEFAULT_SESSION_READ_BYTES: u32 = 64 * 1024;
+pub const MAX_SESSION_READ_BYTES: u32 = 1024 * 1024;
+pub const MAX_SESSION_INPUT_BYTES: usize = 1024 * 1024;
+
+pub const DEFAULT_EXEC_MAX_OUTPUT_BYTES: u32 = 1024 * 1024;
+pub const MIN_EXEC_MAX_OUTPUT_BYTES: u32 = 1024;
+pub const MAX_EXEC_MAX_OUTPUT_BYTES: u32 = 2 * 1024 * 1024;
+pub const MAX_EXEC_COMMAND_BYTES: usize = 64 * 1024;
+pub const MAX_EXEC_TIMEOUT_MS: u64 = 86_400_000;
+
+pub const DEFAULT_TRANSFER_MAX_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_TRANSFER_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+pub const DEFAULT_TRANSFER_CHUNK_BYTES: u32 = 32 * 1024;
+pub const MIN_TRANSFER_CHUNK_BYTES: u32 = 4 * 1024;
+pub const MAX_TRANSFER_CHUNK_BYTES: u32 = 4 * 1024 * 1024;
+pub const MIN_TRANSFER_RATE_LIMIT_BPS: u64 = 1024;
+pub const MAX_TRANSFER_RATE_LIMIT_BPS: u64 = 10 * 1024 * 1024 * 1024;
+
+pub const DEFAULT_FORWARD_BIND_ADDRESS: &str = "127.0.0.1";
+pub const DEFAULT_FORWARD_MAX_CONNECTIONS: u32 = 128;
+pub const MIN_FORWARD_MAX_CONNECTIONS: u32 = 1;
+pub const MAX_FORWARD_MAX_CONNECTIONS: u32 = 4096;
+pub const DEFAULT_FORWARD_IDLE_TIMEOUT_MS: u64 = 300_000;
+pub const MIN_FORWARD_IDLE_TIMEOUT_MS: u64 = 1_000;
+pub const MAX_FORWARD_IDLE_TIMEOUT_MS: u64 = 86_400_000;
+pub const DEFAULT_FORWARD_CONNECT_TIMEOUT_MS: u64 = 10_000;
+
+pub const DEFAULT_EVENT_RETENTION_MAX_ROWS: u32 = 10_000;
+pub const MIN_EVENT_RETENTION_MAX_ROWS: u32 = 100;
+pub const MAX_EVENT_RETENTION_MAX_ROWS: u32 = 10_000_000;
+pub const DEFAULT_EVENT_RETENTION_MAX_AGE_HOURS: u32 = 168;
+pub const MAX_EVENT_RETENTION_MAX_AGE_HOURS: u32 = 87_600;
+pub const DEFAULT_AUDIT_RETENTION_MAX_ROWS: u32 = 50_000;
+pub const MIN_AUDIT_RETENTION_MAX_ROWS: u32 = 100;
+pub const MAX_AUDIT_RETENTION_MAX_ROWS: u32 = 10_000_000;
+pub const DEFAULT_DIAGNOSTICS_LOG_TAIL_LINES: u32 = 200;
+pub const MIN_DIAGNOSTICS_LOG_TAIL_LINES: u32 = 10;
+pub const MAX_DIAGNOSTICS_LOG_TAIL_LINES: u32 = 5_000;
+
+pub const DEFAULT_EVENT_REPLAY_LIMIT: u32 = 1_000;
+pub const MAX_EVENT_REPLAY_LIMIT: u32 = 5_000;
+pub const MAX_AUDIT_QUERY_LIMIT: u32 = 5_000;

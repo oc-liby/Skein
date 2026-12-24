@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vela-server
+  namespace: vela-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vela-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 7443
+          protocol: UDP
+        - port: 7443
+          protocol: TCP
+        - port: 7444
+          protocol: UDP
+        - port: 7444
+          protocol: TCP
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - port: 8080
+          protocol: TCP
+        - port: 9100
+          protocol: TCP
