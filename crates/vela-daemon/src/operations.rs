@@ -16,20 +16,25 @@ use vela_core::settings::{keys as setting_keys, value_as_str, value_as_u64};
 use vela_core::ssh::{ExecLimits, SshConnection, SshEngine, execute_channel};
 use vela_core::{
     HostRepository, OperationRepository, SettingsRepository,
-    sftp::{SftpTransferOptions, sftp_get, sftp_put, validate_transfer_paths},
+    sftp::{
+        SftpTransferOptions, sftp_get, sftp_list, sftp_put, validate_remote_path,
+        validate_transfer_paths,
+    },
 };
 use vela_types::{
     ErrorCode, EventEnvelope, EventId, ExecResult, ExecStartParams, Host, HostId,
     NetworkConnectParams, NodeDeployParams, NodeDeployResult, Operation, OperationId,
     OperationList, OperationListQuery, OperationStatus, RequestId, SessionId, SessionKind,
-    SessionStatus, SftpGetParams, SftpProgress, SftpPutParams, SftpTransferPreview,
-    SftpTransferResult, TransferDirection, TransferVerifyMode, VelaError, VelaResult,
+    SessionStatus, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult, SftpProgress,
+    SftpPutParams, SftpTransferPreview, SftpTransferResult, TransferDirection, TransferVerifyMode,
+    VelaError, VelaResult,
     events::topics,
     operations::kinds,
     version::{
-        DEFAULT_TRANSFER_CHUNK_BYTES, DEFAULT_TRANSFER_MAX_BYTES, MAX_EXEC_COMMAND_BYTES,
-        MAX_EXEC_MAX_OUTPUT_BYTES, MAX_EXEC_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS,
-        MIN_EXEC_MAX_OUTPUT_BYTES,
+        DEFAULT_SFTP_LIST_LIMIT, DEFAULT_SFTP_LIST_TIMEOUT_MS, DEFAULT_TRANSFER_CHUNK_BYTES,
+        DEFAULT_TRANSFER_MAX_BYTES, MAX_EXEC_COMMAND_BYTES, MAX_EXEC_MAX_OUTPUT_BYTES,
+        MAX_EXEC_TIMEOUT_MS, MAX_SFTP_LIST_LIMIT, MAX_SFTP_LIST_TIMEOUT_MS, MAX_WAIT_TIMEOUT_MS,
+        MIN_EXEC_MAX_OUTPUT_BYTES, MIN_SFTP_LIST_TIMEOUT_MS,
     },
 };
 
@@ -433,6 +438,67 @@ impl OperationManager {
     pub fn preview_sftp_get(&self, params: &SftpGetParams) -> VelaResult<SftpTransferPreview> {
         let resolved = self.resolve_sftp_get(params)?;
         Ok(Self::preview_from_resolved(&resolved))
+    }
+
+    pub fn preview_sftp_list(&self, params: &SftpListParams) -> VelaResult<SftpListPreview> {
+        let runtime = self
+            .transfer
+            .as_ref()
+            .ok_or_else(|| VelaError::internal("SFTP transfer runtime is not configured"))?;
+        let (path, max_entries, timeout_ms) = resolve_sftp_list_options(params)?;
+        let (target, _resource_id) =
+            resolve_transfer_target(runtime, params.host_id.as_ref(), params.session_id.as_ref())?;
+        let (host_id, session_id) = transfer_target_ids(&target);
+        Ok(SftpListPreview {
+            host_id,
+            session_id,
+            path,
+            max_entries,
+            timeout_ms,
+        })
+    }
+
+    pub async fn list_sftp(&self, params: SftpListParams) -> VelaResult<SftpListResult> {
+        let runtime = self
+            .transfer
+            .as_ref()
+            .ok_or_else(|| VelaError::internal("SFTP transfer runtime is not configured"))?;
+        let (path, max_entries, timeout_ms) = resolve_sftp_list_options(&params)?;
+        let (target, _resource_id) =
+            resolve_transfer_target(runtime, params.host_id.as_ref(), params.session_id.as_ref())?;
+        let started = Instant::now();
+        let timeout = Duration::from_millis(timeout_ms);
+        let acquire = async {
+            match &target {
+                TransferTarget::Host(host) => {
+                    let connection = runtime.engine.connect(host).await?;
+                    let channel = connection.open_sftp_channel().await?;
+                    Ok::<_, VelaError>((channel, Some(connection)))
+                }
+                TransferTarget::Session(id) => {
+                    let channel = runtime.sessions.open_sftp_channel(id).await?;
+                    Ok((channel, None))
+                }
+            }
+        };
+        let remaining = timeout
+            .checked_sub(started.elapsed())
+            .ok_or_else(|| sftp_list_timeout_error(timeout_ms, &path))?;
+        let (channel, connection) = tokio::time::timeout(remaining, acquire)
+            .await
+            .map_err(|_| sftp_list_timeout_error(timeout_ms, &path))??;
+        let remaining = timeout
+            .checked_sub(started.elapsed())
+            .ok_or_else(|| sftp_list_timeout_error(timeout_ms, &path))?;
+        let listing = tokio::time::timeout(remaining, sftp_list(channel, &path, max_entries)).await;
+        if let Some(connection) = connection {
+            connection.disconnect().await;
+        }
+        let mut result = listing.map_err(|_| sftp_list_timeout_error(timeout_ms, &path))??;
+        let (host_id, session_id) = transfer_target_ids(&target);
+        result.host_id = host_id;
+        result.session_id = session_id;
+        Ok(result)
     }
 
     pub fn start_sftp_put(
@@ -1641,6 +1707,35 @@ fn resolve_transfer_options(
     };
     options.validate()?;
     Ok(options)
+}
+
+fn resolve_sftp_list_options(params: &SftpListParams) -> VelaResult<(String, u32, u64)> {
+    validate_remote_path(&params.path)?;
+    let max_entries = params.max_entries.unwrap_or(DEFAULT_SFTP_LIST_LIMIT);
+    if !(1..=MAX_SFTP_LIST_LIMIT).contains(&max_entries) {
+        return Err(VelaError::validation(format!(
+            "max_entries must be between 1 and {MAX_SFTP_LIST_LIMIT}"
+        )));
+    }
+    let timeout_ms = params.timeout_ms.unwrap_or(DEFAULT_SFTP_LIST_TIMEOUT_MS);
+    if !(MIN_SFTP_LIST_TIMEOUT_MS..=MAX_SFTP_LIST_TIMEOUT_MS).contains(&timeout_ms) {
+        return Err(VelaError::validation(format!(
+            "timeout_ms must be between {MIN_SFTP_LIST_TIMEOUT_MS} and {MAX_SFTP_LIST_TIMEOUT_MS}"
+        )));
+    }
+    Ok((params.path.clone(), max_entries, timeout_ms))
+}
+
+fn sftp_list_timeout_error(timeout_ms: u64, path: &str) -> VelaError {
+    VelaError::new(
+        ErrorCode::Timeout,
+        format!("SFTP directory listing timed out after {timeout_ms} ms"),
+    )
+    .with_retryable(true)
+    .with_details(json!({
+        "timeout_ms": timeout_ms,
+        "path": path,
+    }))
 }
 
 fn transfer_target_ids(target: &TransferTarget) -> (Option<HostId>, Option<SessionId>) {

@@ -21,6 +21,7 @@ import type {
   ServiceCreate,
   ServicePatch,
   ServiceSpec,
+  ServiceTargetBinding,
   TargetPolicy,
 } from "../api/types";
 import {
@@ -41,6 +42,7 @@ import {
   shortId,
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
+import { formatServiceTarget } from "../utils/serviceProxy";
 
 function pathTone(path?: string | null): "success" | "info" | "warning" | "danger" | "neutral" {
   switch (path) {
@@ -362,7 +364,16 @@ export function ForwardPage() {
                       <StatusBadge tone="neutral">{service.protocol}</StatusBadge>
                     </td>
                     <td className="mono">
-                      {service.remote_virtual_ip}:{service.remote_port}
+                      <div>
+                        {service.remote_virtual_ip}:{service.remote_port}
+                      </div>
+                      {service.target_binding?.mode === "loopback_proxy" ? (
+                        <div className="cell-sub">
+                          {t("forward.loopbackProxyShort", {
+                            port: service.target_binding.loopback_port,
+                          })}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <div className="mono">{shortId(service.node_id, 10)}</div>
@@ -506,6 +517,13 @@ export function ForwardPage() {
                       <div className="cell-sub mono">
                         {shortId(forward.node_id, 10)}
                       </div>
+                      {forward.target_binding?.mode === "loopback_proxy" ? (
+                        <div className="cell-sub">
+                          {t("forward.loopbackProxyShort", {
+                            port: forward.target_binding.loopback_port,
+                          })}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       {forward.peer_path ? (
@@ -719,6 +737,16 @@ function ServiceDialog({
   const [protocol, setProtocol] = useState<"tcp" | "udp">(service?.protocol ?? "tcp");
   const [remoteIp, setRemoteIp] = useState(service?.remote_virtual_ip ?? "");
   const [remotePort, setRemotePort] = useState(String(service?.remote_port ?? 22));
+  const [targetMode, setTargetMode] = useState<"virtual_ip" | "loopback_proxy">(
+    service?.target_binding?.mode ?? "virtual_ip",
+  );
+  const [loopbackPort, setLoopbackPort] = useState(
+    String(
+      service?.target_binding?.mode === "loopback_proxy"
+        ? service.target_binding.loopback_port
+        : service?.remote_port ?? 22,
+    ),
+  );
   const [allowedCidrs, setAllowedCidrs] = useState(initialPolicy.allowedCidrs);
   const [deniedCidrs, setDeniedCidrs] = useState(initialPolicy.deniedCidrs);
   const [allowedPorts, setAllowedPorts] = useState(initialPolicy.allowedPorts);
@@ -739,6 +767,18 @@ function ServiceDialog({
     setError(null);
     try {
       const port = Number(remotePort);
+      const proxyPort = Number(loopbackPort);
+      if (
+        targetMode === "loopback_proxy" &&
+        (!Number.isInteger(proxyPort) || proxyPort < 1 || proxyPort > 65_535)
+      ) {
+        setError(t("forward.loopbackPortInvalid"));
+        return;
+      }
+      const targetBinding: ServiceTargetBinding =
+        targetMode === "loopback_proxy"
+          ? { mode: "loopback_proxy", loopback_port: proxyPort }
+          : { mode: "virtual_ip" };
       if (service) {
         const patch: ServicePatch = {
           name: name.trim(),
@@ -747,6 +787,7 @@ function ServiceDialog({
           remote_virtual_ip: remoteIp.trim(),
           remote_port: port,
           policy,
+          target_binding: targetBinding,
         };
         await daemonApi.serviceUpdate(service.id, service.revision, patch, {
           idempotency_key: newIdempotencyKey("gui-service-update"),
@@ -761,6 +802,7 @@ function ServiceDialog({
           remote_virtual_ip: remoteIp.trim(),
           remote_port: port,
           policy,
+          target_binding: targetBinding,
         };
         await daemonApi.serviceCreate(input, {
           idempotency_key: newIdempotencyKey("gui-service-create"),
@@ -864,7 +906,44 @@ function ServiceDialog({
               required
             />
           </Field>
-          <div />
+          <Field label={t("forward.targetBinding")} className="span-2">
+            <div className="segment-control">
+              <button
+                type="button"
+                className={`segment-button${targetMode === "virtual_ip" ? " active" : ""}`}
+                onClick={() => setTargetMode("virtual_ip")}
+              >
+                {t("forward.bindingVirtualIp")}
+              </button>
+              <button
+                type="button"
+                className={`segment-button${targetMode === "loopback_proxy" ? " active" : ""}`}
+                onClick={() => setTargetMode("loopback_proxy")}
+              >
+                {t("forward.bindingLoopbackProxy")}
+              </button>
+            </div>
+          </Field>
+          {targetMode === "loopback_proxy" ? (
+            <Field
+              label={t("forward.loopbackPort")}
+              hint={t("forward.loopbackPortHint")}
+              className="span-2"
+              required
+            >
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={65535}
+                value={loopbackPort}
+                onChange={(event) => setLoopbackPort(event.target.value)}
+                required
+              />
+            </Field>
+          ) : (
+            <div />
+          )}
           <Field
             label={t("forward.allowedCidrs")}
             hint={t("forward.cidrHint")}
@@ -1036,8 +1115,13 @@ function ForwardDialog({
               <option value="">{t("common.selectPlaceholder")}</option>
               {services.map((service) => (
                 <option key={service.id} value={service.id}>
-                  {service.name} · {service.protocol}://
-                  {service.remote_virtual_ip}:{service.remote_port}
+                  {service.name} ·{" "}
+                  {formatServiceTarget(
+                    service.protocol,
+                    service.remote_virtual_ip,
+                    service.remote_port,
+                    service.target_binding,
+                  )}
                 </option>
               ))}
             </select>
@@ -1046,7 +1130,12 @@ function ForwardDialog({
             <div className="inline-info span-2">
               {t("forward.selectedTarget", {
                 protocol: selectedService.protocol,
-                target: `${selectedService.remote_virtual_ip}:${selectedService.remote_port}`,
+                target: formatServiceTarget(
+                  selectedService.protocol,
+                  selectedService.remote_virtual_ip,
+                  selectedService.remote_port,
+                  selectedService.target_binding,
+                ),
                 node: shortId(selectedService.node_id, 10),
               })}
             </div>

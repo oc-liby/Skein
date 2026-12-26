@@ -188,6 +188,7 @@ async fn start_test_node(env: &TestEnv, temp: &tempfile::TempDir, name: &str) ->
         interface_name: None,
         listen_port: None,
         direct_mode: DirectMode::RelayOnly,
+        service_proxies: Vec::new(),
     };
     let (events_tx, _events_rx) = mpsc::unbounded_channel();
     start_node(NodeRuntimeConfig {

@@ -25,20 +25,20 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - `russh` + `russh-sftp` 引擎：密码、公钥（含口令私钥 JSON 信封）、`ssh-agent`；TOFU/strict/insecure known_hosts、`@cert-authority`/`@revoked` 主机证书 CA 信任、通配符/hashed 主机模式、固定 pin、算法偏好、超时/keepalive；`ExecResult.route` 暴露 direct/proxy/jump 路径
 - 跳板机与代理：ProxyJump 多跳链（递归展开、环检测、删除引用保护）、SOCKS5（用户名/密码）与 HTTP CONNECT（Basic）；代理密码仅经 `proxy_credential_ref` 引用保险库，支持敏感设置 `proxy.default_credential_ref`；代理/跳板连通性测试走真实 SSH 认证路径
 - 非交互执行：`vela exec` 支持主机或会话目标，结构化退出状态/stdout/stderr/耗时/截断；异步 operation 支持 get/wait/cancel、超时与输出上限
-- SFTP 文件传输：`vela sftp put/get` 支持主机或会话目标、流式分块、`sftp.progress` 事件、可取消 operation、大小上限、SHA-256 完整性校验、限速与基于前缀校验的断点续传
+- SFTP 文件传输与目录浏览：`vela sftp ls` 通过 `sftp.list` 返回规范化目录路径与结构化条目（类型/大小/权限文本/mtime、目录优先排序、条数上限/截断、超时与审计）；`vela sftp put/get` 支持主机或会话目标、流式分块、`sftp.progress` 事件、可取消 operation、大小上限、SHA-256 完整性校验、限速与基于前缀校验的断点续传
 - 远程 PTY：`vela session open/list/get/read/send/resize/close`；绝对 offset 环形缓冲、多编码流式解码、断线检测与指数退避重连、重连耗尽进入 `failed`；daemon 被强杀重启后按原 `SessionId` 自动重连（不恢复旧 shell 进程/历史输出）
 - 本机 PTY shell：`vela session open --local [--shell PATH] [--cwd DIR] [-- args...]`，由 daemon 以 `portable-pty 0.9.0` 启动本地 shell（Windows 默认 `powershell.exe -NoLogo`，Unix 默认 `$SHELL`/`/bin/sh`），复用 `session.*` 读取/发送/resize/关闭与事件/审计/幂等契约；Windows ConPTY 自动应答 `ESC[6n]`；不写崩溃恢复检查点、不暴露 SSH channel/SFTP、不读取主机凭据
 - 实时事件与重放：`event.replay { after_seq, topics?, limit? }`、可配置保留策略、`vela events --after-seq` 先订阅再回放并按 seq 去重；缺口通过 `resync_required` 显式要求快照回退。`session.output`/`sftp.progress`/`forward.traffic` 为 ephemeral 事件
 - 主机导入/导出：版本化 `vela.hosts` JSON（分组、标签、全部连接参数、`credential_ref`/`proxy_credential_ref`，绝不含秘密），支持过滤、dry-run、`fail|skip|overwrite|rename` 冲突策略、ID/名称映射、跳板环校验与原子事务
 - 设置管理：`settings get/set/list`，强 schema、默认值、敏感项只接受 `credential_ref` 或 `null`、拒绝明文秘密、变更事件与审计、重启持久化
 - 审计与诊断：`audit list/export`（过滤、NDJSON、自动递归脱敏）；`vela diagnose --json` 输出脱敏的版本、daemon、SQLite、凭据后端、事件保留与最近日志摘要
-- 测试：真实自包含 OpenSSH `sshd` 覆盖密码/公钥/Agent、exec、SFTP 二进制/空文件/取消/续传、两跳 ProxyJump、认证 SOCKS5/HTTP 代理、PTY/重连/主机密钥；Windows 原生本机 PTY 端到端覆盖显式 `cmd.exe`/默认 PowerShell/输入/resize/关闭/事件/审计/幂等与 `exec/sftp` 拒绝；以及导入导出、设置/审计/诊断、事件重放、并发控制面与凭据无泄漏断言
+- 测试：真实自包含 OpenSSH `sshd`（WSL Kali Linux 实测）覆盖密码/公钥/Agent、exec、SFTP 目录列表/二进制/空文件/取消/续传、两跳 ProxyJump、认证 SOCKS5/HTTP 代理、PTY/重连/主机密钥；Windows 原生覆盖 `sftp.list` 契约（dry-run/上限/超时/本机会话拒绝/审计）、目标侧代理 TCP/UDP 回环转发、本机 PTY 端到端（显式 `cmd.exe`/默认 PowerShell/输入/resize/关闭/事件/审计/幂等与 `exec/sftp` 拒绝）、服务目标绑定持久化与就绪单测；WSL Kali Linux 另外实测真实 TUN/netns 双节点 loopback 代理转发（直连/仅中继）；以及导入导出、设置/审计/诊断、事件重放、并发控制面与凭据无泄漏断言
 - 桌面 GUI（阶段四）：Tauri 2 + Vite 8 + React 19 + TypeScript + xterm.js，全部本地打包、不依赖 CDN；构建产物由 `frontendDist`（`crates/vela-gui/frontend/dist`）加载
 - GUI 本地桥接：共享长连接 RPC（只读方法可安全重连重试，写操作仅在带幂等键时重试）、独立事件长连接（订阅 + 游标 `event.replay` 补齐 + 缺口 resync 通知 + 退避重连）、统一错误模型与 daemon 离线提示
-- GUI 页面：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板链、SOCKS5/HTTP 代理、主机密钥/算法/重连、连通性测试、导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（输出订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 上传/下载（演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；虚拟局域网（网卡/路由/服务器角色/节点/对端路径与指标/中继配额/路径事件、连接与自动/仅中继切换、注册令牌/安装命令/从 SSH 部署）；P2P 端口转发（服务与转发 CRUD、启停、状态/路径/连接数/流量/事件）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断
+- GUI 页面：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板链、SOCKS5/HTTP 代理、主机密钥/算法/重连、连通性测试、导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（输出订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 远端目录浏览器与上传/下载（进入目录/上级/面包屑/路径/刷新/选文件下载/上传到当前目录、加载/空/错误态、演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；虚拟局域网（网卡/路由/服务器角色/节点/对端路径与指标/中继配额/路径事件、连接与自动/仅中继切换、注册令牌/安装命令/从 SSH 部署、目标侧 127.0.0.1 服务代理白名单）；P2P 端口转发（服务/转发 CRUD、启停、目标绑定 `virtual_ip`/`loopback_proxy`、状态/路径/连接数/流量/事件）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断
 - GUI 体验：中/英切换、浅色/深色/跟随系统、单实例激活（二次启动显示已有窗口）、关闭到托盘、托盘状态与菜单（状态、显示窗口、启动守护进程、重新连接、开机自启、重置窗口位置、退出）、窗口尺寸/位置/最大化持久化
 - 桌面生命周期（M6）：GUI 检测 daemon/系统服务/可执行文件，离线时提供“启动守护进程”并自动重连；开机自启开关（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）默认以 `--minimized` 进入托盘；提供 systemd user/system、launchd、WinSW 模板与 `install-daemon.sh`/`.ps1`
-- 前端测试：Vitest + Testing Library 共 **11 个文件 / 32 项**，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、浅色终端调色板与主题 token 对比度；Rust 在 Windows 10 原生本轮通过 **140 项**可运行测试（`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空；Linux M6 阶段全量 148 项为历史记录，本轮未在 Linux 重跑）
+- 前端测试：Vitest + Testing Library 共 **13 个文件 / 40 项**，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、SFTP 目录导航、目标侧代理规格解析、浅色终端调色板与主题 token 对比度；Rust 可运行测试在本轮 Windows 全 workspace 运行全绿（`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空），并在 WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns M4 loopback 代理集成测试
 - 无头 GUI 冒烟（Linux Xvfb + D-Bus）：真实启动 daemon 与 GUI，验证 IPC 连接、CLI 写入后 GUI 实时同步、主机 CRUD 与连通性测试、凭据单向写入且数据库/保险库无明文、真实 `sshd` 终端交互与 resize、SFTP 512 KiB 上传及 SHA-256 校验、事件/审计展示、主题与语言切换、单实例与窗口状态保持
 - **M3 节点身份与准入**：Ed25519 节点密钥、CSR + PoP、Node CA 与 Admin CA 分离、证书签发/续期/吊销；一次性短期注册令牌（SHA-256 哈希存储、原子消费、恒定时间比较、统一错误）；自建服务器由 `vela-server init` 生成 CA/证书/票据密钥
 - **M3 协调服务器**：`vela-server` 的 `signaling_only` / `signaling_and_relay` 角色；QUIC 优先 + TLS/TCP 回退；注册后强制 mTLS；地址交换、`cone|unknown` 启发式 NAT 标注、能力/版本 `[1,1]` 协商、短期 Ed25519 中继票据、离线检测、吊销通知、独立 Admin CA 管理面
@@ -53,6 +53,8 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M4 实时事件与 CLI**：`service.created/updated/deleted`、`forward.created/updated/deleted/state` 持久事件，`forward.traffic` ephemeral 事件；`vela forward status` 索引快照与事件 `seq` 对齐；`vela service list|get|create|update|delete`、`vela forward list|get|create|update|delete|start|stop|status`、`vela network direct-mode auto|relay-only`
 - **M4 直连与界面**：候选地址非回环优先并并发竞速 QUIC 握手，入站直连在 peer task 注册前进入有界 pending 队列；GUI 新增虚拟局域网与 P2P 端口转发页面，状态/流量/路径与 CLI 实时一致
 - **M4 集成测试**：宿主 TUN 节点 + 独立 netns/TUN 目标节点 + 本地 TCP/UDP echo 服务，验证直连与中继转发、长连接跨中继→直连升级、对端离线降级/恢复、虚拟局域网断开/重连恢复、策略/端口错误码与审计、事件序列、端口释放以及宿主/netns 无新增网卡与路由；Rust workspace 共 119 项测试通过
+- **SFTP 远端目录浏览**：新增 `sftp.list`、CLI `sftp ls` 与 FilesPage 目录浏览器（进入目录/上级/面包屑/路径/刷新/选文件下载/上传到当前目录/加载/空/错误态），保留原有上传/下载校验、续传、进度与取消
+- **目标节点侧 127.0.0.1 服务代理**：`vela-agent`/节点运行时按显式 `service_proxies` 白名单在 VIP 上对 TCP/UDP 转发到 `127.0.0.1`；`node deploy`/`node install-command`/GUI 网络页可写入白名单；`service.target_binding=loopback_proxy`（schema v8）由 CLI/GUI 展示并写审计，目标未声明 `service-proxy` 能力时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继
 - **M5 多实例与弱状态**：`WeakState` 抽象（SQLite 共享/内存）、`server_instances` / `node_presence` / `pending_relays` / `relay_load` / `server_meta` 共享表、实例心跳与节点在场同步、跨实例待配对中继、UTC 月周期配额（`node_usage_periods`）、区域/优先级/负载/权重中继调度与容量拒绝
 - **M5 热加载与发布控制**：`rollout.hot_reload` 文件哈希监听 + SIGHUP + mTLS admin `reload`；limits/observability/rollout/relays/relay 容量/TLS 证书/票据密钥可热更；监听地址变化先绑定新监听再停止旧 accept（已有连接保持）；`/readyz` 就绪门控、`/status` JSON、排水拒绝新 register/hello/allocate 并广播 `server.draining`；灰度准入与 `rollout set-canary`（0 = 回滚）；`cert rotate --kind server|admin-server|ticket|ca` 与备份/双公钥过渡
 - **M5 Agent 故障切换**：主/备协调端点与中继回退（`--failover-coordination-url`/`--failover-relay-url`，SQLite v6 持久化）、`server.draining` 即时迁移、灰度重定向不浪费一次性令牌、状态中反映当前活跃端点与候选端点
@@ -68,9 +70,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 尚未实现（已在里程碑中明确，不表述为已完成）：
 
 - 凭据轮换/DEK 轮换/跨机加密迁移
-- 远端 SFTP 目录浏览（当前 GUI 通过路径输入完成上传/下载；远端目录浏览器留待后续增强）
 - OS Keychain 的真实桌面环境端到端验证（无头环境使用加密文件后备并已验证）
-- 目标节点侧的 `127.0.0.1` 服务代理（当前目标服务需监听目标虚拟 IP 或受控的 `0.0.0.0`）
 - 转发历史流量持久化与 Daemon 自身 Prometheus `/metrics`（当前通过 `ForwardView`/`forward.traffic` 暴露）
 - 外部共享状态适配器（Redis/etcd 等）：当前多实例共享基于同一 SQLite 文件（单机/共享卷），跨主机高并发需实现 `WeakState` 适配器
 - CA 自动双信任切换：`cert rotate --kind ca` 生成 rollover CA，但节点/服务器批量切换仍为文档化人工流程
@@ -78,7 +78,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - 本机 `cargo audit` 结果：CI 已配置；本机受 crates.io 镜像 502/504 与 GitHub 下载超时限制未完成（见 `docs/operations/benchmarks.md`）
 - 真实 Wi-Fi/蜂窝切换与 QUIC 连接迁移未在物理网卡验证；NAT 类型为 `cone|unknown` 启发式，真实对称 NAT 探测待后续
 - Windows Wintun 真实网卡/IP/路由/清理与 WinSW 服务生命周期、MSI `perMachine` 实际安装需管理员权限，已提供 `scripts/verify-windows-admin.ps1`，当前会话 `IsAdmin=False` 未运行、保持未验证，待主人以管理员身份运行后回填；macOS utun 未实机；远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）
-- Windows 10 原生（非管理员）已实测：构建/测试（140 项可运行 Rust + 32 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`；仍未实测：真实 Wintun 转发、WinSW 服务、MSI `perMachine`、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
+- Windows 10 原生（非管理员）已实测：构建/测试（150 项可运行 Rust + 13 文件 / 40 项前端）、SFTP 目录列表契约/前端目录浏览、目标侧 127.0.0.1 代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`；WSL Kali Linux（root）已补充实测真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；仍未实测：真实 Wintun 转发、WinSW 服务、MSI `perMachine`、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
 - 本机 Linux 只实际构建并验证了 deb/tar.gz；RPM/AppImage 的配置与 CI 入口已提供，但本机无 `rpmbuild`/`appimagetool`，未实际产出
 - 自动更新仅交付方案、签署清单与本地验证器；默认关闭、没有官方更新源，自动下载/安装 UI 未启用
 - 进程崩溃后的会话恢复只重建 SSH/PTY 连接，不恢复远端 shell 进程与历史输出；本机 PTY 会话不写检查点、不跨 daemon 重启恢复
@@ -171,7 +171,7 @@ $VELA diagnose --json
 VELA_DATA_DIR=/tmp/vela-demo ./target/debug/vela-gui
 ```
 
-GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例而不是打开第二个窗口。会话页支持 SSH 主机与本机终端切换（本机 shell 由 daemon 运行账户执行并显示权限提示）；浅色主题使用完整浅色侧边栏/表面/状态色/终端调色板，深色与跟随系统保持不变。当前 GUI 使用路径输入完成 SFTP 操作（无远端目录浏览器），导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
+GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例而不是打开第二个窗口。会话页支持 SSH 主机与本机终端切换（本机 shell 由 daemon 运行账户执行并显示权限提示）；浅色主题使用完整浅色侧边栏/表面/状态色/终端调色板，深色与跟随系统保持不变。文件页支持远端 SFTP 目录浏览、选文件下载与上传到当前目录；导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
 
 桌面生命周期、系统服务与打包说明见 `docs/installation.md`、`docs/release-process.md`；CLI/AI 用法见 `docs/cli-ai-guide.md`；崩溃恢复与验收记录见 `docs/operations/m6-acceptance.md`。
 

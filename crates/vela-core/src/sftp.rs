@@ -10,15 +10,17 @@ use russh::Channel;
 use russh::client::Msg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpClientError;
+use russh_sftp::protocol::FileAttributes;
 use russh_sftp::protocol::{OpenFlags, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use vela_types::{
-    ErrorCode, TransferDirection, TransferVerifyMode, VelaError, VelaResult,
+    ErrorCode, SftpEntry, SftpEntryType, SftpListResult, TransferDirection, TransferVerifyMode,
+    VelaError, VelaResult,
     version::{
-        MAX_TRANSFER_CHUNK_BYTES, MAX_TRANSFER_MAX_BYTES, MAX_TRANSFER_RATE_LIMIT_BPS,
-        MIN_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_RATE_LIMIT_BPS,
+        MAX_SFTP_LIST_LIMIT, MAX_TRANSFER_CHUNK_BYTES, MAX_TRANSFER_MAX_BYTES,
+        MAX_TRANSFER_RATE_LIMIT_BPS, MIN_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_RATE_LIMIT_BPS,
     },
 };
 
@@ -71,6 +73,71 @@ pub struct SftpTransferOutcome {
     pub verified_by: TransferVerifyMode,
     pub chunk_size_bytes: u32,
     pub duration_ms: u64,
+}
+
+pub async fn sftp_list(
+    channel: Channel<Msg>,
+    path: &str,
+    max_entries: u32,
+) -> VelaResult<SftpListResult> {
+    if !(1..=MAX_SFTP_LIST_LIMIT).contains(&max_entries) {
+        return Err(VelaError::validation(format!(
+            "max_entries must be between 1 and {MAX_SFTP_LIST_LIMIT}"
+        )));
+    }
+    validate_remote_path(path)?;
+    let sftp = open_session(channel).await?;
+    let canonical = sftp
+        .canonicalize(path)
+        .await
+        .map_err(|error| map_sftp_error(error, "resolve remote directory path"))?;
+    let canonical_path = canonical;
+    let metadata = sftp
+        .metadata(&canonical_path)
+        .await
+        .map_err(|error| map_sftp_error(error, "stat remote directory"))?;
+    if !metadata.file_type().is_dir() {
+        let _ = sftp.close().await;
+        return Err(VelaError::validation(format!(
+            "remote path {canonical_path} is not a directory"
+        ))
+        .with_details(serde_json::json!({
+            "reason": "remote_path_not_directory",
+            "path": canonical_path,
+        })));
+    }
+    let directory = sftp
+        .read_dir(&canonical_path)
+        .await
+        .map_err(|error| map_sftp_error(error, "read remote directory"))?;
+    let entries: Vec<SftpEntry> = directory
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\0')
+            {
+                return None;
+            }
+            Some(build_sftp_entry(&canonical_path, name, &entry.metadata()))
+        })
+        .collect();
+    let _ = sftp.close().await;
+    let total_entries = entries.len() as u64;
+    let (entries, truncated) = sort_and_limit_entries(entries, max_entries);
+    let returned_entries = entries.len() as u32;
+    Ok(SftpListResult {
+        host_id: None,
+        session_id: None,
+        path: canonical_path,
+        entries,
+        total_entries,
+        returned_entries,
+        max_entries,
+        truncated,
+    })
 }
 
 pub async fn sftp_put(
@@ -775,6 +842,10 @@ pub fn validate_transfer_paths(local_path: &str, remote_path: &str) -> VelaResul
             "local path must not contain NUL bytes",
         ));
     }
+    validate_remote_path(remote_path)
+}
+
+pub fn validate_remote_path(remote_path: &str) -> VelaResult<()> {
     if remote_path.trim().is_empty() {
         return Err(VelaError::validation("remote path must not be empty"));
     }
@@ -788,6 +859,96 @@ pub fn validate_transfer_paths(local_path: &str, remote_path: &str) -> VelaResul
         ));
     }
     Ok(())
+}
+
+fn build_sftp_entry(directory: &str, name: String, metadata: &FileAttributes) -> SftpEntry {
+    let kind = if metadata.file_type().is_dir() {
+        SftpEntryType::Directory
+    } else if metadata.file_type().is_file() {
+        SftpEntryType::File
+    } else if metadata.file_type().is_symlink() {
+        SftpEntryType::Symlink
+    } else {
+        SftpEntryType::Other
+    };
+    let path = join_remote_path(directory, &name);
+    let permissions = metadata.permissions;
+    SftpEntry {
+        name,
+        kind,
+        path,
+        size: metadata.size,
+        permissions,
+        permissions_text: permissions.map(format_sftp_permissions),
+        mtime: metadata
+            .mtime
+            .and_then(|seconds| chrono::DateTime::from_timestamp(i64::from(seconds), 0)),
+        uid: metadata.uid,
+        gid: metadata.gid,
+    }
+}
+
+fn join_remote_path(directory: &str, name: &str) -> String {
+    if directory.is_empty() || directory == "." {
+        return name.to_owned();
+    }
+    if directory == "/" {
+        return format!("/{name}");
+    }
+    if directory.ends_with('/') {
+        format!("{directory}{name}")
+    } else {
+        format!("{directory}/{name}")
+    }
+}
+
+fn format_sftp_permissions(mode: u32) -> String {
+    let file_type = match mode & 0o170000 {
+        0o040000 => 'd',
+        0o060000 => 'b',
+        0o020000 => 'c',
+        0o010000 => 'p',
+        0o120000 => 'l',
+        0o140000 => 's',
+        _ => '-',
+    };
+    let mut text = String::with_capacity(10);
+    text.push(file_type);
+    for shift in [6, 3, 0] {
+        let bits = (mode >> shift) & 0o7;
+        text.push(if bits & 0o4 != 0 { 'r' } else { '-' });
+        text.push(if bits & 0o2 != 0 { 'w' } else { '-' });
+        text.push(if bits & 0o1 != 0 { 'x' } else { '-' });
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    if mode & 0o4000 != 0 {
+        chars[3] = if mode & 0o100 != 0 { 's' } else { 'S' };
+    }
+    if mode & 0o2000 != 0 {
+        chars[6] = if mode & 0o010 != 0 { 's' } else { 'S' };
+    }
+    if mode & 0o1000 != 0 {
+        chars[9] = if mode & 0o001 != 0 { 't' } else { 'T' };
+    }
+    chars.into_iter().collect()
+}
+
+pub fn sort_and_limit_entries(
+    mut entries: Vec<SftpEntry>,
+    max_entries: u32,
+) -> (Vec<SftpEntry>, bool) {
+    entries.sort_by(|left, right| {
+        let left_rank = u8::from(left.kind != SftpEntryType::Directory);
+        let right_rank = u8::from(right.kind != SftpEntryType::Directory);
+        left_rank
+            .cmp(&right_rank)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    let limit = max_entries as usize;
+    let truncated = entries.len() > limit;
+    entries.truncate(limit);
+    (entries, truncated)
 }
 
 async fn cancellable<F, T>(
@@ -906,5 +1067,60 @@ pub fn map_sftp_error(error: SftpClientError, context: &str) -> VelaError {
                 format!("{context}: {error}"),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn entry(name: &str, kind: SftpEntryType) -> SftpEntry {
+        SftpEntry {
+            name: name.to_owned(),
+            kind,
+            path: join_remote_path("/home/user", name),
+            size: Some(1),
+            permissions: None,
+            permissions_text: None,
+            mtime: None,
+            uid: None,
+            gid: None,
+        }
+    }
+
+    #[test]
+    fn formats_permissions_and_joins_remote_paths() {
+        assert_eq!(format_sftp_permissions(0o040755), "drwxr-xr-x");
+        assert_eq!(format_sftp_permissions(0o100640), "-rw-r-----");
+        assert_eq!(format_sftp_permissions(0o104755), "-rwsr-xr-x");
+        assert_eq!(format_sftp_permissions(0o41777), "drwxrwxrwt");
+        assert_eq!(join_remote_path("/", "etc"), "/etc");
+        assert_eq!(
+            join_remote_path("/home/user", "notes.txt"),
+            "/home/user/notes.txt"
+        );
+        assert_eq!(
+            join_remote_path("/home/user/", "notes.txt"),
+            "/home/user/notes.txt"
+        );
+    }
+
+    #[test]
+    fn sorts_directories_first_and_truncates_deterministically() {
+        let entries = vec![
+            entry("zeta.txt", SftpEntryType::File),
+            entry("Beta", SftpEntryType::Directory),
+            entry("alpha.txt", SftpEntryType::File),
+            entry("alpha", SftpEntryType::Directory),
+        ];
+        let (sorted, truncated) = sort_and_limit_entries(entries.clone(), 3);
+        assert!(truncated);
+        let names: Vec<&str> = sorted.iter().map(|item| item.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "Beta", "alpha.txt"]);
+
+        let (all, truncated) = sort_and_limit_entries(entries, 10);
+        assert!(!truncated);
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[3].name, "zeta.txt");
     }
 }

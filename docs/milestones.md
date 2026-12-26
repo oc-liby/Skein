@@ -107,7 +107,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - 凭据轮换/DEK 轮换/跨机加密迁移；
 - 本机 PTY shell 已补齐（`portable-pty`，Windows 原生实测；Linux/macOS 共享 Unix 路径未原生运行）；
 - SSH 主机证书 CA 信任已由 M6 交付；
-- 目录递归/通配符 SFTP 传输、远端目录浏览器、服务端配额/限速策略（按需）。
+- 目录递归/通配符 SFTP 传输、服务端配额/限速策略（按需）；远端目录浏览已补齐（`sftp.list`/`vela sftp ls`/GUI 目录浏览器）。
 
 ### 交付
 
@@ -198,7 +198,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 ### 风险
 
 - 转发依赖本地虚拟网卡存在并安装虚拟网段路由；`--no-tun` 节点不能作为转发监听端或目标端（目标节点须声明 `tun` 能力）。Linux 已实机验证；Windows/macOS 复用同一 Tokio 转发引擎与既有 Wintun/utun 路径，但尚未实机验证。
-- 目标服务需监听目标虚拟 IP（或 `0.0.0.0` 且由防火墙限制），当前不提供目标节点侧的 loopback 服务代理；如需访问仅绑定 `127.0.0.1` 的服务，将在后续能力中以目标端显式服务白名单实现。
+- 目标服务默认监听目标虚拟 IP（或 `0.0.0.0` 且由防火墙限制）；后续增强已支持目标节点侧显式 `service_proxies` 白名单代理（`service.target_binding=loopback_proxy`），由目标 Agent 在 VIP 端口转发到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。代理引擎 TCP/UDP 回环转发与 CLI/daemon 契约在 Windows 测试通过；Linux 真实 TUN/netns 场景在 WSL Kali 通过，Windows 真实 Wintun 跨机路径仍待管理员验收。
 - 路径切换期间已建立 TCP 连接依赖内核重传与同队列续传；若网络中断超过 TCP 超时或切换期间队列溢出，应用连接仍可能断开并需要客户端重连，但转发本身无需重建。
 - UDP 保活/过期采用每客户端会话表与 500ms 回收周期，不提供应用层重传；队列上限与空闲超时需按实际服务调优。
 - 当前为单活动网络，转发配置绑定一个 `network_id`/`node_id`；多网络聚合与按租户配额不在本阶段。

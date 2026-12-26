@@ -15,7 +15,7 @@ PRAGMA temp_store = MEMORY;
 ```
 
 - 并发模型：daemon 内单连接由 `Mutex` 保护；写事务使用 `BEGIN IMMEDIATE` 串行化。桌面单用户场景优先保证一致性与可预测性，而不是多写并发吞吐。
-- schema 当前版本：**7**（`PRAGMA user_version = 7`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`；均只新增表/列/索引（或删除时级联），不修改旧列语义。
+- schema 当前版本：**8**（`PRAGMA user_version = 8`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
 
 ## 2. 迁移机制
 
@@ -38,7 +38,7 @@ CREATE TABLE schema_migrations (
   3. 校验最终版本等于编译期 `CURRENT_SCHEMA_VERSION`。
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
 
-## 3. 当前 schema（v7）
+## 3. 当前 schema（v8）
 
 ### 3.1 `groups`
 
@@ -339,6 +339,7 @@ CREATE TABLE services (
     remote_virtual_ip TEXT NOT NULL,
     remote_port INTEGER NOT NULL CHECK (remote_port BETWEEN 1 AND 65535),
     policy_json TEXT NOT NULL,
+    target_binding_json TEXT NOT NULL DEFAULT '{"mode":"virtual_ip"}',
     revision INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -348,6 +349,7 @@ CREATE UNIQUE INDEX idx_services_network_name
 ```
 
 - `policy_json` 序列化 `TargetPolicy { allowed_cidrs, denied_cidrs, allowed_ports, denied_ports }`；CIDR canonical 化、端口排序去重后保存。
+- `target_binding_json`（v8）序列化 `ServiceTargetBinding`：`{"mode":"virtual_ip"}` 或 `{"mode":"loopback_proxy","loopback_port":8080}`；后者由目标 Agent 的显式 `service_proxies` 白名单把 `127.0.0.1` 服务暴露到 VIP，数据面仍走现有 TUN/对端路径。
 - `revision` 仅随用户可见配置更新递增；`service.update` 使用乐观锁（`WHERE id=? AND revision=?`），冲突返回 `conflict` 及 `current_revision`。
 - 服务创建/更新与 `service.created/updated` 事件在事务内提交；`service.delete` 受 `forwards.service_id` 外键 `ON DELETE RESTRICT` 保护，并在事件表中记录 `service.deleted`。
 
@@ -365,6 +367,7 @@ CREATE TABLE forwards (
     local_port INTEGER NOT NULL CHECK (local_port BETWEEN 1 AND 65535),
     remote_virtual_ip TEXT NOT NULL,
     remote_port INTEGER NOT NULL CHECK (remote_port BETWEEN 1 AND 65535),
+    target_binding_json TEXT NOT NULL DEFAULT '{"mode":"virtual_ip"}',
     enabled INTEGER NOT NULL,
     status TEXT NOT NULL,
     max_connections INTEGER NOT NULL,
@@ -384,7 +387,7 @@ CREATE INDEX idx_forwards_node_id ON forwards(node_id);
 CREATE INDEX idx_forwards_enabled ON forwards(enabled);
 ```
 
-- `remote_virtual_ip`/`remote_port`/`node_id`/`protocol` 是创建/更新时从 `service` 复制的目标快照；服务后续修改不改变既有转发，删除仍被引用的服务返回 `conflict`。
+- `remote_virtual_ip`/`remote_port`/`target_binding_json`/`node_id`/`protocol` 是创建/更新时从 `service` 复制的目标快照；服务后续修改不改变既有转发，删除仍被引用的服务返回 `conflict`。
 - `bind_address` 规范化为 IP 文本；非回环绑定要求 `allow_non_loopback=1` 并写入审计。配置层先检查同协议/同端口的地址重叠（含 `0.0.0.0`/`::` 通配），运行前再做 OS bind 检查。
 - `enabled` 是期望运行态（重启恢复依据），`status` 是最近物化状态（`stopped`/`starting`/`active`/`degraded`/`failed`），`last_error_json` 序列化 `VelaError`（含稳定错误码与 `details.reason`）。
 - `revision` 只随用户修改配置递增（create=1，update+1）；`forward.start/stop` 与后台对账只更新 `enabled/status/last_error/updated_at`，不推进 revision，避免运行时变化造成客户端乐观锁冲突。
@@ -514,7 +517,7 @@ CREATE TABLE sessions (
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*` | 归档/压缩与哈希链（后续） |
 | 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v6 含故障切换端点）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5）持久化目标策略、监听配置、启停意图、状态/错误与乐观锁；服务器节点/VIP/令牌/用量/弱状态/月度配额在 `server.db` | 多网络聚合、流量历史持久化（可选）；外部共享状态适配器（未实现） |
+| 网络/转发 | `network_configs`（v6 含故障切换端点）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；服务器节点/VIP/令牌/用量/弱状态/月度配额在 `server.db` | 多网络聚合、流量历史持久化（可选）；外部共享状态适配器（未实现） |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。

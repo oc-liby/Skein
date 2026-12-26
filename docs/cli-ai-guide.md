@@ -206,10 +206,13 @@ vela --json exec --session "$ses" --command "df -h /"
 ### 8.4 SFTP
 
 ```bash
+vela --json sftp ls --host host_xxx /var/log --max-entries 200 --list-timeout-ms 15000
 vela --json sftp put --host host_xxx ./artifact.tar.gz /tmp/artifact.tar.gz \
   --verify sha256 --resume
 vela --json sftp get --session "$ses" /var/log/app.log ./app.log --verify sha256
 ```
+
+`sftp ls` 返回规范化绝对路径与结构化 `entries`（`name`/`type`/`path`/`size`/`permissions`/`permissions_text`/`mtime` 等）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`；目录优先排序并过滤 `.`/`..`。`--max-entries` 上限 5000，`--list-timeout-ms` 控制本次列目录超时（默认 15000ms，与服务端总超时一致）；`--dry-run` 仅校验目标/路径/参数，不连接远端。
 
 ### 8.5 虚拟局域网与节点
 
@@ -238,13 +241,18 @@ vela --json node deploy --host-id host_xxx --agent-binary ./vela-agent \
 vela --json service create --network-id net_xxx --name postgres \
   --node-id node_xxx --protocol tcp --remote-virtual-ip 10.88.0.7 \
   --remote-port 5432
+# 目标服务仅监听 127.0.0.1:5432 时，目标 Agent 需先配置显式白名单：
+# vela-agent run --config agent.json --service-proxy tcp:5432=5432
+vela --json service create --network-id net_xxx --name postgres-loopback \
+  --node-id node_xxx --protocol tcp --remote-virtual-ip 10.88.0.7 \
+  --remote-port 5432 --loopback-port 5432
 vela --json forward create --name local-pg \
   --service-id svc_xxx --bind-address 127.0.0.1 --local-port 15432
 vela --json forward start fwd_xxx
 vela --json forward status
 ```
 
-`service` 定义目标服务，`forward` 定义本机监听端口；两者复用虚拟局域网路径，不创建第二张网卡/默认路由。
+`service` 定义目标服务，`forward` 定义本机监听端口；两者复用虚拟局域网路径，不创建第二张网卡/默认路由。`--loopback-port` 设置 `target_binding={"mode":"loopback_proxy","loopback_port":5432}`，目标 Agent 须声明 `service-proxy` 能力（`vela node list` 可见），否则 `forward start` 返回 `target_service_proxy_unavailable`。
 
 ### 8.7 设置、审计、诊断与备份
 

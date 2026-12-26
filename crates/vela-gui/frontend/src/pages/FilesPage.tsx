@@ -1,16 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
+  ArrowUp,
   ArrowUpFromLine,
+  ChevronRight,
+  Download,
+  FileText,
+  Folder,
   FolderOpen,
   RefreshCw,
+  Upload,
   XCircle,
 } from "lucide-react";
 import { errorMessage } from "../api/client";
 import { daemonApi } from "../api/daemon";
 import type {
   Operation,
+  SftpEntry,
   SftpGetParams,
+  SftpListResult,
   SftpPreviewEnvelope,
   SftpPutParams,
   SftpTransferResult,
@@ -34,6 +42,13 @@ import {
   formatDuration,
   shortId,
 } from "../utils/format";
+import {
+  entryCanBeDownloaded,
+  entryOpensDirectory,
+  parentRemotePath,
+  remoteBreadcrumbs,
+  uploadTargetForDirectory,
+} from "../utils/fileBrowser";
 import { newIdempotencyKey } from "../utils/ids";
 
 function activeStatus(status: string): boolean {
@@ -77,7 +92,20 @@ export function FilesPage() {
   const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
   const [busy, setBusy] = useState<"preview" | "start" | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [remoteDirectory, setRemoteDirectory] = useState(".");
+  const [directoryInput, setDirectoryInput] = useState(".");
+  const [listing, setListing] = useState<SftpListResult | null>(null);
+  const [selectedEntry, setSelectedEntry] = useState<SftpEntry | null>(null);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const directoryRequest = useRef(0);
   const submitKey = useRef<{ signature: string; key: string } | null>(null);
+  const browserTarget = useMemo(() => {
+    if (targetMode === "host") {
+      return hostId ? { host_id: hostId } : null;
+    }
+    return sessionId ? { session_id: sessionId } : null;
+  }, [hostId, sessionId, targetMode]);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -113,6 +141,127 @@ export function FilesPage() {
       clearIntent();
     }
   }, [clearIntent, hosts, intent]);
+
+  const loadRemoteDirectory = async (
+    path: string,
+    targetOverride?: { host_id: string } | { session_id: string } | null,
+  ) => {
+    const target = targetOverride === undefined ? browserTarget : targetOverride;
+    const requestId = ++directoryRequest.current;
+    if (!bridgeStatus.daemon_connected) {
+      setListing(null);
+      setSelectedEntry(null);
+      setDirectoryLoading(false);
+      setDirectoryError(t("files.browserNotConnected"));
+      return;
+    }
+    if (!target) {
+      setListing(null);
+      setSelectedEntry(null);
+      setDirectoryLoading(false);
+      setDirectoryError(null);
+      return;
+    }
+    setDirectoryLoading(true);
+    setDirectoryError(null);
+    try {
+      const outcome = await daemonApi.sftpList({
+        ...target,
+        path: path.trim() || ".",
+        max_entries: 1000,
+      });
+      if (requestId !== directoryRequest.current) return;
+      const next = outcome.result as SftpListResult;
+      setListing(next);
+      setRemoteDirectory(next.path);
+      setDirectoryInput(next.path);
+      setSelectedEntry(null);
+      if (direction === "put" && localPath.trim()) {
+        const destination = uploadTargetForDirectory(next.path, localPath);
+        if (destination) setRemotePath(destination);
+      }
+    } catch (error) {
+      if (requestId !== directoryRequest.current) return;
+      setDirectoryError(errorMessage(error));
+    } finally {
+      if (requestId === directoryRequest.current) {
+        setDirectoryLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    directoryRequest.current += 1;
+    setListing(null);
+    setSelectedEntry(null);
+    setRemoteDirectory(".");
+    setDirectoryInput(".");
+    setDirectoryError(null);
+    setDirectoryLoading(false);
+    if (!bridgeStatus.daemon_connected || !browserTarget) return;
+    void loadRemoteDirectory(".", browserTarget);
+    // Target identity determines the browser root; reload on reconnect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridgeStatus.daemon_connected, browserTarget]);
+
+  useEffect(
+    () => () => {
+      directoryRequest.current += 1;
+    },
+    [],
+  );
+
+  const navigateToDirectory = (path: string) => {
+    const requested = path.trim() || ".";
+    setDirectoryError(null);
+    setSelectedEntry(null);
+    setDirectoryInput(requested);
+    void loadRemoteDirectory(requested);
+  };
+
+  const handleSelectEntry = (entry: SftpEntry) => {
+    if (entryOpensDirectory(entry)) {
+      navigateToDirectory(entry.path);
+      return;
+    }
+    if (!entryCanBeDownloaded(entry)) return;
+    setSelectedEntry(entry);
+  };
+
+  const handlePrepareDownload = (entry?: SftpEntry | null) => {
+    const target = entry ?? selectedEntry;
+    if (!target || !entryCanBeDownloaded(target)) return;
+    setSelectedEntry(target);
+    setDirection("get");
+    setRemotePath(target.path);
+    setPreview(null);
+    setFormError(null);
+  };
+
+  const handlePrepareUploadHere = () => {
+    const directory = listing?.path ?? remoteDirectory;
+    const destination = uploadTargetForDirectory(directory, localPath);
+    if (!destination) {
+      setFormError(t("files.uploadPathRequired"));
+      return;
+    }
+    setDirection("put");
+    setRemotePath(destination);
+    setPreview(null);
+    setFormError(null);
+  };
+
+  const handleLocalPathChange = (value: string) => {
+    setLocalPath(value);
+    setPreview(null);
+    if (direction !== "put") return;
+    const directory = listing?.path ?? remoteDirectory;
+    const next = uploadTargetForDirectory(directory, value);
+    const previous = uploadTargetForDirectory(directory, localPath);
+    if (next && (!remotePath.trim() || remotePath === previous)) {
+      setRemotePath(next);
+    }
+  };
 
   const transferOperations = useMemo(
     () =>
@@ -322,6 +471,19 @@ export function FilesPage() {
     wholeNumberError(chunkSize, 4_096, 4_194_304) ||
     wholeNumberError(maxBytes, 1, 68_719_476_736) ||
     wholeNumberError(rateLimit, 1_024, 10_737_418_240);
+  const entryTypeLabel = (kind: SftpEntry["type"]) => {
+    switch (kind) {
+      case "directory":
+        return t("files.entryDirectory");
+      case "file":
+        return t("files.entryFile");
+      case "symlink":
+        return t("files.entrySymlink");
+      default:
+        return t("files.entryOther");
+    }
+  };
+  const currentDirectory = listing?.path ?? remoteDirectory;
 
   return (
     <div className="page">
@@ -340,6 +502,324 @@ export function FilesPage() {
         </button>
       </div>
 
+      <section className="card" style={{ marginBottom: 14 }}>
+        <div className="card-header">
+          <div>
+            <h3>{t("files.browserTitle")}</h3>
+            <p>{t("files.browserDesc")}</p>
+          </div>
+          <div className="row wrap">
+            {listing ? (
+              <StatusBadge tone="teal">
+                {t("files.browserSummary", {
+                  total: listing.total_entries,
+                  returned: listing.returned_entries,
+                })}
+              </StatusBadge>
+            ) : null}
+            <button
+              type="button"
+              className="btn sm secondary"
+              onClick={() => void loadRemoteDirectory(currentDirectory)}
+              disabled={!browserTarget || directoryLoading}
+            >
+              <RefreshCw size={13} />
+              {t("files.browserRefresh")}
+            </button>
+          </div>
+        </div>
+        <div className="transfer-panel">
+          <div className="stack">
+            <div className="form-grid">
+              <Field label={t("files.target")} className="span-2">
+                <div className="segment-control">
+                  <button
+                    type="button"
+                    className={`segment-button${targetMode === "host" ? " active" : ""}`}
+                    onClick={() => {
+                      setTargetMode("host");
+                      setPreview(null);
+                    }}
+                  >
+                    {t("files.targetHost")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`segment-button${targetMode === "session" ? " active" : ""}`}
+                    onClick={() => {
+                      setTargetMode("session");
+                      setPreview(null);
+                    }}
+                    disabled={connectedSessions.length === 0}
+                  >
+                    {t("files.targetSession")}
+                  </button>
+                </div>
+              </Field>
+              {targetMode === "host" ? (
+                <Field label={t("files.host")} required className="span-2">
+                  <select
+                    className="select"
+                    value={hostId}
+                    onChange={(event) => {
+                      setHostId(event.target.value);
+                      setPreview(null);
+                    }}
+                  >
+                    <option value="">{t("common.selectPlaceholder")}</option>
+                    {hosts.map((host) => (
+                      <option key={host.id} value={host.id}>
+                        {host.name} · {host.username}@{host.hostname}:{host.port}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ) : (
+                <Field label={t("files.session")} required className="span-2">
+                  <select
+                    className="select"
+                    value={sessionId}
+                    onChange={(event) => {
+                      setSessionId(event.target.value);
+                      setPreview(null);
+                    }}
+                  >
+                    <option value="">{t("common.selectPlaceholder")}</option>
+                    {connectedSessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {session.title} · {session.hostname}:{session.port}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
+
+            <div className="directory-toolbar">
+              <button
+                type="button"
+                className="btn sm secondary"
+                onClick={() => navigateToDirectory(parentRemotePath(currentDirectory))}
+                disabled={!listing || currentDirectory === "/"}
+                title={t("files.browserGoUp")}
+                aria-label={t("files.browserGoUp")}
+              >
+                <ArrowUp size={13} />
+              </button>
+              <div className="directory-breadcrumbs" aria-label={t("files.browserPath")}>
+                {remoteBreadcrumbs(currentDirectory).map((crumb, index) => (
+                  <span key={crumb.path} className="directory-crumb-wrap">
+                    {index > 0 ? <ChevronRight size={12} className="muted" /> : null}
+                    <button
+                      type="button"
+                      className="directory-crumb"
+                      onClick={() => navigateToDirectory(crumb.path)}
+                      disabled={directoryLoading}
+                    >
+                      {crumb.label}
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <form
+                className="directory-path-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  navigateToDirectory(directoryInput);
+                }}
+              >
+                <input
+                  className="input mono"
+                  aria-label={t("files.browserPath")}
+                  value={directoryInput}
+                  onChange={(event) => setDirectoryInput(event.target.value)}
+                  placeholder="/home/user"
+                  spellCheck={false}
+                />
+                <button
+                  type="submit"
+                  className="btn sm secondary"
+                  disabled={!browserTarget || directoryLoading}
+                >
+                  {t("files.browserGo")}
+                </button>
+              </form>
+            </div>
+
+            <div className="row wrap">
+              <button
+                type="button"
+                className="btn sm secondary"
+                onClick={handlePrepareUploadHere}
+                disabled={!listing || directoryLoading}
+              >
+                <Upload size={13} />
+                {t("files.browserUploadHere")}
+              </button>
+              <button
+                type="button"
+                className="btn sm secondary"
+                onClick={() => handlePrepareDownload()}
+                disabled={!selectedEntry}
+              >
+                <Download size={13} />
+                {t("files.browserDownloadSelected")}
+              </button>
+              {selectedEntry ? (
+                <span className="muted mono" style={{ fontSize: 11 }}>
+                  {t("files.browserSelected", { path: selectedEntry.path })}
+                </span>
+              ) : (
+                <span className="muted" style={{ fontSize: 11 }}>
+                  {t("files.browserSelectFileHint")}
+                </span>
+              )}
+            </div>
+
+            {directoryError ? (
+              <div className="row wrap">
+                <InlineError message={directoryError} />
+                <button
+                  type="button"
+                  className="btn sm secondary"
+                  onClick={() =>
+                    void loadRemoteDirectory(
+                      directoryInput.trim() || currentDirectory,
+                    )
+                  }
+                  disabled={!browserTarget || directoryLoading}
+                >
+                  {t("common.retry")}
+                </button>
+              </div>
+            ) : null}
+
+            {!bridgeStatus.daemon_connected ? (
+              <EmptyState
+                compact
+                icon={<FolderOpen size={22} />}
+                title={t("files.browserNotConnected")}
+              />
+            ) : !browserTarget ? (
+              <EmptyState
+                compact
+                icon={<FolderOpen size={22} />}
+                title={t("files.browserNoTarget")}
+              />
+            ) : directoryLoading && !listing ? (
+              <div className="directory-state">
+                <span className="spinner small" />
+                {t("files.browserLoading")}
+              </div>
+            ) : directoryError && !listing ? (
+              <EmptyState
+                compact
+                icon={<FolderOpen size={22} />}
+                title={t("files.browserLoadFailed")}
+              />
+            ) : listing ? (
+              <div className="stack">
+                {listing.truncated ? (
+                  <div className="inline-info">
+                    {t("files.browserTruncated", {
+                      limit: listing.max_entries,
+                      total: listing.total_entries,
+                    })}
+                  </div>
+                ) : null}
+                {listing.entries.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={<FolderOpen size={22} />}
+                    title={t("files.browserEmpty")}
+                    description={t("files.browserEmptyDesc")}
+                  />
+                ) : (
+                  <div className="table-wrap pane-scroll directory-table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>{t("files.entryName")}</th>
+                          <th>{t("files.entryType")}</th>
+                          <th>{t("files.entrySize")}</th>
+                          <th>{t("files.entryPermissions")}</th>
+                          <th>{t("files.entryModified")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {listing.entries.map((entry) => {
+                          const selected = selectedEntry?.path === entry.path;
+                          return (
+                            <tr
+                              key={entry.path}
+                              className={`clickable${selected ? " selected" : ""}`}
+                              onClick={() => handleSelectEntry(entry)}
+                              onDoubleClick={() => {
+                                if (!entryOpensDirectory(entry)) {
+                                  handlePrepareDownload(entry);
+                                }
+                              }}
+                            >
+                              <td>
+                                <button
+                                  type="button"
+                                  className="file-entry-button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleSelectEntry(entry);
+                                  }}
+                                >
+                                  {entryOpensDirectory(entry) ? (
+                                    <Folder size={15} />
+                                  ) : (
+                                    <FileText size={15} />
+                                  )}
+                                  <span className="mono">{entry.name}</span>
+                                </button>
+                              </td>
+                              <td>{entryTypeLabel(entry.type)}</td>
+                              <td>
+                                {entryOpensDirectory(entry)
+                                  ? "—"
+                                  : entry.size != null
+                                    ? formatBytes(entry.size)
+                                    : "—"}
+                              </td>
+                              <td className="mono">
+                                {entry.permissions_text ??
+                                  (entry.permissions != null
+                                    ? entry.permissions.toString(8)
+                                    : "—")}
+                              </td>
+                              <td>
+                                {entry.mtime
+                                  ? formatDateTime(entry.mtime, locale)
+                                  : "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {directoryLoading ? (
+                  <div className="muted row" style={{ fontSize: 11 }}>
+                    <span className="spinner small" />
+                    {t("files.browserLoading")}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="directory-state">
+                <span className="spinner small" />
+                {t("files.browserLoading")}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
       <div className="files-layout">
         <section className="card">
           <div className="card-header">
@@ -354,6 +834,13 @@ export function FilesPage() {
                 onClick={() => {
                   setDirection("put");
                   setPreview(null);
+                  const destination = uploadTargetForDirectory(
+                    currentDirectory,
+                    localPath,
+                  );
+                  if (destination && !remotePath.trim()) {
+                    setRemotePath(destination);
+                  }
                 }}
               >
                 <ArrowUpFromLine size={13} style={{ marginRight: 5 }} />
@@ -376,62 +863,6 @@ export function FilesPage() {
             <div className="stack">
               {formError ? <InlineError message={formError} /> : null}
               <div className="form-grid">
-                <Field label={t("files.target")} className="span-2">
-                  <div className="segment-control">
-                    <button
-                      type="button"
-                      className={`segment-button${targetMode === "host" ? " active" : ""}`}
-                      onClick={() => setTargetMode("host")}
-                    >
-                      {t("files.targetHost")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`segment-button${targetMode === "session" ? " active" : ""}`}
-                      onClick={() => setTargetMode("session")}
-                      disabled={connectedSessions.length === 0}
-                    >
-                      {t("files.targetSession")}
-                    </button>
-                  </div>
-                </Field>
-                {targetMode === "host" ? (
-                  <Field label={t("files.host")} required className="span-2">
-                    <select
-                      className="select"
-                      value={hostId}
-                      onChange={(event) => {
-                        setHostId(event.target.value);
-                        setPreview(null);
-                      }}
-                    >
-                      <option value="">{t("common.selectPlaceholder")}</option>
-                      {hosts.map((host) => (
-                        <option key={host.id} value={host.id}>
-                          {host.name} · {host.username}@{host.hostname}:{host.port}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                ) : (
-                  <Field label={t("files.session")} required className="span-2">
-                    <select
-                      className="select"
-                      value={sessionId}
-                      onChange={(event) => {
-                        setSessionId(event.target.value);
-                        setPreview(null);
-                      }}
-                    >
-                      <option value="">{t("common.selectPlaceholder")}</option>
-                      {connectedSessions.map((session) => (
-                        <option key={session.id} value={session.id}>
-                          {session.title} · {session.hostname}:{session.port}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                )}
                 <Field
                   label={
                     direction === "put"
@@ -443,10 +874,7 @@ export function FilesPage() {
                   <input
                     className="input mono"
                     value={localPath}
-                    onChange={(event) => {
-                      setLocalPath(event.target.value);
-                      setPreview(null);
-                    }}
+                    onChange={(event) => handleLocalPathChange(event.target.value)}
                     placeholder={direction === "put" ? "/home/user/file.bin" : "/tmp/file.bin"}
                     spellCheck={false}
                   />
@@ -561,7 +989,7 @@ export function FilesPage() {
                 </div>
               </details>
 
-              <div className="inline-info">{t("files.remoteBrowseNote")}</div>
+              <div className="inline-info">{t("files.browserHint")}</div>
 
               {preview ? (
                 <div className="transfer-progress-card">

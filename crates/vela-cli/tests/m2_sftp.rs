@@ -309,6 +309,216 @@ async fn sftp_binary_empty_verify_max_size_session_target_and_dry_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sftp_list_sorted_entries_truncation_session_dry_run_and_errors() {
+    let server = TestSshServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let _daemon = start_daemon(&dir, None).await;
+    let credential = import_password(&dir, "List password", &server.password).await;
+    let host_id = create_host(&dir, &server, "List host", &credential).await;
+
+    let remote_home = server.root.join("home");
+    let browse_dir = remote_home.join("browse");
+    std::fs::create_dir_all(browse_dir.join("zeta-empty-dir")).unwrap();
+    std::fs::create_dir_all(browse_dir.join("Alpha-dir")).unwrap();
+    let beta_file = browse_dir.join("Beta.txt");
+    let zeta_file = browse_dir.join("zeta.txt");
+    std::fs::write(&beta_file, b"beta").unwrap();
+    std::fs::write(&zeta_file, b"zeta!").unwrap();
+
+    let listed = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+            browse_dir.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    let listing = listed.expect_ok()["result"].clone();
+    assert_eq!(
+        listing["path"],
+        std::fs::canonicalize(&browse_dir)
+            .unwrap()
+            .display()
+            .to_string()
+    );
+    assert_eq!(listing["total_entries"], 4);
+    assert_eq!(listing["returned_entries"], 4);
+    assert_eq!(listing["max_entries"], 500);
+    assert_eq!(listing["truncated"], false);
+    let entries = listing["entries"].as_array().unwrap();
+    let names: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Alpha-dir", "zeta-empty-dir", "Beta.txt", "zeta.txt"]
+    );
+    assert_eq!(entries[0]["type"], "directory");
+    assert!(
+        entries[0]["permissions_text"]
+            .as_str()
+            .is_some_and(|mode| mode.starts_with('d') && mode.len() == 10)
+    );
+    assert!(entries[0]["mtime"].as_str().is_some());
+    assert_eq!(entries[2]["type"], "file");
+    assert_eq!(entries[2]["size"], 4);
+    assert!(
+        entries[2]["permissions_text"]
+            .as_str()
+            .is_some_and(|mode| mode.starts_with('-') && mode.len() == 10)
+    );
+    assert_eq!(
+        entries[2]["path"],
+        std::fs::canonicalize(&beta_file)
+            .unwrap()
+            .display()
+            .to_string()
+    );
+
+    let limited = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+            "--max-entries".to_owned(),
+            "2".to_owned(),
+            browse_dir.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    let limited_listing = limited.expect_ok()["result"].clone();
+    assert_eq!(limited_listing["total_entries"], 4);
+    assert_eq!(limited_listing["returned_entries"], 2);
+    assert_eq!(limited_listing["max_entries"], 2);
+    assert_eq!(limited_listing["truncated"], true);
+    let limited_names: Vec<&str> = limited_listing["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(limited_names, vec!["Alpha-dir", "zeta-empty-dir"]);
+
+    let home_listing = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(
+        home_listing.expect_ok()["result"]["path"],
+        std::fs::canonicalize(&remote_home)
+            .unwrap()
+            .display()
+            .to_string()
+    );
+
+    let session = run_cli(&dir, &["--json", "session", "open", &host_id], None)
+        .await
+        .result()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let session_listing = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "list".to_owned(),
+            "--session".to_owned(),
+            session.clone(),
+            "--max-entries".to_owned(),
+            "2".to_owned(),
+            browse_dir.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    let session_listing_value = session_listing.expect_ok()["result"].clone();
+    assert_eq!(session_listing_value["truncated"], true);
+    assert_eq!(session_listing_value["returned_entries"], 2);
+    assert!(session_listing_value["session_id"].is_string());
+    let closed = run_cli(&dir, &["--json", "session", "close", &session], None).await;
+    assert_eq!(closed.expect_ok()["result"]["status"], "closed");
+
+    let dry_run = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "--dry-run".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+            "/path/that/is/not/checked/without/connecting".to_owned(),
+        ],
+        None,
+    )
+    .await;
+    let preview = dry_run.expect_ok()["result"].clone();
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(
+        preview["path"],
+        "/path/that/is/not/checked/without/connecting"
+    );
+
+    let not_directory = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+            beta_file.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(not_directory.code, Some(2));
+    let not_directory_json = not_directory.json.as_ref().unwrap();
+    assert_eq!(not_directory_json["error"]["code"], "validation_failed");
+    assert_eq!(
+        not_directory_json["error"]["details"]["reason"],
+        "remote_path_not_directory"
+    );
+
+    let missing = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "ls".to_owned(),
+            "--host".to_owned(),
+            host_id,
+            browse_dir.join("missing").display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(missing.code, Some(3));
+    assert_eq!(missing.json.as_ref().unwrap()["error"]["code"], "not_found");
+
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sftp_progress_cancel_and_resume() {
     let server = TestSshServer::start().await;
     let dir = TempDir::new().unwrap();

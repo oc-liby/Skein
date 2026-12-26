@@ -98,7 +98,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 资源 ID：带前缀的 UUIDv7（`host_`、`grp_`、`op_`、`req_`、`evt_`、`ses_`、`sub_`、`aud_`、`cred_`、`net_`、`node_`、`vip_`、`fwd_`、`svc_`），JSON 反序列化严格校验前缀与十六进制长度。
 - 统一错误码 `ErrorCode` 与结构化 `VelaError { code, message, retryable, details, request_id }`；CLI 退出码映射固定。
 - RPC 信封：`Request { id, method, params, dry_run, idempotency_key }`、`Response { id, ok, result, error, operation_id, meta }`。
-- 资源模型：`Host`、`HostDraft`、`HostCreate`、`HostPatch`（区分字段缺省与显式 `null`，含代理/跳板字段）、`Group*`、`Operation*`、`EventEnvelope`/`EventReplayParams`/`EventReplayResult`、`Batch*`、`Health`、`VersionInfo`、`Credential*`、`Session*`、`ExecStartParams`/`ExecResult`、`SftpPutParams`/`SftpGetParams`/`SftpTransferResult`/`SftpProgress`、`SettingItem`/`SettingsList`、`AuditQuery`/`AuditRecord`/`AuditList`、`HostExportDocument`/`HostImportParams`/`HostImportResult`、`Diagnosis`、`HostKeyPolicy`、`SshAlgorithmPreferences`。
+- 资源模型：`Host`、`HostDraft`、`HostCreate`、`HostPatch`（区分字段缺省与显式 `null`，含代理/跳板字段）、`Group*`、`Operation*`、`EventEnvelope`/`EventReplayParams`/`EventReplayResult`、`Batch*`、`Health`、`VersionInfo`、`Credential*`、`Session*`、`ExecStartParams`/`ExecResult`、`SftpListParams`/`SftpListPreview`/`SftpListResult`/`SftpEntry`、`SftpPutParams`/`SftpGetParams`/`SftpTransferResult`/`SftpProgress`、`SettingItem`/`SettingsList`、`AuditQuery`/`AuditRecord`/`AuditList`、`HostExportDocument`/`HostImportParams`/`HostImportResult`、`Diagnosis`、`HostKeyPolicy`、`SshAlgorithmPreferences`、`LoopbackServiceProxy`、`ServiceTargetBinding`、`LoopbackProxyStatus`/`LoopbackProxyEvent`。
 - 错误码覆盖 `permission_denied`（代理/SFTP/转发权限拒绝）与 `integrity_mismatch`（传输大小/SHA-256 校验不一致）。
 - 网络与转发契约：`ServerEndpoints`、`AgentConfig`、`ServerRole`、`DirectMode`、`VirtualInterfaceState`、`PeerPathState`、`PathMetrics`、`RelayInfo`、`PathChangeEvent`、`NetworkStatus`（含 `direct_mode` 与 `seq`）、`TargetPolicy`、`ServiceSpec`/`ServiceCreate`/`ServicePatch`/`ServiceUpdate`、`ForwardSpec`/`ForwardCreate`/`ForwardPatch`/`ForwardUpdate`/`ForwardView`/`ForwardStats`/`ForwardStatusSnapshot`、`ForwardStateEvent`、`ForwardTrafficEvent` 等。
 
@@ -114,7 +114,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - `forward`：TCP/UDP 本机转发引擎（`check_local_port_available`、`start_forward`、`RunningForward`）；TCP 按连接允许上限、空闲超时、建连超时并双向流式转发，UDP 为每个本机客户端维护独立出站套接字映射与空闲回收；计数器输出 `ForwardStats`，`RunningForward::stop` 优雅停止并释放监听端口。引擎不感知 TUN/路由，仅拨号目标虚拟 IP。
 - `ssh`：`russh` 连接引擎、known_hosts/pin 校验、密码/私钥/Agent 认证、算法偏好、连接超时与 keepalive；提供独立 exec channel 执行器（取消/超时/输出上限）。
 - `proxy`：解析并校验 SOCKS5/HTTP CONNECT URL（拒绝 URL 内明文密码），实现无认证/用户名密码 SOCKS5 与 Basic HTTP CONNECT 隧道，映射稳定错误码与 `stage` 细节。
-- `sftp`：基于 `russh-sftp` 的流式上传/下载、staging/`.vela-part` 安装、SHA-256 完整性校验、限速、取消检查、上传/下载前缀校验续传与大小上限。
+- `sftp`：基于 `russh-sftp` 的目录读取（`sftp_list`：realpath 规范化、`.`/`..` 过滤、目录优先稳定排序、权限文本/mtime、上限/截断）、流式上传/下载、staging/`.vela-part` 安装、SHA-256 完整性校验、限速、取消检查、上传/下载前缀校验续传与大小上限。
 - `settings` / `redaction`：设置 schema、默认值、范围与敏感引用校验；统一递归脱敏与文本脱敏（审计/诊断/日志复用）。
 - 主机服务：校验 `proxy_url`/`proxy_credential_ref` 类型、跳板存在性/自引用/环，并阻止删除仍被 `jump_host_ids` 引用的主机。
 
@@ -127,7 +127,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 凭据元数据仓储：`credentials` 表 CRUD、按 `credential_ref` 查询主机引用；秘密不进入 SQLite。
 - 运维仓储：`settings` 读写/schema/幂等/审计/事件；`event_log` 游标回放与保留清理；`audit_log` 过滤查询与存储层脱敏；数据库诊断统计；`host.import` 原子导入事务。
 - 网络配置：迁移 `0004_network.sql` 新增单行 `network_configs`（`network_id`、`node_name`、协调/中继 URL、CA、接口/监听/直连模式、`enable_tun`、`auto_connect`）；**不保存**注册令牌或节点私钥，节点材料位于 `<data_dir>/network/` 文件（0600）。
-- 转发持久化：迁移 `0005_forward.sql` 新增 `services`（目标、策略、revision、网络内唯一名称）与 `forwards`（服务引用、目标快照、监听地址/端口、`enabled`、`status`、并发/空闲限制、`allow_non_loopback`、`last_error_json`、revision、唯一名称与唯一协议/地址/端口索引）；状态变化与 `forward.state` 事件在同一事务写入。
+- 转发持久化：迁移 `0005_forward.sql` 新增 `services`（目标、策略、revision、网络内唯一名称）与 `forwards`（服务引用、目标快照、监听地址/端口、`enabled`、`status`、并发/空闲限制、`allow_non_loopback`、`last_error_json`、revision、唯一名称与唯一协议/地址/端口索引）；迁移 `0008_service_target_binding.sql` 为两张表增加 `target_binding_json`（`virtual_ip` / `loopback_proxy` 默认值）；状态变化与 `forward.state` 事件在同一事务写入。
 - 崩溃恢复：daemon 启动时把遗留 `queued`/`running` 操作标记为 `interrupted`。
 
 ### 4.4 `vela-ipc`
@@ -145,9 +145,9 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 事件总线：`tokio::sync::broadcast`；每连接维护独立主题过滤器，事件帧使用连接协商后的协议版本。
 - `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文。
 - `SessionManager`：每会话 actor 管理 SSH 连接/远程 PTY（断线检测与指数退避重连）或本机 PTY（`portable-pty`/ConPTY，含 `ESC[6n]` 自动应答、子进程退出检测与终止）；两者共用有界环形输出缓冲、流式解码、20ms/16KiB 分块事件、resize、关闭与 daemon 关闭清理；仅 SSH 会话写 `sessions` 崩溃恢复检查点。
-- 操作管理：持久化状态机、取消信号 `oneshot`、等待轮询（50 ms）、终态事件、重启中断标记；支持 `host.test_connection`（直连 TCP 或代理/跳板真实 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`。
-- `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `vela-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。
-- `ForwardManager`：管理 `services`/`forwards` 生命周期，串行化变更与 250ms 对账循环；对账网络运行态、虚拟网卡/路由、目标节点/VIP/TUN 能力与 peer 路径，驱动 `active/degraded/failed` 转换、自动重启监听、`forward.state` 持久事件与 `forward.traffic` ephemeral 事件；支持 dry-run、幂等、乐观锁、运行中更新回滚与 daemon 关闭清理。
+- 操作管理：持久化状态机、取消信号 `oneshot`、等待轮询（50 ms）、终态事件、重启中断标记；支持 `host.test_connection`（直连 TCP 或代理/跳板真实 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`；`sftp.list` 为同步只读 RPC（`OperationManager::list_sftp`），复用主机/会话目标解析与总超时，不创建 operation。
+- `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `vela-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed`/`service.proxy.state` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。
+- `ForwardManager`：管理 `services`/`forwards` 生命周期，串行化变更与 250ms 对账循环；对账网络运行态、虚拟网卡/路由、目标节点/VIP/TUN 能力（`loopback_proxy` 另要求 `service-proxy` 能力）、`target_binding` 与 peer 路径，驱动 `active/degraded/failed` 转换、自动重启监听、`forward.state` 持久事件与 `forward.traffic` ephemeral 事件；支持 dry-run、幂等、乐观锁、运行中更新回滚与 daemon 关闭清理。
 - RPC 分发：统一参数解析、dry-run、幂等预查与审计、批量顺序执行、错误审计；`event.replay`（先清理保留再分页回放）、`settings.*`、`audit.list/export`、`host.export/import`、`system.diagnose`、`network.*`（含 `network.set_direct_mode`）、`service.*`、`forward.*`、`node.*`；`network.token.create` 与 `credential.import` 被批量执行拒绝。
 - 可观测性：`tracing` 日志层与显式关键事件写入 512 条内存环形缓冲，`system.diagnose` 汇总脱敏 daemon/DB/vault/事件/日志摘要；启动/设置变更/事件重放前/60 秒维护任务清理事件与审计保留窗口。
 
@@ -157,21 +157,21 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 全局参数：`--json`、`--data-dir`、`--ipc`、`--timeout-ms`、`--dry-run`、`--idempotency-key`。
 - 支持从文件或 stdin 读取 JSON（`--file -`），方便 AI 与脚本调用。
 - `vela events --json` 在 stdout 输出纯 NDJSON，stderr 输出订阅确认，便于程序等待就绪。
-- M2 命令族：`vela credential`、`vela session`、`vela exec`、`vela sftp put/get`、`vela host export/import`、`vela settings get/set/list`、`vela audit list/export`、`vela diagnose`、`vela events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
+- M2 命令族：`vela credential`、`vela session`、`vela exec`、`vela sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`vela host export/import`、`vela settings get/set/list`、`vela audit list/export`、`vela diagnose`、`vela events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
 - M3 命令族：`vela network status|connect|disconnect|token create`、`vela node list|enroll|deploy|install-command|revoke`、`vela vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`。
 - M4 命令族：`vela network direct-mode auto|relay-only`、`vela service list|get|create|update|delete`、`vela forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
 
 ### 4.7 `vela-agent` / `vela-server`
 
 - **`vela-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、macOS utun、Windows Wintun 实现。
-- **`vela-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`。节点主动出站，无入站端口要求。
+- **`vela-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
 - **`vela-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、离线检测、吊销、灰度准入、区域中继调度、弱状态集成）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水）、`cluster`（`WeakState` SQLite 共享/内存后端、区域/负载调度器）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面：token/node/vip、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert`）。
 ### 4.8 `vela-gui`
 
 - Tauri 2 桌面壳：单窗口、系统托盘、托盘菜单（显示窗口/重新连接守护进程/重置窗口位置/退出）、关闭到托盘、基于私有目录锁与激活信号的单实例激活，以及 `gui-window-state.json` 窗口尺寸/位置/最大化持久化。
 - 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/vela-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
 - 桥接层：`vela-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `vela://event`、`vela://connection`、`vela://resync` 转发给前端。
-- 页面：总览、主机与分组、凭据保险库、多标签终端、SFTP 文件传输、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口）、P2P 端口转发（服务与转发 CRUD、启停、实时状态/路径/连接数/流量/事件）、操作中心（operations/events/audit）、设置与诊断；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
+- 页面：总览、主机与分组、凭据保险库、多标签终端、SFTP 文件传输与远端目录浏览器、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 端口转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）、操作中心（operations/events/audit）、设置与诊断；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
 - 与 CLI 共享同一 daemon 与事件源；导出 JSON/NDJSON 由后端命令 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免覆盖同名文件并返回实际路径。
 
 ## 5. 关键数据流
@@ -256,6 +256,13 @@ exec.start
 ### 5.5 SFTP、代理/跳板与导入导出（M2 阶段三）
 
 ```text
+sftp.list（同步）
+  └─ Dispatcher 校验参数/目标 → OperationManager.list_sftp（总超时）
+       ├─ host/session 目标解析 → connect / open_sftp_channel
+       ├─ SftpSession.realpath 规范化 → metadata 校验目录 → read_dir
+       ├─ 过滤 `.`/`..`、转换类型/权限文本/mtime/uid/gid → 目录优先排序 → 截断
+       └─ SftpListResult（total/returned/max_entries/truncated）+ 审计；dry-run 只校验并返回预览
+
 sftp.put/get
   └─ Dispatcher 校验参数/目标/大小上限 → OperationManager.start_sftp_*
        ├─ host 目标：SshEngine.connect（可选 proxy/jump 链）→ open_sftp_channel
@@ -290,7 +297,7 @@ host.import
 - 断线检测（通道关闭/keepalive）与指数退避重连；重连耗尽进入 `failed`；用户主动退出 shell 不重连。
 - 编码转换支持 `utf-8`、`gbk`、`gb18030`、`big5`、`shift_jis`、`euc-jp`、`latin1`、`windows-1252`，流式解码保持多字节边界。
 - 凭据保险库：OS Keychain 优先 + 加密文件后备；CLI 单向 stdin 注册，RPC 无秘密读取。
-- SFTP：`russh-sftp` 流式上传/下载、大小上限、SHA-256 校验、限速、可取消 operation、上传/下载断点续传与进度事件。
+- SFTP：`russh-sftp` 远端目录浏览（`sftp.list`/`vela sftp ls`/FilesPage 目录浏览器）与流式上传/下载、大小上限、SHA-256 校验、限速、可取消 operation、上传/下载断点续传与进度事件。
 - 跳板与代理：ProxyJump 多跳链（递归/环检测/删除引用保护）、认证 SOCKS5 与 HTTP CONNECT；代理密码只经 `proxy_credential_ref`（或敏感设置 `proxy.default_credential_ref`）引用保险库。
 - 运维面：主机导入/导出（无秘密、dry-run、冲突策略、原子事务）、设置管理、审计查询/NDJSON 脱敏导出、事件游标重放/保留策略、`system.diagnose` 脱敏诊断。
 
@@ -309,9 +316,9 @@ host.import
 
 ### 6.3 P2P 服务转发（M4 已实现）
 
-- `vela-core::forward` 实现本地 TCP/UDP 监听与统计；`ForwardManager` 负责 SQLite 持久化（`services`/`forwards` v5）、目标策略/端口冲突/乐观锁/dry-run/幂等与状态机。
+- `vela-core::forward` 实现本地 TCP/UDP 监听与统计；`ForwardManager` 负责 SQLite 持久化（`services`/`forwards` v5 + v8 `target_binding_json`）、目标策略/端口冲突/乐观锁/dry-run/幂等与状态机。
 - 本机回环端口连接由 OS 虚拟网段路由送入 M3 的虚拟网卡与 peer 链路（直连 QUIC 或中继 E2E TLS），**不创建第二张虚拟网卡、不改默认路由、不重复打洞/中继**。对端路径切换时监听不重建；已建立 TCP 连接依赖内核重传与同一 peer 出站队列继续传输，UDP 会话映射保持不变。
-- 目标节点必须在线、声明 `tun` 能力且 VIP 与目标一致；离线/不可达时转发进入 `degraded` 并关闭监听，网络断开进入 `failed`，恢复后按 `enabled=true` 自动重启。目标策略拒绝返回 `permission_denied`，端口冲突返回 `conflict`，均写审计。
+- 目标节点必须在线、声明 `tun` 能力且 VIP 与目标一致；`target_binding=loopback_proxy` 还要求目标声明 `service-proxy` 能力（否则 `degraded`/`target_service_proxy_unavailable`），由目标 Agent 的显式 `service_proxies` 白名单在 VIP 端口代理到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。离线/不可达时转发进入 `degraded` 并关闭监听，网络断开进入 `failed`，恢复后按 `enabled=true` 自动重启。目标策略拒绝返回 `permission_denied`，端口冲突返回 `conflict`，均写审计。
 - 事件：`service.*`、`forward.created/updated/deleted/state` 持久化，`forward.traffic` ephemeral；`forward.status` 提供带 `seq` 的快照与流量/路径。GUI 转发页与 CLI 共用同一 RPC/事件源，实时一致。详见 `network-boundaries.md` 与 `cli-contract.md`。
 
 ### 6.4 协调与中继服务器（M3 + M5 已实现）

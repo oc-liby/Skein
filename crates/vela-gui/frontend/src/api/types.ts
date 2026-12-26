@@ -455,6 +455,47 @@ export interface EventReplayResult {
 
 export type TransferDirection = "put" | "get";
 export type TransferVerifyMode = "size" | "sha256";
+export type SftpEntryType = "file" | "directory" | "symlink" | "other";
+
+export interface SftpEntry {
+  name: string;
+  type: SftpEntryType;
+  path: string;
+  size?: number | null;
+  permissions?: number | null;
+  permissions_text?: string | null;
+  mtime?: string | null;
+  uid?: number | null;
+  gid?: number | null;
+}
+
+export interface SftpListParams {
+  host_id?: string | null;
+  session_id?: string | null;
+  path?: string;
+  max_entries?: number | null;
+  timeout_ms?: number | null;
+}
+
+export interface SftpListPreview {
+  host_id?: string | null;
+  session_id?: string | null;
+  path: string;
+  max_entries: number;
+  timeout_ms: number;
+  dry_run?: boolean;
+}
+
+export interface SftpListResult {
+  host_id?: string | null;
+  session_id?: string | null;
+  path: string;
+  entries: SftpEntry[];
+  total_entries: number;
+  returned_entries: number;
+  max_entries: number;
+  truncated: boolean;
+}
 
 export interface SftpPutParams {
   host_id?: string | null;
@@ -864,6 +905,7 @@ export interface NodeInstallCommandParams {
   platform?: string | null;
   agent_binary_path?: string | null;
   ca_file?: string | null;
+  service_proxies?: LoopbackServiceProxy[];
 }
 
 export interface NodeInstallCommandResult {
@@ -896,6 +938,7 @@ export interface NodeDeployParams {
   force_install?: boolean;
   wait?: boolean;
   wait_timeout_ms?: number;
+  service_proxies?: LoopbackServiceProxy[];
 }
 
 export interface NodeDeployResult {
@@ -929,6 +972,17 @@ export interface NodeRevokeResult {
 export type ForwardProtocol = "tcp" | "udp";
 export type ForwardStatus = "stopped" | "starting" | "active" | "degraded" | "failed";
 
+export interface LoopbackServiceProxy {
+  protocol: ForwardProtocol;
+  virtual_port: number;
+  loopback_port: number;
+  enabled?: boolean;
+}
+
+export type ServiceTargetBinding =
+  | { mode: "virtual_ip" }
+  | { mode: "loopback_proxy"; loopback_port: number };
+
 export interface TargetPolicy {
   allowed_cidrs: string[];
   denied_cidrs: string[];
@@ -945,6 +999,7 @@ export interface ServiceSpec {
   remote_virtual_ip: string;
   remote_port: number;
   policy: TargetPolicy;
+  target_binding: ServiceTargetBinding;
   revision: number;
   created_at: string;
   updated_at: string;
@@ -962,6 +1017,7 @@ export interface ServiceCreate {
   remote_virtual_ip: string;
   remote_port: number;
   policy?: TargetPolicy;
+  target_binding?: ServiceTargetBinding;
 }
 
 export interface ServicePatch {
@@ -971,6 +1027,7 @@ export interface ServicePatch {
   remote_virtual_ip?: string;
   remote_port?: number;
   policy?: TargetPolicy;
+  target_binding?: ServiceTargetBinding;
 }
 
 export interface ForwardSpec {
@@ -984,6 +1041,7 @@ export interface ForwardSpec {
   local_port: number;
   remote_virtual_ip: string;
   remote_port: number;
+  target_binding: ServiceTargetBinding;
   enabled: boolean;
   status: ForwardStatus;
   max_connections: number;

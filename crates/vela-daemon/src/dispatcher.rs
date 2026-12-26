@@ -28,8 +28,8 @@ use vela_types::{
     Operation, OperationId, OperationIdParams, OperationListQuery, OperationWaitParams, Request,
     RequestId, Response, ResponseMeta, Session, SessionIdParams, SessionOpenParams,
     SessionReadParams, SessionResizeParams, SessionSendParams, SettingItem, SettingsGetParams,
-    SettingsSetParams, SftpGetParams, SftpPutParams, TransferDirection, VelaError, VelaResult,
-    VersionInfo,
+    SettingsSetParams, SftpGetParams, SftpListParams, SftpPutParams, TransferDirection, VelaError,
+    VelaResult, VersionInfo,
     rpc::{StorageHealth, methods},
     version::{
         AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, API_VERSION, IPC_PROTOCOL_MAX, IPC_PROTOCOL_MIN,
@@ -77,6 +77,7 @@ pub const CAPABILITIES: &[&str] = &[
     "sftp",
     "sftp.put",
     "sftp.get",
+    "sftp.list",
     "proxy",
     "proxy_jump",
     "host.import",
@@ -200,7 +201,7 @@ impl Dispatcher {
                 Response::success(request_id, outcome.result, outcome.operation_id, meta)
             }
             Err(error) => {
-                if is_mutating_method(&method) {
+                if is_audited_failure_method(&method) {
                     self.audit_failure(
                         &request_id,
                         &method,
@@ -540,6 +541,7 @@ impl Dispatcher {
                 methods::EXEC_START => self.exec_start(request, ctx),
                 methods::SFTP_PUT => self.sftp_start(request, ctx, TransferDirection::Put),
                 methods::SFTP_GET => self.sftp_start(request, ctx, TransferDirection::Get),
+                methods::SFTP_LIST => self.sftp_list(request, ctx).await,
                 methods::SETTINGS_GET => {
                     let params: SettingsGetParams = parse_params(&request.method, &request.params)?;
                     let item = self.store.get_setting_item(&params.key)?;
@@ -821,6 +823,7 @@ impl Dispatcher {
             "protocol": params.protocol,
             "remote_virtual_ip": params.remote_virtual_ip,
             "remote_port": params.remote_port,
+            "target_binding": params.target_binding,
         });
         let outcome = self
             .forwards
@@ -837,6 +840,7 @@ impl Dispatcher {
         let details = json!({
             "service_id": params.id,
             "expected_revision": params.expected_revision,
+            "patch": params.patch,
         });
         let outcome = self
             .forwards
@@ -1659,6 +1663,73 @@ impl Dispatcher {
         })
     }
 
+    async fn sftp_list(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> VelaResult<DispatchOutcome> {
+        let params: SftpListParams = parse_params(&request.method, &request.params)?;
+        if request.dry_run {
+            let preview = self.operations.preview_sftp_list(&params)?;
+            let mut value = to_value("sftp list preview", &preview)?;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("dry_run".to_owned(), Value::Bool(true));
+            }
+            let resource_id = preview
+                .host_id
+                .as_ref()
+                .map(ToString::to_string)
+                .or_else(|| preview.session_id.as_ref().map(ToString::to_string));
+            self.audit_simple(
+                request,
+                ctx,
+                Some("sftp"),
+                resource_id.as_deref(),
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "path": preview.path,
+                    "max_entries": preview.max_entries,
+                    "timeout_ms": preview.timeout_ms,
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: value,
+                operation_id: None,
+                replayed: false,
+            });
+        }
+
+        let requested_timeout_ms = params.timeout_ms;
+        let result = self.operations.list_sftp(params).await?;
+        let resource_id = result
+            .host_id
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| result.session_id.as_ref().map(ToString::to_string));
+        let details = json!({
+            "path": result.path,
+            "returned_entries": result.returned_entries,
+            "total_entries": result.total_entries,
+            "truncated": result.truncated,
+            "max_entries": result.max_entries,
+            "timeout_ms": requested_timeout_ms,
+        });
+        let value = to_value("sftp list", &result)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("sftp"),
+            resource_id.as_deref(),
+            AuditOutcome::Success,
+            Some(details),
+        );
+        Ok(DispatchOutcome {
+            result: value,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
     fn network_connect(
         &self,
         request: &Request,
@@ -1931,6 +2002,7 @@ impl Dispatcher {
             "binary_bytes": metadata.binary_bytes,
             "binary_sha256": binary_sha256,
             "force_install": params.force_install,
+            "service_proxies": params.service_proxies,
         });
         if request.dry_run {
             let preview = full_preview.expect("dry-run preview was computed");
@@ -1954,6 +2026,7 @@ impl Dispatcher {
                     "enable_tun": params.enable_tun,
                     "direct_mode": params.direct_mode,
                     "force_install": params.force_install,
+                    "service_proxies": params.service_proxies,
                 }),
                 operation_id: None,
                 replayed: false,
@@ -2001,6 +2074,7 @@ impl Dispatcher {
                 "platform": result.platform,
                 "node_name": params.node_name,
                 "agent_binary_path": params.agent_binary_path,
+                "service_proxies": params.service_proxies,
             })),
         );
         Ok(DispatchOutcome {
@@ -2272,7 +2346,7 @@ impl Dispatcher {
                 }
                 Err(error) => {
                     failed += 1;
-                    if is_mutating_method(&item.method) {
+                    if is_audited_failure_method(&item.method) {
                         self.audit_failure(
                             &item_request.id,
                             &item.method,
@@ -2470,6 +2544,10 @@ fn ensure_empty_params(method: &str, params: &Value) -> VelaResult<()> {
 
 fn is_known_method(method: &str) -> bool {
     methods::ALL.contains(&method)
+}
+
+fn is_audited_failure_method(method: &str) -> bool {
+    is_mutating_method(method) || method == methods::SFTP_LIST
 }
 
 fn is_mutating_method(method: &str) -> bool {

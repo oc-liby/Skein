@@ -54,6 +54,9 @@ import type {
   SettingItem,
   SettingsList,
   SftpGetParams,
+  SftpListParams,
+  SftpListPreview,
+  SftpListResult,
   SftpPreviewEnvelope,
   SftpPutParams,
   VersionInfo,
@@ -212,6 +215,11 @@ export const daemonApi = {
     options?: RpcCallOptions,
   ): Promise<RpcOutcome<Operation | SftpPreviewEnvelope>> =>
     invokeBridgeRpc<Operation | SftpPreviewEnvelope>(RPC.SFTP_GET, params, options),
+  sftpList: (
+    params: SftpListParams,
+    options?: RpcCallOptions,
+  ): Promise<RpcOutcome<SftpListResult | SftpListPreview>> =>
+    invokeBridgeRpc<SftpListResult | SftpListPreview>(RPC.SFTP_LIST, params, options),
 
   operationGet: (id: string): Promise<Operation> =>
     invokeBridgeRpc<Operation>(RPC.OPERATION_GET, { id }).then((r) => r.result),

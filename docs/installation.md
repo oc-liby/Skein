@@ -227,11 +227,11 @@ rm -rf "$HOME/Library/Application Support/dev.Vela.Vela"
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
 2. 停止 daemon（`systemctl --user stop vela-daemon` 或托盘退出/系统服务停止）；
 3. 安装新包（deb/MSI/NSIS/dmg/pkg 或替换二进制）；
-4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v7）。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
+4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v8）。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `vela --json health`、`vela --json version` 与事件序号。
 
 安装包升级不会自动迁移 OS Keychain 主密钥或外部服务器；跨机迁移请按 `docs/backup-restore.md` 处理。
 
 ## 7. 验证记录
 
-本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围的构建/测试（140 项可运行 Rust 测试 + 32 项前端测试）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测；真实 Wintun 网卡/路由清理、WinSW 服务生命周期与 MSI `perMachine` 仍受当前非管理员会话限制，需以管理员身份运行 `scripts\verify-windows-admin.ps1` 后回填；Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围的构建/测试（本轮 150 项可运行 Rust 测试 + 40 项前端测试）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 网卡/路由清理、WinSW 服务生命周期与 MSI `perMachine` 仍受当前非管理员会话限制，需以管理员身份运行 `scripts\verify-windows-admin.ps1` 后回填；Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。

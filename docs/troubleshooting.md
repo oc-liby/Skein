@@ -98,7 +98,7 @@ scripts/install-daemon.sh uninstall --mode user
 - 上传/下载先写 staging / `.vela-part`，校验后原子安装；中断后可带 `--resume` 续传；
 - `integrity_mismatch`：本地/远端文件变化或传输损坏，重新传并检查校验模式；
 - 大文件受 `transfer.max_file_bytes` 与 CLI `--max-bytes` 限制，可在设置中调大（最高 64 GiB）；
-- 远端目录浏览未实现：GUI/CLI 需输入绝对路径；确认远程 SFTP 子系统与目录权限。
+- 远端目录浏览：CLI 使用 `vela sftp ls (--host|--session) [PATH] [--max-entries N] [--list-timeout-ms MS]`，GUI 文件页使用远端目录卡片；若 `truncated=true` 可提高 `--max-entries`（上限 5000），超时用 `--list-timeout-ms`（100–300000ms）调整；目标会话须处于 `connected`，本机 shell 会话不支持 SFTP（`invalid_request`）。
 
 ## 7. 虚拟局域网与转发
 
@@ -111,7 +111,7 @@ scripts/install-daemon.sh uninstall --mode user
 | 中继 `rate_limited` | 带宽/并发/会话时长/月流量配额或黑白名单；查看服务器 `/metrics` 与 `/status` |
 | 转发端口冲突 | `forward.status` / `conflict`；检查本机端口与现有 forward；更新/删除冲突项 |
 | 策略拒绝 | `service` 的 allowed/denied CIDR/端口；deny 优先；非回环绑定需要显式 `allow_non_loopback` 与审计 |
-| 目标 `127.0.0.1` 服务不可访问 | 当前不支持目标端 loopback 代理；目标服务应监听虚拟 IP 或受控 `0.0.0.0` 并配置防火墙 |
+| 目标 `127.0.0.1` 服务不可访问 | 先确认目标 Agent 配置了显式白名单（`vela-agent run --service-proxy tcp:8080=8080`、`node deploy/install-command --service-proxy ...` 或 GUI 网络页），重启后 `vela node list` 应出现 `service-proxy` 能力；再以 `vela service create ... --loopback-port 8080` 声明 `loopback_proxy` 并启动 `forward`。若 forward 仍 `degraded` 且 `details.reason=target_service_proxy_unavailable`，说明目标未声明能力或白名单未启用；检查目标 `127.0.0.1:8080` 服务、VIP 监听端口冲突与 Agent 日志。 |
 
 ## 8. 事件、设置与审计
 

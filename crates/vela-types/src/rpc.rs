@@ -54,6 +54,7 @@ pub mod methods {
     pub const EXEC_START: &str = "exec.start";
     pub const SFTP_PUT: &str = "sftp.put";
     pub const SFTP_GET: &str = "sftp.get";
+    pub const SFTP_LIST: &str = "sftp.list";
 
     pub const SETTINGS_GET: &str = "settings.get";
     pub const SETTINGS_SET: &str = "settings.set";
@@ -132,6 +133,7 @@ pub mod methods {
         EXEC_START,
         SFTP_PUT,
         SFTP_GET,
+        SFTP_LIST,
         SETTINGS_GET,
         SETTINGS_SET,
         SETTINGS_LIST,

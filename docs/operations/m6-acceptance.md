@@ -129,7 +129,7 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 4. Docker/K8s 部署资产未在真实运行时拉起；
 5. 跨主机外部共享状态适配器（Redis/etcd）未实现；共享 SQLite 仅单机/共享卷范围；
 6. OS Keychain 后端未在真实桌面端到端验证（使用加密文件后备实测）；
-7. 凭据/DEK 轮换、远端 SFTP 目录浏览、目标端 `127.0.0.1` 代理未实现（本机 PTY shell 已补齐并在 Windows 原生实测；Linux/macOS 共享 Unix `openpty` 路径未原生运行）；
+7. 凭据/DEK 轮换仍未实现；远端 SFTP 目录浏览与目标端 `127.0.0.1` 代理已在后续分支补齐（Windows 契约/引擎/前端验证通过；WSL Kali Linux 真实 OpenSSH 目录列表与真实 TUN/netns 双节点 loopback 代理通过）；本机 PTY shell 已补齐并在 Windows 原生实测（Linux/macOS 共享 Unix `openpty` 路径未原生运行）；
 8. RPM 与 AppImage 未在本机实际产出（配置/模板存在，缺少 rpmbuild/appimagetool）；
 9. 自动更新只交付签署清单与验证器，自动下载/安装 UI 未启用；
 10. 真实物理网络切换、对称 NAT 精确探测、Wi-Fi/蜂窝 QUIC 迁移未验证。

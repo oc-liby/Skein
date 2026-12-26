@@ -34,6 +34,7 @@ export const RPC = {
   EXEC_START: "exec.start",
   SFTP_PUT: "sftp.put",
   SFTP_GET: "sftp.get",
+  SFTP_LIST: "sftp.list",
 
   OPERATION_GET: "operation.get",
   OPERATION_LIST: "operation.list",

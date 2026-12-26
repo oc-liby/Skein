@@ -32,6 +32,7 @@ pub mod topics {
     pub const FORWARD_DELETED: &str = "forward.deleted";
     pub const FORWARD_STATE: &str = "forward.state";
     pub const FORWARD_TRAFFIC: &str = "forward.traffic";
+    pub const SERVICE_PROXY_STATE: &str = "service.proxy.state";
 
     pub const SESSION_STATUS: &str = "session.status";
     pub const SESSION_RESIZED: &str = "session.resized";
@@ -63,6 +64,7 @@ pub mod topics {
         FORWARD_DELETED,
         FORWARD_STATE,
         FORWARD_TRAFFIC,
+        SERVICE_PROXY_STATE,
         SESSION_STATUS,
         SESSION_RESIZED,
         SESSION_OUTPUT,

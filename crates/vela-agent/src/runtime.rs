@@ -27,10 +27,10 @@ use vela_network::protocol::{
 };
 use vela_network::tun::{self, DEFAULT_INTERFACE_NAME, VirtualInterface, VirtualInterfaceOptions};
 use vela_types::{
-    AgentConfig, CandidateAddr, DirectMode, ErrorCode, NetworkConfig, NetworkId,
-    NetworkRuntimeState, NetworkStatus, NetworkSummary, NodeId, NodeState, NodeStateChange,
-    NodeStateEvent, PathChangeEvent, PathKind, PeerPathState, RelayAllocation, ServerEndpoints,
-    ServerRole, VelaError, VelaResult,
+    AgentConfig, CandidateAddr, DirectMode, ErrorCode, LoopbackProxyEvent, LoopbackProxyStatus,
+    NetworkConfig, NetworkId, NetworkRuntimeState, NetworkStatus, NetworkSummary, NodeId,
+    NodeState, NodeStateChange, NodeStateEvent, PathChangeEvent, PathKind, PeerPathState,
+    RelayAllocation, ServerEndpoints, ServerRole, VelaError, VelaResult,
     version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, VERSION},
 };
 
@@ -40,6 +40,7 @@ use crate::identity::{
 };
 use crate::net::NodeNet;
 use crate::peer::{NodeObserver, PeerTaskRuntimeConfig, run_peer_task};
+use crate::service_proxy::RunningServiceProxies;
 use crate::signaling::{SignalingClient, enroll_node};
 
 const DEFAULT_CAPABILITIES: &[&str] = &["ipv4", "quic", "udp", "tcp-fallback", "hole-punch"];
@@ -49,6 +50,7 @@ const DEFAULT_CAPABILITIES: &[&str] = &["ipv4", "quic", "udp", "tcp-fallback", "
 pub enum NodeEvent {
     NodeState(NodeStateEvent),
     PathChanged(PathChangeEvent),
+    ServiceProxy(LoopbackProxyEvent),
 }
 
 pub struct NodeRuntimeConfig {
@@ -70,6 +72,7 @@ pub struct RunningNode {
     stop_tx: watch::Sender<bool>,
     main_task: Mutex<Option<JoinHandle<()>>>,
     tun_task: Mutex<Option<JoinHandle<()>>>,
+    service_proxies: Mutex<Option<RunningServiceProxies>>,
     lock_file: File,
     enable_tun: bool,
 }
@@ -81,6 +84,14 @@ impl RunningNode {
 
     pub fn net_listen_addr(&self) -> std::net::SocketAddr {
         self.net.listen_addr
+    }
+
+    pub fn proxy_status(&self) -> Vec<LoopbackProxyStatus> {
+        self.service_proxies
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(RunningServiceProxies::statuses))
+            .unwrap_or_default()
     }
 
     pub async fn wait_connected(&self, timeout: Duration) -> VelaResult<NetworkStatus> {
@@ -195,6 +206,14 @@ impl RunningNode {
             let _ = tokio::time::timeout(Duration::from_secs(5), task).await;
         }
         self.registry.shutdown_all().await;
+        let proxies = self
+            .service_proxies
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(proxies) = proxies {
+            proxies.shutdown().await;
+        }
         if let Some(task) = self.tun_task.lock().ok().and_then(|mut guard| guard.take()) {
             task.abort();
             let _ = task.await;
@@ -844,6 +863,18 @@ fn choose_capabilities(agent: &AgentConfig, enable_tun: bool) -> Vec<String> {
     if enable_tun && !capabilities.iter().any(|capability| capability == "tun") {
         capabilities.push("tun".to_owned());
     }
+    let has_enabled_proxies = agent.service_proxies.iter().any(|proxy| proxy.enabled);
+    if enable_tun
+        && has_enabled_proxies
+        && !capabilities
+            .iter()
+            .any(|capability| capability == "service-proxy")
+    {
+        capabilities.push("service-proxy".to_owned());
+    }
+    if !(enable_tun && has_enabled_proxies) {
+        capabilities.retain(|capability| capability != "service-proxy");
+    }
     capabilities
 }
 
@@ -957,6 +988,19 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
         .map_err(|error| {
             VelaError::validation(format!("invalid virtual CIDR in enrollment state: {error}"))
         })?;
+    let local_ip: Ipv4Addr = material.enrolled.virtual_ip.parse().map_err(|error| {
+        VelaError::validation(format!("invalid virtual IP in enrollment state: {error}"))
+    })?;
+    let has_enabled_proxies = config
+        .agent
+        .service_proxies
+        .iter()
+        .any(|proxy| proxy.enabled);
+    if has_enabled_proxies && !config.enable_tun {
+        return Err(VelaError::validation(
+            "service_proxies require the virtual network interface; remove --no-tun or disable the proxies",
+        ));
+    }
     let net = NodeNet::start(
         material.enrolled.node_id.clone(),
         material.node_cert_pem.clone(),
@@ -969,12 +1013,10 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
 
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut tun_task = None;
+    let mut service_proxies = None;
     if config.enable_tun {
         let cidr = material.enrolled.network.cidr.parse().map_err(|error| {
             VelaError::validation(format!("invalid virtual CIDR in enrollment state: {error}"))
-        })?;
-        let local_ip: Ipv4Addr = material.enrolled.virtual_ip.parse().map_err(|error| {
-            VelaError::validation(format!("invalid virtual IP in enrollment state: {error}"))
         })?;
         let interface = tun::create(VirtualInterfaceOptions {
             interface_name: config
@@ -988,6 +1030,24 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
             metric: material.enrolled.network.interface_metric,
         })
         .await?;
+        if has_enabled_proxies {
+            match RunningServiceProxies::start(
+                material.enrolled.network_id.clone(),
+                material.enrolled.node_id.clone(),
+                local_ip,
+                &config.agent.service_proxies,
+                config.events.clone(),
+            )
+            .await
+            {
+                Ok(running) => service_proxies = Some(running),
+                Err(error) => {
+                    let _ = interface.close().await;
+                    net.shutdown().await;
+                    return Err(error);
+                }
+            }
+        }
         shared.set_interface(Arc::clone(&interface));
         let read_shared = Arc::clone(&shared);
         let mut read_stop = stop_rx.clone();
@@ -1050,6 +1110,7 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
         stop_tx,
         main_task: Mutex::new(Some(main_task)),
         tun_task: Mutex::new(tun_task),
+        service_proxies: Mutex::new(service_proxies),
         lock_file,
         enable_tun: config.enable_tun,
     })

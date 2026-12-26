@@ -11,7 +11,7 @@
 3. **P2P 转发负责服务/端口互通**：`forward` / `service` / `local_port` 命名空间只把本机端口映射到虚拟局域网内节点的服务端口，复用已有连通性，不重复打洞、不重复中继、不创建虚拟网卡或默认路由。
 4. **服务器由用户提供**：客户端不内置任何官方协调/中继服务器地址；用户手动填写协调服务器地址，以及可选的中继服务器地址。后续若增加官方服务器，只能是独立可选能力，不改变当前配置模型与协议。
 
-> 当前状态（M4）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载与路由冲突检查已实测（非管理员下创建网卡返回 error 5，真实网卡/IP/路由/清理需管理员，已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填），macOS utun 与 Windows 转发引擎仍为代码路径/交叉检查。客户端仍不内置任何官方服务器。
+> 当前状态（M4 + 后续增强）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。`service.target_binding=loopback_proxy` 允许目标服务仅监听目标机 `127.0.0.1:<port>`，由目标 Agent 在 `<VIP>:<remote-port>` 按显式 `service_proxies` 白名单做字节转发；仍经同一 VIP/TUN/对端路径，不形成第二套数据面。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载与路由冲突检查已实测（非管理员下创建网卡返回 error 5，真实网卡/IP/路由/清理需管理员，已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填），macOS utun 与 Windows 转发引擎仍为代码路径/交叉检查。客户端仍不内置任何官方服务器。
 
 ## 2. 资源命名空间
 
@@ -30,7 +30,7 @@
 | 资源/概念 | ID 前缀 | 职责 |
 | --- | --- | --- |
 | `forward` | `fwd_` | 一条端口转发的绑定与生命周期：协议、本机地址/端口、关联 service、状态 |
-| `service` | `svc_` | 目标节点上的服务定义：协议（TCP/UDP）、远端虚拟 IP、远端端口、目标策略 |
+| `service` | `svc_` | 目标节点上的服务定义：协议（TCP/UDP）、远端虚拟 IP、远端端口、目标绑定（`virtual_ip`/`loopback_proxy`）、目标策略 |
 | `local_port` | 字段 | 本机监听端口，默认绑定 `127.0.0.1`，避免无意暴露到局域网 |
 
 关键边界：
@@ -39,6 +39,7 @@
 - `forward` 打开本机监听端口后，通过虚拟局域网的目标虚拟 IP 发起连接；底层自动使用该对端节点当前路径（P2P 直连或中继）。
 - 当对端路径从直连切到中继（或反向）时，peer 状态机关闭旧链路并立刻在新路径上重建，**同一 `outbound_rx` 队列持续存在**；转发层不重建监听、不要求用户重建 `forward`，已有连接由内核 TCP 重传/新链路继续承载，UDP 会话映射保持不变。
 - `service` 是显式目标白名单：`forward` 只能引用已存在的 `service_id`。`TargetPolicy` 支持 `allowed_cidrs`（默认空 = 仅虚拟网段）、`denied_cidrs`、`allowed_ports`、`denied_ports`；拒绝规则优先。目标必须在虚拟网段内，且与 `node_id` 当前虚拟 IP 一致。
+- 目标侧 `127.0.0.1` 服务只能通过目标 Agent 的显式 `service_proxies` 白名单暴露（每项 `{protocol, virtual_port, loopback_port, enabled}`，仅允许 `127.0.0.1` 目标，最多 32 项、重复协议+VIP 端口拒绝）：Agent 在 `<node_vip>:<virtual_port>` 监听并转发到 `127.0.0.1:<loopback_port>`（TCP/UDP，独立连接/会话上限与统计）。`service.target_binding=loopback_proxy` 是对该映射的服务级声明；`forward start` 要求目标节点声明 `service-proxy` 能力，否则进入 `degraded`（`target_service_proxy_unavailable`）。目标 Agent 关闭时监听随运行时停止，目标 Agent 进程退出不会修改系统默认路由或额外安装接口。
 - `forward` 默认绑定 `127.0.0.1`；绑定非回环地址必须显式传 `allow_non_loopback=true`，成功与失败均写审计。端口冲突在数据库配置层和 OS bind 层双重检测。
 - 每个转发支持 `max_connections`（TCP 并发连接 / UDP 客户端会话上限，1–4096）、`idle_timeout_ms`（1000–86400000）与 `connect_timeout_ms`（默认 10 秒）；统计 `connections_active/total/rejected`、`bytes_sent/received`、`datagrams_sent/received`、最近建连延迟与最近数据面错误。
 - 状态机：`stopped`（用户停止）/`starting`/`active`（监听已绑定且网络、虚拟网卡、目标节点与路径均就绪）/`degraded`（网络在线但目标节点离线或路径不可达，监听已关闭，保留 `enabled=true` 以便自动恢复）/`failed`（网络断开、虚拟网卡不可用或本地启动失败，监听已关闭）。路径切换过程中短暂 `connecting` 有 10 秒宽容期，不拆掉活动监听。
@@ -177,6 +178,7 @@ vela network direct-mode auto|relay-only
 - 生成注册令牌/安装命令：`vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）与 `vela node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
 - 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
 - 从已知 SSH 主机部署：`vela node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
+- 部署/安装命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 把目标侧白名单写入 Agent `config.json`（`node deploy`、`node install-command` 与 GUI 网络页安装/部署表单均支持；`vela-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。
 - 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS currentUser 已构建并实测安装/覆盖升级/卸载，MSI 已构建并验证载荷提取，`perMachine` 实际安装、WinSW 服务与真实 Wintun 网卡已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填；macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
 - AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
 - Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
@@ -192,7 +194,7 @@ vela network direct-mode auto|relay-only
 | 平台 | 虚拟网卡 | 权限/路由 | 验证状态与备注 |
 | --- | --- | --- | --- |
 | Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/MTU/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；非管理员下 `WintunCreateAdapter` 返回 error 5，**真实网卡/IP/路由/清理需管理员，已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填，当前未验证** |
-| Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变 |
+| Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变；`m4_forward.rs` 的目标 loopback 代理真实 TUN/netns 双节点场景已在 WSL Kali（root）通过，含直连/仅中继转发、能力/绑定/审计与无新增网卡路由 |
 | macOS | utun | 需要管理员授权（未来可评估 Network Extension） | 代码路径已实现（`com.apple.net.utun_control` + `ifconfig`/`route`），`x86_64-apple-darwin` 交叉检查通过；**未在 macOS 实机运行** |
 
 同一时刻只允许一个网络运行时管理虚拟网卡：daemon `NetworkManager` 拒绝并发 `network.connect`（`conflict`），并在断开/退出时清理接口与路由；如果未来支持多网络，必须做接口复用/路由聚合设计，禁止简单叠加多个 TUN。当前实现为单活动网络。
@@ -220,6 +222,7 @@ vela network direct-mode auto|relay-only
 | 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡/路由需管理员（`scripts/verify-windows-admin.ps1`，待回填、未验证）；macOS 代码路径通过交叉检查、未实机 | M3 |
 | CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、`service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径待管理员验收） |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
 | 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
 | GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |

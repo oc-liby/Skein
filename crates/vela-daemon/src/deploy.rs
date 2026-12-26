@@ -18,7 +18,7 @@ use vela_core::ssh::{ExecLimits, SshConnection, SshEngine, execute_channel};
 use vela_network::crypto::{parse_certificates_pem, random_hex};
 use vela_types::{
     AgentConfig, ErrorCode, NodeDeployParams, NodeDeployResult, NodeServiceMode, ServerEndpoints,
-    TransferVerifyMode, VelaError, VelaResult,
+    TransferVerifyMode, VelaError, VelaResult, validate_service_proxies,
 };
 
 const MAX_AGENT_BINARY_BYTES: u64 = 512 * 1024 * 1024;
@@ -64,6 +64,12 @@ pub fn validate_deploy_request(params: &NodeDeployParams) -> VelaResult<DeployRe
         ));
     }
     parse_certificates_pem(&params.ca_cert_pem)?;
+    validate_service_proxies(&params.service_proxies)?;
+    if params.service_proxies.iter().any(|proxy| proxy.enabled) && !params.enable_tun {
+        return Err(VelaError::validation(
+            "service_proxies require the virtual network interface; enable TUN or remove them",
+        ));
+    }
     if let Some(dir) = &params.remote_bin_dir
         && (dir.trim().is_empty() || dir.chars().any(|ch| ch == '\0' || ch == '\n' || ch == '\r'))
     {
@@ -221,6 +227,7 @@ async fn deploy_connected(
         interface_name: None,
         listen_port: None,
         direct_mode: params.direct_mode,
+        service_proxies: params.service_proxies.clone(),
     };
     write_local(
         &local_config,

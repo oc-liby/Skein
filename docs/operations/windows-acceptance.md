@@ -130,7 +130,7 @@ npm run build --prefix crates\vela-gui\frontend
 1. **需管理员权限**：真实 Wintun 网卡/IP/虚拟网段路由/MTU/metric/清理与 TUN 模式跨节点通信；WinSW 服务实际安装/启动/停止/卸载；MSI `perMachine` 实际安装/卸载。三项均已纳入 `scripts\verify-windows-admin.ps1`（见第 12 节），当前会话为 `IsAdmin=False`，尚未执行，保持“未验证”，待主人以管理员身份运行后回填结论。
 2. **需签名证书**：Authenticode 签名与发布流水线真实签名产物（当前为未签名构建）。
 3. **未实现/未验证的跨平台项**：远程 Windows SSH 节点部署（目前仅安装命令模板）；macOS 原生 GUI/安装/utun/签名公证；Docker/K8s 实际拉起、真实 OTLP 后端、`cargo audit` 真实扫描、长时间稳定性。
-4. **功能缺口（交接文档 B）**：远端 SFTP 目录浏览、目标节点侧 `127.0.0.1` 服务代理、凭据/DEK 自动轮换与跨机迁移、Redis/etcd 共享状态适配器、CA 自动双信任切换、自动更新下载/安装 UI、真实对称 NAT 探测/物理网卡迁移、转发历史流量持久化与 daemon Prometheus `/metrics`、屏幕阅读器可访问性验收。本机 PTY shell（`portable-pty`）已补齐并在 Windows 原生实测，见第 13 节。
+4. **功能缺口（交接文档 B）**：远端 SFTP 目录浏览与目标节点侧 `127.0.0.1` 服务代理已在后续分支补齐（Windows 上 `sftp.list` 契约/前端导航、Agent TCP/UDP 回环代理引擎、`target_binding` 持久化与 CLI/GUI 契约测试通过；WSL Kali Linux（root）已补充实测真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 跨机代理仍受管理员验收限制）。其余仍待补齐：凭据/DEK 自动轮换与跨机迁移、Redis/etcd 共享状态适配器、CA 自动双信任切换、自动更新下载/安装 UI、真实对称 NAT 探测/物理网卡迁移、转发历史流量持久化与 daemon Prometheus `/metrics`、屏幕阅读器可访问性验收。本机 PTY shell（`portable-pty`）已补齐并在 Windows 原生实测，见第 13 节。
 
 ## 12. 管理员提权验收脚本（`scripts\verify-windows-admin.ps1`）
 
@@ -188,3 +188,12 @@ Set-Location C:\Users\liuws\Desktop\DSH\vela
 - 新增 `--sidebar-*`、`--brand-mark-*`、`--status-*`、`--accent-border*`、`--badge-*-border`、`--inline-*-border`、`--tab-shadow`/`--segment-shadow`/`--progress-shimmer` 等主题 token，`app.css` 中不再残留硬编码深色值（仅危险按钮白字保留）；
 - `TerminalView` 浅色调色板抽为 `utils/terminalTheme.ts` 并调整为白底深字+协调强调色；深色终端配色不变；
 - 自动化：Vitest 新增终端调色板 2 项与主题 token 对比度 2 项测试（浅色侧边栏亮度/对比度、浅色强调色/次级文字 ≥ 4.5:1、双主题 token 完整性），前端合计 **11 个文件 / 32 项测试**通过，`typecheck` 与 `build` 通过；Windows 原生 GUI 浅色窗口视觉截图未单独验收。
+
+## 14. 后续功能增补（2026-12-26）
+
+本分支补齐远端 SFTP 目录浏览与目标节点侧 `127.0.0.1` 服务代理，不改变第 11 节管理员三项的“未验证”状态：
+
+- **SFTP 目录浏览**：新增 `sftp.list` 同步 RPC、核心规范化/排序/截断/超时、CLI `vela sftp ls`、FilesPage 远端目录浏览器；Windows 原生运行 `cargo test -p vela-cli --test m2_sftp_list`（1 项通过，覆盖 dry-run/上限/超时/本机会话拒绝/方法与能力/审计），前端 `npm test` 覆盖目录导航纯逻辑（13 文件 / 40 项通过）。
+- **目标节点侧 `127.0.0.1` 代理**：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发与统计、`service-proxy` 能力、`service.target_binding`（schema v8）、Forward 快照/就绪检查、`service.proxy.state` 事件与 CLI/GUI 配置；Windows 原生运行 `cargo test -p vela-agent service_proxy`（真实 TCP/UDP 回环转发与清理通过）、`cargo test -p vela-store --test service_target_binding`、`cargo test -p vela-cli --test m4_service_proxy_contract`、`cargo test -p vela-agent --test cli` 与 `cargo test -p vela-daemon forward::tests` 均通过。
+- **WSL Kali Linux（root）补充实测**：离线复用本地 Cargo 缓存运行 `m2_sftp` 目录列表用例（真实 OpenSSH，1 项通过）与 `m4_forward` 真实双节点 TUN/netns 用例（1 项通过，含目标服务仅监听 `127.0.0.1`、目标 Agent 在 VIP 端口代理、直连与仅中继路径转发、`service-proxy` 能力/`target_binding`/审计及无新增网卡/路由断言）。
+- **仍保持未验证**：Windows 真实 Wintun 网卡/IP/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Windows 真实 Wintun 跨机 loopback 代理路径；见第 11 与第 12 节。

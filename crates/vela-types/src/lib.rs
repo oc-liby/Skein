@@ -53,16 +53,17 @@ pub use network::{
     AgentConfig, CandidateAddr, CandidateKind, DirectMode, ForwardCreate, ForwardDeleteParams,
     ForwardIdParams, ForwardList, ForwardPatch, ForwardProtocol, ForwardSpec, ForwardStateEvent,
     ForwardStats, ForwardStatus, ForwardStatusParams, ForwardStatusSnapshot, ForwardTrafficEvent,
-    ForwardUpdate, ForwardView, NetworkConfig, NetworkConnectParams, NetworkDirectModeParams,
+    ForwardUpdate, ForwardView, LoopbackProxyEvent, LoopbackProxyState, LoopbackProxyStatus,
+    LoopbackServiceProxy, NetworkConfig, NetworkConnectParams, NetworkDirectModeParams,
     NetworkNodeList, NetworkRuntimeState, NetworkStatus, NetworkSummary, NetworkTokenCreateParams,
     NetworkTokenCreateResult, NodeDeployParams, NodeDeployResult, NodeEnrollParams,
     NodeEnrollResult, NodeInstallCommandParams, NodeInstallCommandResult, NodeListQuery,
     NodeRevokeParams, NodeRevokeResult, NodeServiceMode, NodeState, NodeStateChange,
     NodeStateEvent, PathChangeEvent, PathChangeKind, PathKind, PathMetrics, PeerPathState,
     RelayAllocation, RelayInfo, RelayTicketClaims, ServerEndpoints, ServerRole, ServiceCreate,
-    ServiceDeleteParams, ServiceIdParams, ServiceList, ServicePatch, ServiceSpec, ServiceUpdate,
-    TargetPolicy, TransportProtocol, VirtualInterfaceState, VirtualIpAllocation, VirtualIpList,
-    VirtualIpView, VirtualLanNetwork,
+    ServiceDeleteParams, ServiceIdParams, ServiceList, ServicePatch, ServiceSpec,
+    ServiceTargetBinding, ServiceUpdate, TargetPolicy, TransportProtocol, VirtualInterfaceState,
+    VirtualIpAllocation, VirtualIpList, VirtualIpView, VirtualLanNetwork, validate_service_proxies,
 };
 pub use operations::{Operation, OperationList, OperationListQuery, OperationStatus};
 pub use rpc::{
@@ -77,7 +78,8 @@ pub use session::{
 };
 pub use settings::{SettingItem, SettingsGetParams, SettingsList, SettingsSetParams};
 pub use sftp::{
-    SftpGetParams, SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult,
-    TransferDirection, TransferVerifyMode,
+    SftpEntry, SftpEntryType, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult,
+    SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult, TransferDirection,
+    TransferVerifyMode,
 };
 pub use ssh::{HostKeyPolicy, SshAlgorithmPreferences};

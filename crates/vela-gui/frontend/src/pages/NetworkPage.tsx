@@ -41,6 +41,7 @@ import {
   shortId,
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
+import { parseServiceProxies } from "../utils/serviceProxy";
 
 type DeployTab = "token" | "install" | "deploy";
 
@@ -78,6 +79,7 @@ interface InstallForm {
   agent_binary_path: string;
   platform: string;
   enrollment_token: string;
+  service_proxies: string;
 }
 
 interface DeployForm {
@@ -93,6 +95,7 @@ interface DeployForm {
   enable_tun: boolean;
   relay_only: boolean;
   force_install: boolean;
+  service_proxies: string;
 }
 
 const EMPTY_CONNECT: ConnectForm = {
@@ -129,6 +132,7 @@ const EMPTY_INSTALL: InstallForm = {
   agent_binary_path: "vela-agent",
   platform: "auto",
   enrollment_token: "",
+  service_proxies: "",
 };
 
 const EMPTY_DEPLOY: DeployForm = {
@@ -144,6 +148,7 @@ const EMPTY_DEPLOY: DeployForm = {
   enable_tun: true,
   relay_only: false,
   force_install: false,
+  service_proxies: "",
 };
 
 function pathTone(path?: string | null): "success" | "info" | "warning" | "danger" | "neutral" {
@@ -163,6 +168,14 @@ function pathTone(path?: string | null): "success" | "info" | "warning" | "dange
 
 function runtimeTone(runtime?: string | null) {
   return statusTone(runtime ?? "disconnected");
+}
+
+function parseServiceProxiesOrThrow(input: string, message: string) {
+  try {
+    return parseServiceProxies(input);
+  } catch {
+    throw new Error(message);
+  }
 }
 
 export function NetworkPage() {
@@ -360,6 +373,10 @@ export function NetworkPage() {
         platform:
           installForm.platform === "auto" ? null : installForm.platform,
         enrollment_token: installForm.enrollment_token.trim(),
+        service_proxies: parseServiceProxiesOrThrow(
+          installForm.service_proxies,
+          t("network.serviceProxyInvalid"),
+        ),
       });
       setInstallResult(result);
       showToast({ tone: "success", title: t("network.installGeneratedToast") });
@@ -398,6 +415,10 @@ export function NetworkPage() {
           direct_mode: deployForm.relay_only ? "relay_only" : "auto",
           enable_tun: deployForm.enable_tun,
           force_install: deployForm.force_install,
+          service_proxies: parseServiceProxiesOrThrow(
+            deployForm.service_proxies,
+            t("network.serviceProxyInvalid"),
+          ),
           wait: false,
         },
         { idempotency_key: newIdempotencyKey("gui-node-deploy") },
@@ -1382,6 +1403,24 @@ export function NetworkPage() {
                           }
                         />
                       </Field>
+                      <Field
+                        label={t("network.serviceProxies")}
+                        hint={t("network.serviceProxiesHint")}
+                        className="span-2"
+                      >
+                        <textarea
+                          className="textarea mono"
+                          rows={2}
+                          value={installForm.service_proxies}
+                          placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                          onChange={(event) =>
+                            setInstallForm((current) => ({
+                              ...current,
+                              service_proxies: event.target.value,
+                            }))
+                          }
+                        />
+                      </Field>
                     </div>
                     <div className="toolbar" style={{ marginTop: 12 }}>
                       <button
@@ -1553,6 +1592,24 @@ export function NetworkPage() {
                             setDeployForm((current) => ({
                               ...current,
                               ca_cert_pem: event.target.value,
+                            }))
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label={t("network.serviceProxies")}
+                        hint={t("network.serviceProxiesHint")}
+                        className="span-2"
+                      >
+                        <textarea
+                          className="textarea mono"
+                          rows={2}
+                          value={deployForm.service_proxies}
+                          placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                          onChange={(event) =>
+                            setDeployForm((current) => ({
+                              ...current,
+                              service_proxies: event.target.value,
                             }))
                           }
                         />

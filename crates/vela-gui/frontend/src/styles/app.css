@@ -2750,6 +2750,101 @@ a {
   padding: 14px;
 }
 
+.directory-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.directory-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 180px;
+  flex-wrap: wrap;
+}
+
+.directory-crumb-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.directory-crumb {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 7px;
+  background: transparent;
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.directory-crumb:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.directory-crumb:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.directory-path-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 250px;
+}
+
+.directory-path-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.directory-table-wrap {
+  max-height: 330px;
+  overflow: auto;
+}
+
+.directory-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 92px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.file-entry-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-entry-button:hover {
+  text-decoration: underline;
+}
+
+.data-table tbody tr.selected {
+  background: var(--accent-soft);
+}
+
 .transfer-progress-card {
   margin-top: 12px;
   padding: 12px;

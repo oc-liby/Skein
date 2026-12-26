@@ -95,6 +95,7 @@ fn agent_config(
         interface_name: None,
         listen_port: None,
         direct_mode: DirectMode::Auto,
+        service_proxies: Vec::new(),
     }
 }
 

@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use vela_types::{VelaError, VelaResult};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_SCHEMA_VERSION: u32 = 8;
 
 struct Migration {
     version: u32,
@@ -51,6 +51,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 7,
         name: "sessions",
         sql: include_str!("../migrations/0007_sessions.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "service_target_binding",
+        sql: include_str!("../migrations/0008_service_target_binding.sql"),
     },
 ];
 

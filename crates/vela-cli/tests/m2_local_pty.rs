@@ -340,6 +340,17 @@ async fn local_pty_interactive_input_resize_and_channel_rejections() {
         sftp.json.as_ref().unwrap()["error"]["code"],
         "invalid_request"
     );
+    let sftp_list = run_cli(
+        &dir,
+        &["--json", "sftp", "ls", "--session", &session_id, "/tmp"],
+        None,
+    )
+    .await;
+    assert_eq!(sftp_list.code, Some(2));
+    assert_eq!(
+        sftp_list.json.as_ref().unwrap()["error"]["code"],
+        "invalid_request"
+    );
 
     let exit = if cfg!(windows) { "exit\r\n" } else { "exit\n" };
     let sent_exit = run_cli(

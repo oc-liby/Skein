@@ -33,3 +33,70 @@ fn example_config_stdout_is_valid_and_passes_check() {
     assert_eq!(checked["ok"], true);
     assert_eq!(checked["valid"], true);
 }
+
+#[test]
+fn service_proxy_config_and_install_command_are_explicit() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config: Value = serde_json::from_slice(
+        &Command::new(env!("CARGO_BIN_EXE_vela-agent"))
+            .arg("example-config")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    config["service_proxies"] = serde_json::json!([
+        {
+            "protocol": "tcp",
+            "virtual_port": 8080,
+            "loopback_port": 8080,
+            "enabled": true
+        }
+    ]);
+    let config_path = directory.path().join("agent-proxy.json");
+    std::fs::write(&config_path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+
+    let check = Command::new(env!("CARGO_BIN_EXE_vela-agent"))
+        .args(["--json", "check", "--config"])
+        .arg(&config_path)
+        .output()
+        .unwrap();
+    assert!(check.status.success());
+    let checked: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(checked["service_proxies"][0]["virtual_port"], 8080);
+    assert_eq!(checked["service_proxies"][0]["loopback_port"], 8080);
+
+    let ca_path = directory.path().join("ca.crt");
+    std::fs::write(
+        &ca_path,
+        "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let install = Command::new(env!("CARGO_BIN_EXE_vela-agent"))
+        .args([
+            "--json",
+            "install-command",
+            "--coordination-url",
+            "quic://127.0.0.1:7443",
+            "--network-id",
+            "net_00000000000000000000000000000001",
+            "--node-name",
+            "target",
+            "--token",
+            "one-time-token",
+            "--ca-file",
+        ])
+        .arg(&ca_path)
+        .args(["--platform", "linux", "--service-proxy", "tcp:8080=8080"])
+        .output()
+        .unwrap();
+    assert!(
+        install.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    let installed: Value = serde_json::from_slice(&install.stdout).unwrap();
+    let install_command = installed["result"]["install_command"].as_str().unwrap();
+    assert!(install_command.contains("\"service_proxies\""));
+    assert!(install_command.contains("\"virtual_port\": 8080"));
+}

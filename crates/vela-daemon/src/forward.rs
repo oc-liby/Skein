@@ -20,8 +20,8 @@ use vela_types::{
     ForwardIdParams, ForwardList, ForwardProtocol, ForwardSpec, ForwardStats, ForwardStatus,
     ForwardStatusParams, ForwardStatusSnapshot, ForwardTrafficEvent, ForwardUpdate, ForwardView,
     NetworkId, NetworkRuntimeState, NetworkStatus, NodeId, PathKind, ServiceCreate,
-    ServiceDeleteParams, ServiceId, ServiceList, ServicePatch, ServiceSpec, ServiceUpdate,
-    TargetPolicy, VelaError, VelaResult,
+    ServiceDeleteParams, ServiceId, ServiceList, ServicePatch, ServiceSpec, ServiceTargetBinding,
+    ServiceUpdate, TargetPolicy, VelaError, VelaResult,
     events::topics,
     version::{
         DEFAULT_FORWARD_CONNECT_TIMEOUT_MS, MAX_FORWARD_IDLE_TIMEOUT_MS,
@@ -158,6 +158,7 @@ impl ForwardManager {
         let name = validate_name("service name", &input.name)?;
         let target_ip = parse_ipv4("remote_virtual_ip", &input.remote_virtual_ip)?;
         validate_port(input.remote_port)?;
+        validate_target_binding(&input.target_binding)?;
         let policy = normalize_policy(&input.policy)?;
         let network = self.network.status();
         validate_service_network(&network, &input.network_id, &input.node_id, target_ip)?;
@@ -181,6 +182,7 @@ impl ForwardManager {
             remote_virtual_ip: target_ip.to_string(),
             remote_port: input.remote_port,
             policy,
+            target_binding: input.target_binding,
             revision: 1,
             created_at: now,
             updated_at: now,
@@ -211,6 +213,7 @@ impl ForwardManager {
                 input.patch.remote_virtual_ip.is_some(),
                 input.patch.remote_port.is_some(),
                 input.patch.policy.is_some(),
+                input.patch.target_binding.is_some(),
             ],
         )?;
         let existing = self.store.get_service(&input.id)?;
@@ -228,6 +231,7 @@ impl ForwardManager {
             remote_virtual_ip,
             remote_port,
             policy,
+            target_binding,
         } = input.patch;
         let name = validate_name("service name", name.as_deref().unwrap_or(&existing.name))?;
         let node_id = node_id.unwrap_or_else(|| existing.node_id.clone());
@@ -240,6 +244,8 @@ impl ForwardManager {
         )?;
         let remote_port = remote_port.unwrap_or(existing.remote_port);
         validate_port(remote_port)?;
+        let target_binding = target_binding.unwrap_or(existing.target_binding.clone());
+        validate_target_binding(&target_binding)?;
         let policy = normalize_policy(policy.as_ref().unwrap_or(&existing.policy))?;
         let network = self.network.status();
         validate_service_network(&network, &existing.network_id, &node_id, target_ip)?;
@@ -266,6 +272,7 @@ impl ForwardManager {
             remote_virtual_ip: target_ip.to_string(),
             remote_port,
             policy,
+            target_binding,
             revision: existing.revision + 1,
             created_at: existing.created_at,
             updated_at: Utc::now(),
@@ -399,6 +406,7 @@ impl ForwardManager {
             local_port: input.local_port,
             remote_virtual_ip: service.remote_virtual_ip.clone(),
             remote_port: service.remote_port,
+            target_binding: service.target_binding.clone(),
             enabled: false,
             status: ForwardStatus::Stopped,
             max_connections: input.max_connections,
@@ -463,6 +471,7 @@ impl ForwardManager {
             candidate.protocol = service.protocol;
             candidate.remote_virtual_ip = service.remote_virtual_ip;
             candidate.remote_port = service.remote_port;
+            candidate.target_binding = service.target_binding;
         }
         if let Some(bind_address) = &input.patch.bind_address {
             candidate.bind_address = bind_address.clone();
@@ -500,6 +509,7 @@ impl ForwardManager {
             || candidate.node_id != existing.node_id
             || candidate.remote_virtual_ip != existing.remote_virtual_ip
             || candidate.remote_port != existing.remote_port
+            || candidate.target_binding != existing.target_binding
             || candidate.network_id != existing.network_id;
         let runtime_changed = endpoint_changed
             || target_changed
@@ -1201,6 +1211,13 @@ fn validate_port(port: u16) -> VelaResult<()> {
     Ok(())
 }
 
+fn validate_target_binding(binding: &ServiceTargetBinding) -> VelaResult<()> {
+    if let ServiceTargetBinding::LoopbackProxy { loopback_port } = binding {
+        validate_port(*loopback_port)?;
+    }
+    Ok(())
+}
+
 fn validate_forward_limits(max_connections: u32, idle_timeout_ms: u64) -> VelaResult<()> {
     if !(MIN_FORWARD_MAX_CONNECTIONS..=MAX_FORWARD_MAX_CONNECTIONS).contains(&max_connections) {
         return Err(VelaError::validation(format!(
@@ -1537,6 +1554,25 @@ fn forward_readiness(network: &NetworkStatus, spec: &ForwardSpec) -> Readiness {
             })),
         };
     }
+    if matches!(
+        spec.target_binding,
+        ServiceTargetBinding::LoopbackProxy { .. }
+    ) && !node
+        .capabilities
+        .iter()
+        .any(|capability| capability.eq_ignore_ascii_case("service-proxy"))
+    {
+        return Readiness::Blocked {
+            status: ForwardStatus::Degraded,
+            error: VelaError::unavailable(
+                "target node does not advertise loopback service proxy support; configure service_proxies on the target agent",
+            )
+            .with_details(json!({
+                "reason": "target_service_proxy_unavailable",
+                "node_id": spec.node_id,
+            })),
+        };
+    }
     let Some(peer) = network
         .peers
         .iter()
@@ -1610,4 +1646,126 @@ fn stats_changed(previous: &ForwardStats, current: &ForwardStats) -> bool {
         || previous.datagrams_sent != current.datagrams_sent
         || previous.datagrams_received != current.datagrams_received
         || previous.last_error != current.last_error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use vela_types::{CandidateAddr, NodeState, PathMetrics, PeerPathState, VirtualInterfaceState};
+
+    fn loopback_forward(loopback_port: u16) -> ForwardSpec {
+        let now = Utc::now();
+        ForwardSpec {
+            id: ForwardId::new(),
+            name: "loopback".to_owned(),
+            network_id: NetworkId::parse("net_00000000000000000000000000000001").unwrap(),
+            service_id: ServiceId::new(),
+            node_id: NodeId::parse("node_00000000000000000000000000000002").unwrap(),
+            protocol: ForwardProtocol::Tcp,
+            bind_address: "127.0.0.1".to_owned(),
+            local_port: 18080,
+            remote_virtual_ip: "10.88.0.2".to_owned(),
+            remote_port: 8080,
+            target_binding: ServiceTargetBinding::LoopbackProxy { loopback_port },
+            enabled: true,
+            status: ForwardStatus::Stopped,
+            max_connections: 128,
+            idle_timeout_ms: 300_000,
+            allow_non_loopback: false,
+            last_error: None,
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn connected_network(node_capabilities: &[&str]) -> NetworkStatus {
+        let now = Utc::now();
+        let network_id = NetworkId::parse("net_00000000000000000000000000000001").unwrap();
+        let node_id = NodeId::parse("node_00000000000000000000000000000002").unwrap();
+        let node = NodeState {
+            network_id: network_id.clone(),
+            node_id: node_id.clone(),
+            node_name: "target".to_owned(),
+            tenant_id: "default".to_owned(),
+            virtual_ip: Some("10.88.0.2".to_owned()),
+            online: true,
+            capabilities: node_capabilities
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect(),
+            candidates: Vec::<CandidateAddr>::new(),
+            observed_addr: None,
+            nat_type: None,
+            agent_version: None,
+            cert_not_after: None,
+            updated_at: now,
+        };
+        let peer = PeerPathState {
+            network_id: network_id.clone(),
+            node_id,
+            virtual_ip: Some("10.88.0.2".to_owned()),
+            online: true,
+            path: PathKind::Direct,
+            transport: None,
+            direct_addr: Some("127.0.0.1:40000".to_owned()),
+            candidate_addrs: Vec::new(),
+            nat_type: None,
+            metrics: PathMetrics::default(),
+            relay: None,
+            updated_at: now,
+        };
+        NetworkStatus {
+            network_id: Some(network_id),
+            virtual_cidr: Some("10.88.0.0/24".to_owned()),
+            runtime: NetworkRuntimeState::Connected,
+            virtual_interface: VirtualInterfaceState {
+                present: true,
+                interface_name: Some("vela0".to_owned()),
+                up: true,
+                local_virtual_ip: Some("10.88.0.1".to_owned()),
+                virtual_cidr: Some("10.88.0.0/24".to_owned()),
+                mtu: Some(1380),
+                metric: Some(5300),
+                routes_installed: true,
+            },
+            nodes: vec![node],
+            peers: vec![peer],
+            updated_at: now,
+            ..NetworkStatus::default()
+        }
+    }
+
+    #[test]
+    fn validates_loopback_proxy_ports() {
+        validate_target_binding(&ServiceTargetBinding::VirtualIp).unwrap();
+        validate_target_binding(&ServiceTargetBinding::LoopbackProxy {
+            loopback_port: 8080,
+        })
+        .unwrap();
+        let error =
+            validate_target_binding(&ServiceTargetBinding::LoopbackProxy { loopback_port: 0 })
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+    }
+
+    #[test]
+    fn loopback_forward_requires_target_service_proxy_capability() {
+        let spec = loopback_forward(8080);
+        match forward_readiness(&connected_network(&["tun"]), &spec) {
+            Readiness::Blocked { status, error } => {
+                assert_eq!(status, ForwardStatus::Degraded);
+                assert_eq!(
+                    error.details.as_ref().unwrap()["reason"],
+                    "target_service_proxy_unavailable"
+                );
+            }
+            _ => panic!("loopback proxy without capability must be degraded"),
+        }
+        assert!(matches!(
+            forward_readiness(&connected_network(&["tun", "service-proxy"]), &spec),
+            Readiness::Ready
+        ));
+    }
 }

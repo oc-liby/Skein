@@ -465,6 +465,7 @@ impl NetworkManager {
             interface_name: None,
             listen_port: None,
             direct_mode: DirectMode::Auto,
+            service_proxies: Vec::new(),
         };
         validate_agent_config(&config)?;
         let enrolled = enroll_agent(
@@ -554,6 +555,7 @@ fn connect_params_to_agent(
         interface_name: params.interface_name.clone(),
         listen_port: params.listen_port,
         direct_mode: params.direct_mode,
+        service_proxies: Vec::new(),
     }
 }
 
@@ -646,6 +648,11 @@ fn spawn_event_forwarder(
                 ),
                 NodeEvent::PathChanged(payload) => (
                     topics::NETWORK_PATH_CHANGED,
+                    Some(payload.node_id.to_string()),
+                    serde_json::to_value(&payload).unwrap_or(Value::Null),
+                ),
+                NodeEvent::ServiceProxy(payload) => (
+                    topics::SERVICE_PROXY_STATE,
                     Some(payload.node_id.to_string()),
                     serde_json::to_value(&payload).unwrap_or(Value::Null),
                 ),

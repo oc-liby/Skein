@@ -134,6 +134,7 @@ fn agent_config(
         interface_name: interface_name.map(str::to_owned),
         listen_port: None,
         direct_mode: DirectMode::Auto,
+        service_proxies: Vec::new(),
     }
 }
 

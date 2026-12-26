@@ -256,9 +256,9 @@ selected_protocol_version_be16
 
 - `seq` 来自 `event_log` 自增主键，daemon 重启后单调延续。
 - 事件总线容量 2048；订阅者处理过慢导致滞后时，服务端记录 `Lagged` warning，客户端可能丢失中间事件，应先通过 RPC 重新读取当前状态。
-- 当前主题：`host.created/updated/deleted`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`forward.created/updated/deleted/state/traffic`、`session.status/resized/output`、`sftp.progress`、`settings.updated`、`host.imported`。
+- 当前主题：`host.created/updated/deleted`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`、`forward.created/updated/deleted/state/traffic`、`session.status/resized/output`、`sftp.progress`、`settings.updated`、`host.imported`。
 - 网络事件 payload：`network.node.state` 为 `NodeStateEvent`，`network.path.changed` 为 `PathChangeEvent`；两者持久化到 `event_log`（可 `event.replay`），`NetworkStatus.seq` 与当前事件序号对齐。中继票据绝不出现在事件或状态快照中。
-- 转发/服务事件 payload：`service.created/updated` 为 `ServiceSpec`，`service.deleted`、`forward.deleted` 为 `DeleteResult`；`forward.created/updated` 为 `ForwardSpec`；`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。除 `forward.traffic` 外全部持久化，`ForwardStatusSnapshot.seq` 与当前事件序号对齐。
+- 转发/服务事件 payload：`service.created/updated` 为 `ServiceSpec`（含 `target_binding`），`service.deleted`、`forward.deleted` 为 `DeleteResult`；`forward.created/updated` 为 `ForwardSpec`（含 `target_binding`）；`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。`service.proxy.state` 为 `LoopbackProxyEvent`（`network_id`、`node_id`、`status: LoopbackProxyStatus`、`occurred_at`），由 daemon 内嵌节点运行时的目标侧代理监听/错误/停止状态转发产生；`LoopbackProxyStatus` 含协议、`bind_address`、`virtual_port`、`loopback_port`、`state`、连接/字节/数据报计数与可选 `last_error`。除 `forward.traffic` 外全部持久化，`ForwardStatusSnapshot.seq` 与当前事件序号对齐。
 - `session.output`、`sftp.progress` 与 `forward.traffic` 是**临时事件**：`EventEnvelope.ephemeral=true`，不写入 `event_log`；其 `seq` 使用高半区（`1<<63` 起的 daemon 本地单调计数）。`session.output` payload 中 `session_id`、`seq`、`offset`、`bytes`、`encoding`、`data` 提供每会话输出排序；服务端按约 20ms/16 KiB 分块合并并限制每轮最多 4 块，若本地事件待发缓冲溢出丢弃了部分原始字节，下一块会带 `gap_bytes`（客户端应回退 `session.read` 从环形缓冲补齐）。`sftp.progress` payload 仅含 `operation_id`、方向、路径、字节数、`total_bytes` 与 `percent`，最终状态以 `operation.*`/`operations` 为准。`forward.traffic` 约每秒在统计变化时推送一次，最终状态以 `forward.status`/`forward.get` 为准。
 - 持久事件以 `event_log.seq` 全局排序且 `ephemeral` 省略为 `false`。
 - **事件游标重放**：`event.replay` 参数 `{ after_seq, topics?, limit? }`（`limit` 默认 1000、最大 5000），返回 `EventReplayResult { events, requested_after_seq, latest_seq, oldest_available_seq, next_after_seq, has_more, resync_required }`。`events` 严格按 seq 升序且 `seq > after_seq`；`has_more=true` 时用 `next_after_seq` 翻页。
@@ -309,6 +309,7 @@ selected_protocol_version_be16
 | `exec.start` | `ExecStartParams` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`ExecPreview`） | 主机或会话目标异步执行；支持超时/取消/共享 2 MiB 输出上限 |
 | `sftp.put` | `SftpPutParams { host_id?/session_id?, local_path, remote_path, max_bytes?, chunk_size_bytes?, verify?, resume?, overwrite?, rate_limit_bps? }` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`SftpTransferPreview`） | 流式上传；分块、限速、大小上限、校验、断点续传、取消、进度事件 |
 | `sftp.get` | `SftpGetParams { host_id?/session_id?, remote_path, local_path, max_bytes?, chunk_size_bytes?, verify?, resume?, overwrite?, rate_limit_bps? }` | `Operation`（顶层 `operation_id`） | 支持 | 支持（`SftpTransferPreview`） | 流式下载；能力同 `sftp.put` |
+| `sftp.list` | `SftpListParams { host_id?/session_id?, path?, max_entries?, timeout_ms? }` | `SftpListResult` | 不支持 | 支持（`SftpListPreview`） | 同步目录浏览；目标主机或已连接 SSH 会话；返回规范化路径与结构化 `SftpEntry[]`（名称/类型/大小/权限/mtime/uid/gid）；过滤 `.`/`..`、目录优先排序、上限 1–5000（默认 500）与截断标记；总超时默认 15000ms；成功/dry-run/失败写审计 |
 | `settings.list` | `{}` | `SettingsList` | 不支持 | 忽略 | 返回 schema 项、当前值/默认值、敏感标记与描述 |
 | `settings.get` | `{key}` | `SettingItem` | 不支持 | 忽略 | 未持久化时返回默认值（`is_default=true`）；未知 key 返回 `not_found` |
 | `settings.set` | `{key,value}` | `SettingItem` | 支持 | 支持 | schema/范围校验；拒绝明文秘密字段；敏感项只接受 credential_ref/null；写审计与 `settings.updated` 事件 |
@@ -322,20 +323,20 @@ selected_protocol_version_be16
 | `network.token.create` | `NetworkTokenCreateParams` | `NetworkTokenCreateResult` | 不支持 | 支持（预览不含 token） | 经 Admin mTLS 端点创建一次性短期令牌；禁止出现在 `batch`；响应含 token，不落库/审计/日志 |
 | `network.vip.list` | `{}` | `VirtualIpList` | 不支持 | 忽略 | 当前网络已知节点及其虚拟 IP |
 | `node.enroll` | `NodeEnrollParams` | `NodeEnrollResult` | 不支持 | 支持 | 本机一次性入网（不启动数据面）；写入 `network/` 材料（0600） |
-| `node.deploy` | `NodeDeployParams` | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含二进制大小与 SHA-256） | 通过已知 SSH 主机 SFTP 部署并启动 Agent；异步、可取消、审计无令牌 |
-| `node.install_command` | `NodeInstallCommandParams` | `NodeInstallCommandResult` | 不支持 | 支持 | 生成正规 Agent 安装命令/服务单元/卸载命令（Linux/macOS/Windows 模板） |
+| `node.deploy` | `NodeDeployParams`（含可选 `service_proxies` 白名单） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含二进制大小与 SHA-256） | 通过已知 SSH 主机 SFTP 部署并启动 Agent；异步、可取消、审计无令牌；`service_proxies` 写入目标 Agent 显式 `127.0.0.1` 代理白名单 |
+| `node.install_command` | `NodeInstallCommandParams`（含可选 `service_proxies`） | `NodeInstallCommandResult` | 不支持 | 支持 | 生成正规 Agent 安装命令/服务单元/卸载命令（Linux/macOS/Windows 模板）；白名单写入生成配置 |
 | `node.revoke` | `NodeRevokeParams` | `NodeRevokeResult` | 支持 | 支持 | 经 Admin mTLS 吊销节点；吊销后拒绝续期/新连接并通知在线节点 |
 | `service.list` | `{}` | `ServiceList` | 不支持 | 忽略 | 列出服务定义（按名称、ID 排序） |
 | `service.get` | `ServiceIdParams { id }` | `ServiceSpec` | 不支持 | 忽略 | 不存在返回 `not_found` |
-| `service.create` | `ServiceCreate` | `ServiceSpec` | 支持 | 支持（预览含生成 ID 与 revision） | 校验网络/节点/VIP/目标策略；名称在 network 内唯一；策略拒绝返回 `permission_denied` |
+| `service.create` | `ServiceCreate`（含可选 `target_binding`，默认 `virtual_ip`） | `ServiceSpec` | 支持 | 支持（预览含生成 ID 与 revision） | 校验网络/节点/VIP/目标策略与 `loopback_proxy.loopback_port`；名称在 network 内唯一；策略拒绝返回 `permission_denied` |
 | `service.update` | `ServiceUpdate { id, expected_revision, patch }` | `ServiceSpec` | 支持 | 支持 | PATCH 语义；乐观锁 revision；已有 forward 保留目标快照 |
 | `service.delete` | `ServiceDeleteParams { id, expected_revision? }` | `DeleteResult` | 支持 | 支持 | 仍被 forward 引用时返回 `conflict`（`details.reason=service_in_use`、`details.references`） |
 | `forward.list` | `{}` | `ForwardList` | 不支持 | 忽略 | 返回带实时 `stats`/`peer_path` 的 `ForwardView` 列表 |
 | `forward.get` | `ForwardIdParams { id }` | `ForwardView` | 不支持 | 忽略 | 不存在返回 `not_found` |
-| `forward.create` | `ForwardCreate` | `ForwardView` | 支持 | 支持 | 持久化停止态转发；默认 `127.0.0.1`；检查名称/端口配置冲突与 OS 端口占用；非回环绑定需 `allow_non_loopback=true` |
+| `forward.create` | `ForwardCreate` | `ForwardView` | 支持 | 支持 | 持久化停止态转发并复制 service 的 `target_binding` 快照；默认 `127.0.0.1`；检查名称/端口配置冲突与 OS 端口占用；非回环绑定需 `allow_non_loopback=true` |
 | `forward.update` | `ForwardUpdate { id, expected_revision, patch }` | `ForwardView` | 支持 | 支持 | 运行中更新会原子重启监听，失败回滚旧监听；目标/限制变化均会重建数据面 |
 | `forward.delete` | `ForwardDeleteParams { id, expected_revision? }` | `DeleteResult` | 支持 | 支持 | 停止监听并删除持久配置 |
-| `forward.start` | `ForwardIdParams { id }` | `ForwardView` | 支持 | 支持 | 要求网络/虚拟网卡/目标节点 TUN 能力/路径就绪；绑定本地端口并进入 `active`；不推进 revision |
+| `forward.start` | `ForwardIdParams { id }` | `ForwardView` | 支持 | 支持 | 要求网络/虚拟网卡/目标节点 TUN 能力/路径就绪；`loopback_proxy` 还要求目标节点声明 `service-proxy` 能力；绑定本地端口并进入 `active`；不推进 revision |
 | `forward.stop` | `ForwardIdParams { id }` | `ForwardView` | 支持 | 支持 | 停止并释放本地端口，置 `enabled=false`、`status=stopped`；不推进 revision |
 | `forward.status` | `ForwardStatusParams { id? }` | `ForwardStatusSnapshot { id?, items, seq, updated_at }` | 不支持 | 忽略 | 全量或单条转发状态/统计/路径快照，`seq` 对齐事件日志 |
 
@@ -361,7 +362,7 @@ selected_protocol_version_be16
 | `timeout` | 请求或等待超时 | 是 | 7 |
 | `cancelled` | 操作被取消 | 否 | 8 |
 | `rate_limited` | 限流：IPC 在途上限、协调/中继连接限流、中继配额/并发/时长；`details` 可含 `retry_after_ms` | 是 | 9 |
-| `unavailable` | daemon 未运行、连接断开、临时 I/O 错误，或转发启动时网络/虚拟网卡/对端路径未就绪（`details.reason=network_not_connected\|virtual_interface_unavailable\|target_peer_offline\|target_tun_unavailable\|peer_path_connecting` 等） | 是 | 6 |
+| `unavailable` | daemon 未运行、连接断开、临时 I/O 错误，或转发启动时网络/虚拟网卡/对端路径未就绪（`details.reason=network_not_connected\|virtual_interface_unavailable\|target_peer_offline\|target_tun_unavailable\|target_service_proxy_unavailable\|peer_path_connecting` 等） | 是 | 6 |
 | `internal` | 内部错误（数据库、序列化等） | 否 | 1 |
 
 ## 7. 限制与关闭语义

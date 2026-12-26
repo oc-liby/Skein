@@ -38,7 +38,8 @@
 | 依赖供应链 | 后门/漏洞 | `Cargo.lock` 锁定、最小依赖、Clippy `-D warnings`；可重复生成的全平台许可证清单与 CycloneDX SBOM；CI 运行 `cargo audit` 并检查供应链文件一致性；M6 增加 `SHA256SUMS`、更新清单 Ed25519 签名验证器与 Wintun 固定哈希下载 | Windows/macOS 真实签名证书与 `cargo audit` 实跑依赖 CI/发行环境 |
 | 明文凭据落盘 | 本地泄露 | OS Keychain 优先 + 0600 主密钥信封加密文件后备（XChaCha20-Poly1305，AAD 绑定 ref/kind）；SQLite 仅元数据；禁止明文降级 | 保持；轮换/迁移（M2 后续） |
 | 本地转发端口暴露 | 局域网/公网访问本机服务 | `forward` 默认仅绑定 `127.0.0.1`；绑定非回环地址必须显式 `allow_non_loopback=true` 并写审计；目标服务必须显式定义为 `service` 且通过 CIDR/端口策略；无通配目标策略 | 端口访问确认 UI 细化与按用户范围限制（后续） |
-| 转发被当作任意代理跳板 | 绕过网络边界访问目标内网 | 目标必须位于虚拟网段且与 `node_id` 当前 VIP 一致；`allowed_cidrs`/`denied_cidrs`/`allowed_ports`/`denied_ports` 校验；策略拒绝返回 `permission_denied` 并审计；不提供 loopback 目标代理 | 每租户/每节点服务 ACL 与 M5 策略分发 |
+| 转发被当作任意代理跳板 | 绕过网络边界访问目标内网 | 目标必须位于虚拟网段且与 `node_id` 当前 VIP 一致；`allowed_cidrs`/`denied_cidrs`/`allowed_ports`/`denied_ports` 校验；策略拒绝返回 `permission_denied` 并审计；`loopback_proxy` 仅允许目标 Agent 显式 `service_proxies` 白名单中的 `127.0.0.1` 端口（不能填写任意目标地址，最多 32 项），且目标须声明 `service-proxy` 能力 | 每租户/每节点服务 ACL 与 M5 策略分发 |
+| 目标侧 loopback 代理被滥用 | 目标 Agent 成为任意本地端口转发器 | 白名单只能由目标机配置/部署（`service_proxies`，仅 `127.0.0.1:<port>`），不提供远程动态开放接口；每个代理限制并发 128、仅绑定节点 VIP（不绑定 `0.0.0.0`/宿主 LAN），停止/退出释放监听；修改服务目标绑定与服务创建写审计，内嵌节点监听/错误/停止发布 `service.proxy.state` | 独立远程 Agent 暂无反向控制通道，事件仅日志/`run --json` 可见；后续可加受 mTLS 保护的控制 RPC |
 | SSH 主机证书伪造/过期/吊销未处理 | 中间人/冒用主机 | M6 在 `vela-core::ssh` 自实现 known_hosts 解析：`@cert-authority` 签名与有效期校验、主体匹配、critical options 拒绝、`@revoked`（叶子或 CA）检查、通配符与 hashed 主机匹配；未配置 CA 时 `strict`/`accept_new` 拒绝主机证书 | 需管理员保护 `known_hosts` 中的 CA 信任条目 |
 | 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `vela-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证（`docs/operations/windows-acceptance.md`） | macOS LaunchAgent 原生写入与卸载清理需实机验收 |
 | 本机 PTY shell 继承高权限 | 以 daemon 身份执行任意命令 | 本机 shell 只由已认证本地 IPC 的 `session.open kind=local` 创建，不经过 SSH、不读取主机凭据；默认用户态 daemon 仅具当前用户权限，GUI 对话框与文档明确提示系统服务/管理员 daemon 会继承高权限 | 以管理员或 `LocalSystem` 运行 daemon 时本机 shell 即高权限；需用户显式选择系统服务模式 |
@@ -106,11 +107,12 @@
 | `network.connect`/`network.disconnect` | `success` / `dry_run` / `replayed` | 分发层（只记 network_id/node_name/URL/模式/是否需注册，不记令牌） |
 | `network.token.create` | `success` / `dry_run` | 分发层（只记 token_id/network/tenant/expires/max_uses，不含 token 明文） |
 | `network.set_direct_mode` | `success` / `dry_run` / `replayed` | 分发层（只记 direct_mode） |
-| `service.create/update/delete` | `success` / `dry_run` / `replayed` | 分发层（记 service_id/名称/节点/协议/目标 VIP/端口；策略拒绝在失败审计中记录 `error_code=permission_denied`） |
+| `sftp.list` | `success` / `dry_run` / `failure` | 分发层（记目标 host/session、路径、返回/总条数、是否截断、上限/超时；不记文件内容） |
+| `service.create/update/delete` | `success` / `dry_run` / `replayed` | 分发层（记 service_id/名称/节点/协议/目标 VIP/端口与 `target_binding`；更新记录 patch；策略拒绝在失败审计中记录 `error_code=permission_denied`） |
 | `forward.create/update/delete/start/stop` | `success` / `dry_run` / `replayed` | 分发层（记 forward_id/service_id、监听地址/端口、并发/空闲限制、`allow_non_loopback`、状态；不记载荷；端口冲突/策略拒绝在失败审计中记录稳定 error_code） |
 | `node.enroll` | `success` / `dry_run` | 分发层（resource_id 为 node_id，details 只记 network_id/virtual_ip，不记令牌/私钥） |
-| `node.deploy` 启动 | `success` / `dry_run` / `replayed` | 分发层（主机、节点名、服务模式、二进制大小/SHA-256；不含令牌/密码） |
-| `node.install_command`/`node.revoke` | `success` / `dry_run` / `replayed` | 分发层（安装命令审计只记 platform/node_name/二进制路径；吊销记 node_id/revoked_at） |
+| `node.deploy` 启动 | `success` / `dry_run` / `replayed` | 分发层（主机、节点名、服务模式、二进制大小/SHA-256、`service_proxies` 白名单；不含令牌/密码） |
+| `node.install_command`/`node.revoke` | `success` / `dry_run` / `replayed` | 分发层（安装命令审计记 platform/node_name/二进制路径/`service_proxies`；吊销记 node_id/revoked_at） |
 | 操作执行过程 | 通过 `operations` 表与 `operation.*` 事件记录 | OperationManager |
 
 服务器侧（`vela-server` SQLite `server_audit`）记录 `node.register`、`cert.renew`、`relay.allocate`、`node.revoke`、`token.*`、`vip.*`、`config.reload`（含 `changed_fields`/`restart_required` 与结果）、`instance.drain`/`resume`、`rollout.set` 等，只保存节点/网络/租户/票据/实例 ID 与结果，不保存令牌、私钥、票据或载荷；中继不写业务审计载荷。
@@ -134,7 +136,7 @@
 - **健康检查**：`system.health`（CLI `vela health --json`、GUI 控制台）返回：
   - 状态（`ok`/`degraded`）、版本、API 版本、协议版本；
   - PID、uptime、存储 `ok` 与 schema 版本；
-  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.events`）。
+  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.events`）。
   - 会话快照：`kind`（`ssh`/`local`）、本机会话 `shell`、`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
 - **结构化诊断**：`system.diagnose` / `vela diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
 - **桌面生命周期诊断（M6）**：`vela-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
@@ -175,7 +177,7 @@
 - [x] `cargo fmt --all -- --check`（M5 Linux 通过）
 - [x] `cargo clippy --workspace --all-targets -- -D warnings`（M5 Linux 通过）
 - [x] `cargo test --workspace`（M6 Linux 全量运行；包含 M6 崩溃恢复、SSH CA 单测、M4 双节点与既有 M2–M5 集成测试；最终计数见 `docs/operations/m6-acceptance.md`）
-- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试（140 项可运行测试）、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell 与 `--no-tun` agent/server/daemon 运行（`docs/operations/windows-acceptance.md`）；真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine` 已由 `scripts/verify-windows-admin.ps1` 覆盖但待管理员运行，当前未验证；macOS 原生运行未验证
+- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试（本轮 150 项可运行测试 + 40 项前端）、SFTP 目录列表/代理引擎契约、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell 与 `--no-tun` agent/server/daemon 运行（`docs/operations/windows-acceptance.md`）；WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine` 已由 `scripts/verify-windows-admin.ps1` 覆盖但待管理员运行，当前未验证；macOS 原生运行未验证
 - [x] 许可证与 SBOM：`THIRD_PARTY_LICENSES.md`（622 个跨平台第三方包，零未知）与 `sbom.cdx.json`（CycloneDX 1.5）已生成，CI 执行 `--check` 与 artifact 上传
 - [ ] `cargo audit`：CI 已集成；**本机因 rsproxy 502/504 与 GitHub 下载超时未完成真实审计**，须在 CI/可联网环境确认
 - [x] 发布校验和/更新清单签名验证器：`scripts/release.sh`、`scripts/verify-update.py`、`scripts/verify-release.sh`；Ed25519 签名/篡改拒绝已本地测试；实际证书签名由发布环境 Secret 注入

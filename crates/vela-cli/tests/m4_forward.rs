@@ -26,7 +26,10 @@ use vela_network::protocol::ClientRuntimeConfig;
 use vela_server::bootstrap::ServerPaths;
 use vela_server::store::{EnrollmentTokenRecord, ServerStore};
 use vela_server::{ServerInitOptions, ServerRuntime, init_server, load_config};
-use vela_types::{AgentConfig, DirectMode, ServerEndpoints, ServerRole, ServiceId};
+use vela_types::{
+    AgentConfig, DirectMode, ForwardProtocol, LoopbackServiceProxy, ServerEndpoints, ServerRole,
+    ServiceId,
+};
 
 use support::{CliResult, run_cli, start_daemon};
 
@@ -243,6 +246,8 @@ struct NetnsNodeInfo {
     vip: Ipv4Addr,
     tcp_port: u16,
     udp_port: u16,
+    proxy_tcp_port: Option<u16>,
+    proxy_udp_port: Option<u16>,
 }
 
 struct NodeLaunch {
@@ -250,6 +255,7 @@ struct NodeLaunch {
     data_dir: PathBuf,
     token: Option<String>,
     fixed_ports: Option<(u16, u16)>,
+    loopback_proxies: bool,
 }
 
 struct NetnsNode {
@@ -339,8 +345,41 @@ fn start_netns_thread(
             .map_err(|error| format!("create netns runtime: {error}"))?;
         runtime.block_on(async move {
             let setup: Result<_, String> = async {
+                let (proxy_tcp_listener, proxy_udp_socket) = if launch.loopback_proxies {
+                    (
+                        Some(bind_tcp_retry(Ipv4Addr::LOCALHOST, None).await?),
+                        Some(bind_udp_retry(Ipv4Addr::LOCALHOST, None).await?),
+                    )
+                } else {
+                    (None, None)
+                };
+                let mut config = launch.config;
+                if let (Some(tcp), Some(udp)) = (&proxy_tcp_listener, &proxy_udp_socket) {
+                    let tcp_port = tcp
+                        .local_addr()
+                        .map_err(|error| format!("read loopback TCP port: {error}"))?
+                        .port();
+                    let udp_port = udp
+                        .local_addr()
+                        .map_err(|error| format!("read loopback UDP port: {error}"))?
+                        .port();
+                    config.service_proxies = vec![
+                        LoopbackServiceProxy {
+                            protocol: ForwardProtocol::Tcp,
+                            virtual_port: tcp_port,
+                            loopback_port: tcp_port,
+                            enabled: true,
+                        },
+                        LoopbackServiceProxy {
+                            protocol: ForwardProtocol::Udp,
+                            virtual_port: udp_port,
+                            loopback_port: udp_port,
+                            enabled: true,
+                        },
+                    ];
+                }
                 let node = start_node(NodeRuntimeConfig {
-                    agent: launch.config,
+                    agent: config,
                     data_dir: launch.data_dir,
                     ca_cert_pem: None,
                     enrollment_token: launch.token,
@@ -378,27 +417,49 @@ fn start_netns_thread(
                     .port();
                 let tcp_task = tokio::spawn(tcp_echo_loop(tcp_listener));
                 let udp_task = tokio::spawn(udp_echo_loop(udp_socket));
+                let proxy_tcp_port = proxy_tcp_listener
+                    .as_ref()
+                    .map(|listener| listener.local_addr().unwrap().port());
+                let proxy_udp_port = proxy_udp_socket
+                    .as_ref()
+                    .map(|socket| socket.local_addr().unwrap().port());
+                let proxy_tcp_task =
+                    proxy_tcp_listener.map(|listener| tokio::spawn(tcp_echo_loop(listener)));
+                let proxy_udp_task =
+                    proxy_udp_socket.map(|socket| tokio::spawn(udp_echo_loop(socket)));
                 Ok((
                     node,
                     tcp_task,
                     udp_task,
+                    proxy_tcp_task,
+                    proxy_udp_task,
                     NetnsNodeInfo {
                         node_id,
                         vip,
                         tcp_port,
                         udp_port,
+                        proxy_tcp_port,
+                        proxy_udp_port,
                     },
                 ))
             }
             .await;
             match setup {
-                Ok((node, tcp_task, udp_task, info)) => {
+                Ok((node, tcp_task, udp_task, proxy_tcp_task, proxy_udp_task, info)) => {
                     let _ = ready_tx.send(Ok(info));
                     let _ = stop_rx.await;
                     tcp_task.abort();
                     udp_task.abort();
                     let _ = tcp_task.await;
                     let _ = udp_task.await;
+                    if let Some(task) = proxy_tcp_task {
+                        task.abort();
+                        let _ = task.await;
+                    }
+                    if let Some(task) = proxy_udp_task {
+                        task.abort();
+                        let _ = task.await;
+                    }
                     node.shutdown().await;
                     Ok(())
                 }
@@ -487,6 +548,7 @@ fn target_agent_config(
         interface_name: Some(interface_name.to_owned()),
         listen_port: None,
         direct_mode: DirectMode::Auto,
+        service_proxies: Vec::new(),
     }
 }
 
@@ -818,6 +880,7 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
             data_dir: target_dir.clone(),
             token: Some(token_b.clone()),
             fixed_ports: None,
+            loopback_proxies: true,
         },
     )
     .await
@@ -981,6 +1044,146 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     .await;
     let udp_service_id = udp_service["id"].as_str().unwrap().to_owned();
 
+    let nodes = cli_result(&daemon_dir, &["--json", "node", "list"], None).await;
+    let target_node = nodes["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["node_id"] == target_id.as_str())
+        .expect("target node must be listed");
+    assert!(
+        target_node["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|capability| capability == "service-proxy"),
+        "target node must advertise service-proxy: {target_node}"
+    );
+    let proxy_tcp_port = target
+        .info
+        .proxy_tcp_port
+        .expect("target loopback TCP proxy port");
+    let proxy_udp_port = target
+        .info
+        .proxy_udp_port
+        .expect("target loopback UDP proxy port");
+    let loopback_tcp_service = cli_result(
+        &daemon_dir,
+        &[
+            "--json",
+            "service",
+            "create",
+            "--network-id",
+            network_id.as_str(),
+            "--name",
+            "loopback-tcp-echo",
+            "--node-id",
+            &target_id,
+            "--protocol",
+            "tcp",
+            "--remote-virtual-ip",
+            &vip_b,
+            "--remote-port",
+            &proxy_tcp_port.to_string(),
+            "--loopback-port",
+            &proxy_tcp_port.to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(
+        loopback_tcp_service["target_binding"]["mode"],
+        "loopback_proxy"
+    );
+    assert_eq!(
+        loopback_tcp_service["target_binding"]["loopback_port"],
+        proxy_tcp_port
+    );
+    let loopback_tcp_service_id = loopback_tcp_service["id"].as_str().unwrap().to_owned();
+    let loopback_udp_service = cli_result(
+        &daemon_dir,
+        &[
+            "--json",
+            "service",
+            "create",
+            "--network-id",
+            network_id.as_str(),
+            "--name",
+            "loopback-udp-echo",
+            "--node-id",
+            &target_id,
+            "--protocol",
+            "udp",
+            "--remote-virtual-ip",
+            &vip_b,
+            "--remote-port",
+            &proxy_udp_port.to_string(),
+            "--loopback-port",
+            &proxy_udp_port.to_string(),
+        ],
+        None,
+    )
+    .await;
+    let loopback_udp_service_id = loopback_udp_service["id"].as_str().unwrap().to_owned();
+    let service_audit = cli_result(
+        &daemon_dir,
+        &["--json", "audit", "list", "--method", "service.create"],
+        None,
+    )
+    .await;
+    assert!(
+        service_audit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["resource_id"] == loopback_tcp_service_id.as_str()
+                    && item["details"]["target_binding"]["mode"] == "loopback_proxy"
+                    && item["details"]["target_binding"]["loopback_port"] == proxy_tcp_port
+            }),
+        "service.create audit must record target_binding: {service_audit:#}"
+    );
+    let proxy_local_tcp_port = free_local_tcp_port();
+    let proxy_local_udp_port = free_local_udp_port();
+    let proxy_tcp_forward = cli_result(
+        &daemon_dir,
+        &[
+            "--json",
+            "forward",
+            "create",
+            "--name",
+            "loopback-tcp-forward",
+            "--service-id",
+            &loopback_tcp_service_id,
+            "--local-port",
+            &proxy_local_tcp_port.to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(
+        proxy_tcp_forward["target_binding"]["mode"],
+        "loopback_proxy"
+    );
+    let proxy_tcp_forward_id = proxy_tcp_forward["id"].as_str().unwrap().to_owned();
+    let proxy_udp_forward = cli_result(
+        &daemon_dir,
+        &[
+            "--json",
+            "forward",
+            "create",
+            "--name",
+            "loopback-udp-forward",
+            "--service-id",
+            &loopback_udp_service_id,
+            "--local-port",
+            &proxy_local_udp_port.to_string(),
+        ],
+        None,
+    )
+    .await;
+    let proxy_udp_forward_id = proxy_udp_forward["id"].as_str().unwrap().to_owned();
+
     let local_tcp_port = free_local_tcp_port();
     let local_udp_port = free_local_udp_port();
     let dry_port = free_local_tcp_port();
@@ -1004,7 +1207,11 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     assert_eq!(dry_run["meta"]["dry_run"], true);
     assert_eq!(dry_run["result"]["status"], "stopped");
     let list = cli_result(&daemon_dir, &["--json", "forward", "list"], None).await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 0);
+    let listed_forwards = list["items"].as_array().unwrap();
+    assert_eq!(listed_forwards.len(), 2);
+    assert!(listed_forwards.iter().all(|forward| {
+        forward["name"] == "loopback-tcp-forward" || forward["name"] == "loopback-udp-forward"
+    }));
 
     let occupied_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let occupied_port = occupied_listener.local_addr().unwrap().port();
@@ -1200,6 +1407,20 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     )
     .await;
     assert_eq!(started_udp["status"], "active");
+    let started_proxy_tcp = cli_result(
+        &daemon_dir,
+        &["--json", "forward", "start", &proxy_tcp_forward_id],
+        None,
+    )
+    .await;
+    assert_eq!(started_proxy_tcp["status"], "active");
+    let started_proxy_udp = cli_result(
+        &daemon_dir,
+        &["--json", "forward", "start", &proxy_udp_forward_id],
+        None,
+    )
+    .await;
+    assert_eq!(started_proxy_udp["status"], "active");
 
     assert_eq!(host_route_snapshot(), host_before_forward);
     assert_eq!(
@@ -1215,6 +1436,14 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
         .await
         .expect("direct UDP echo through forward");
     assert_eq!(&direct_udp, b"vela-m4-direct-udp");
+    let direct_proxy_tcp = tcp_echo(proxy_local_tcp_port, b"vela-m4-loopback-proxy-tcp")
+        .await
+        .expect("direct TCP echo through target loopback proxy");
+    assert_eq!(&direct_proxy_tcp, b"vela-m4-loopback-proxy-tcp");
+    let direct_proxy_udp = udp_echo(proxy_local_udp_port, b"vela-m4-loopback-proxy-udp")
+        .await
+        .expect("direct UDP echo through target loopback proxy");
+    assert_eq!(&direct_proxy_udp, b"vela-m4-loopback-proxy-udp");
 
     let status = cli_result(
         &daemon_dir,
@@ -1294,6 +1523,10 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
         .await
         .expect("relayed UDP echo through forward");
     assert_eq!(&relayed_udp, b"vela-m4-relay-udp");
+    let relayed_proxy_tcp = tcp_echo(proxy_local_tcp_port, b"vela-m4-relay-loopback-proxy")
+        .await
+        .expect("relayed TCP echo through target loopback proxy");
+    assert_eq!(&relayed_proxy_tcp, b"vela-m4-relay-loopback-proxy");
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
         relay
@@ -1371,6 +1604,7 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
             data_dir: target_dir,
             token: None,
             fixed_ports: Some((target.info.tcp_port, target.info.udp_port)),
+            loopback_proxies: false,
         },
     )
     .await
@@ -1525,6 +1759,31 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
         None,
     )
     .await;
+    for forward_id in [&proxy_tcp_forward_id, &proxy_udp_forward_id] {
+        let stopped = cli_result(
+            &daemon_dir,
+            &["--json", "forward", "stop", forward_id],
+            None,
+        )
+        .await;
+        assert_eq!(stopped["status"], "stopped");
+        cli_result(
+            &daemon_dir,
+            &["--json", "forward", "delete", forward_id],
+            None,
+        )
+        .await;
+    }
+    for service_id in [&loopback_tcp_service_id, &loopback_udp_service_id] {
+        cli_result(
+            &daemon_dir,
+            &["--json", "service", "delete", service_id],
+            None,
+        )
+        .await;
+    }
+    assert!(TcpListener::bind(("127.0.0.1", proxy_local_tcp_port)).is_ok());
+    assert!(UdpSocket::bind(("127.0.0.1", proxy_local_udp_port)).is_ok());
     let remaining_services = cli_result(&daemon_dir, &["--json", "service", "list"], None).await;
     assert_eq!(
         remaining_services["items"].as_array().unwrap().len(),

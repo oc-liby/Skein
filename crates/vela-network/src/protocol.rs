@@ -648,6 +648,7 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
     "tcp-fallback",
     "tun",
     "port-forward",
+    "service-proxy",
     "hole-punch",
 ];
 

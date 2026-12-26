@@ -6,6 +6,8 @@
 //! must reuse the existing virtual-LAN data path rather than create another
 //! overlay or default route.
 
+use std::fmt;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +15,7 @@ use crate::error::VelaError;
 use crate::ids::{ForwardId, HostId, NetworkId, NodeId, ServiceId, VirtualIpId};
 use crate::version::{
     DEFAULT_FORWARD_BIND_ADDRESS, DEFAULT_FORWARD_IDLE_TIMEOUT_MS, DEFAULT_FORWARD_MAX_CONNECTIONS,
+    MAX_LOOPBACK_SERVICE_PROXIES,
 };
 
 pub mod namespaces {
@@ -102,6 +105,10 @@ pub struct AgentConfig {
     pub listen_port: Option<u16>,
     #[serde(default)]
     pub direct_mode: DirectMode,
+    /// Explicit target-side allowlist of 127.0.0.1 services exposed on the
+    /// node's virtual IP. Empty by default; entries are never inferred.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -540,6 +547,120 @@ impl ForwardProtocol {
     }
 }
 
+/// Explicit target-node allowlist entry mapping a virtual-IP port to a
+/// target-local `127.0.0.1` port. Only loopback targets are representable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopbackServiceProxy {
+    pub protocol: ForwardProtocol,
+    /// Port exposed on the target node's virtual IP.
+    pub virtual_port: u16,
+    /// Port on `127.0.0.1` on the target node.
+    pub loopback_port: u16,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl LoopbackServiceProxy {
+    pub fn validate(&self) -> crate::VelaResult<()> {
+        if self.virtual_port == 0 {
+            return Err(VelaError::validation(
+                "service proxy virtual_port must be between 1 and 65535",
+            ));
+        }
+        if self.loopback_port == 0 {
+            return Err(VelaError::validation(
+                "service proxy loopback_port must be between 1 and 65535",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Parses `tcp:8080=8080` / `udp:5353=127.0.0.1:5353`.
+    pub fn parse(raw: &str) -> crate::VelaResult<Self> {
+        let trimmed = raw.trim();
+        let (endpoint, target) = trimmed.split_once('=').ok_or_else(|| {
+            VelaError::validation(format!(
+                "invalid service proxy `{raw}`; expected tcp:<virtual_port>=<loopback_port>"
+            ))
+        })?;
+        let (protocol_raw, virtual_port_raw) =
+            endpoint.trim().split_once(':').ok_or_else(|| {
+                VelaError::validation(format!(
+                    "invalid service proxy `{raw}`; expected tcp:<virtual_port>=<loopback_port>"
+                ))
+            })?;
+        let protocol = ForwardProtocol::parse(&protocol_raw.trim().to_ascii_lowercase())
+            .ok_or_else(|| {
+                VelaError::validation(format!(
+                    "invalid service proxy protocol `{}`; expected tcp or udp",
+                    protocol_raw.trim()
+                ))
+            })?;
+        let virtual_port = virtual_port_raw.trim().parse::<u16>().map_err(|_| {
+            VelaError::validation(format!(
+                "invalid service proxy virtual port `{}`",
+                virtual_port_raw.trim()
+            ))
+        })?;
+        let target = target.trim();
+        let loopback_port_raw = if let Some(port) = target.strip_prefix("127.0.0.1:") {
+            port
+        } else if target.contains(':') {
+            return Err(VelaError::validation(
+                "service proxy target must be 127.0.0.1:<port>",
+            ));
+        } else {
+            target
+        };
+        let loopback_port = loopback_port_raw.trim().parse::<u16>().map_err(|_| {
+            VelaError::validation(format!(
+                "invalid service proxy loopback port `{loopback_port_raw}`"
+            ))
+        })?;
+        let proxy = Self {
+            protocol,
+            virtual_port,
+            loopback_port,
+            enabled: true,
+        };
+        proxy.validate()?;
+        Ok(proxy)
+    }
+}
+
+impl fmt::Display for LoopbackServiceProxy {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}:{}={}",
+            self.protocol.as_str(),
+            self.virtual_port,
+            self.loopback_port
+        )
+    }
+}
+
+pub fn validate_service_proxies(proxies: &[LoopbackServiceProxy]) -> crate::VelaResult<()> {
+    if proxies.len() > MAX_LOOPBACK_SERVICE_PROXIES {
+        return Err(VelaError::validation(format!(
+            "service_proxies must contain at most {MAX_LOOPBACK_SERVICE_PROXIES} entries"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for proxy in proxies {
+        proxy.validate()?;
+        if !seen.insert((proxy.protocol.as_str(), proxy.virtual_port)) {
+            return Err(VelaError::validation(format!(
+                "duplicate service proxy for {} virtual port {}",
+                proxy.protocol.as_str(),
+                proxy.virtual_port
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForwardStatus {
@@ -586,6 +707,65 @@ pub struct TargetPolicy {
     pub denied_ports: Vec<u16>,
 }
 
+/// How a client service reaches the target process. `VirtualIp` preserves the
+/// legacy behavior (target listens on the virtual IP or a controlled wildcard);
+/// `LoopbackProxy` relies on the target Agent's explicit allowlist to expose a
+/// `127.0.0.1` listener on the node's virtual IP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ServiceTargetBinding {
+    #[default]
+    VirtualIp,
+    LoopbackProxy {
+        loopback_port: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopbackProxyState {
+    Starting,
+    Listening,
+    Stopped,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoopbackProxyStatus {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub protocol: ForwardProtocol,
+    pub bind_address: String,
+    pub virtual_port: u16,
+    pub loopback_port: u16,
+    pub state: LoopbackProxyState,
+    #[serde(default)]
+    pub connections_active: u32,
+    #[serde(default)]
+    pub connections_total: u64,
+    #[serde(default)]
+    pub connections_rejected: u64,
+    #[serde(default)]
+    pub bytes_sent: u64,
+    #[serde(default)]
+    pub bytes_received: u64,
+    #[serde(default)]
+    pub datagrams_sent: u64,
+    #[serde(default)]
+    pub datagrams_received: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<VelaError>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoopbackProxyEvent {
+    pub network_id: NetworkId,
+    pub node_id: NodeId,
+    pub status: LoopbackProxyStatus,
+    pub occurred_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceSpec {
     pub id: ServiceId,
@@ -597,6 +777,8 @@ pub struct ServiceSpec {
     pub remote_port: u16,
     #[serde(default)]
     pub policy: TargetPolicy,
+    #[serde(default)]
+    pub target_binding: ServiceTargetBinding,
     pub revision: u64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -613,6 +795,8 @@ pub struct ServiceCreate {
     pub remote_port: u16,
     #[serde(default)]
     pub policy: TargetPolicy,
+    #[serde(default)]
+    pub target_binding: ServiceTargetBinding,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -630,6 +814,8 @@ pub struct ServicePatch {
     pub remote_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<TargetPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_binding: Option<ServiceTargetBinding>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -674,6 +860,8 @@ pub struct ForwardSpec {
     pub local_port: u16,
     pub remote_virtual_ip: String,
     pub remote_port: u16,
+    #[serde(default)]
+    pub target_binding: ServiceTargetBinding,
     pub enabled: bool,
     pub status: ForwardStatus,
     pub max_connections: u32,
@@ -957,6 +1145,8 @@ pub struct NodeInstallCommandParams {
     pub agent_binary_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1002,6 +1192,8 @@ pub struct NodeDeployParams {
     pub wait: bool,
     #[serde(default = "default_wait_timeout")]
     pub wait_timeout_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

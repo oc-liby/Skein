@@ -12,8 +12,8 @@ use tokio::sync::broadcast;
 use vela_ipc::{AppPaths, IpcClient};
 use vela_types::{
     AuditList, BatchResult, ErrorCode, EventEnvelope, EventReplayParams, EventReplayResult,
-    ForwardView, Group, Host, HostExportDocument, Request, ServiceSpec, VelaError, VelaResult,
-    rpc::methods, version::VERSION,
+    ForwardView, Group, Host, HostExportDocument, LoopbackServiceProxy, Request, ServiceSpec,
+    VelaError, VelaResult, rpc::methods, validate_service_proxies, version::VERSION,
 };
 
 use crate::cli::{
@@ -22,8 +22,8 @@ use crate::cli::{
     HostCommand, HostCreateArgs, HostExportArgs, HostUpdateArgs, NetworkCommand,
     NetworkTokenCommand, NodeCommand, OperationCommand, ServiceCommand, ServiceCreateArgs,
     ServiceUpdateArgs, SessionCommand, SessionOpenArgs, SessionReadArgs, SessionResizeArgs,
-    SessionSendArgs, SettingsCommand, SftpCommand, SftpGetArgs, SftpPutArgs, TransferVerifyArg,
-    VipCommand,
+    SessionSendArgs, SettingsCommand, SftpCommand, SftpGetArgs, SftpListArgs, SftpPutArgs,
+    TransferVerifyArg, VipCommand,
 };
 use crate::render::{OutputShape, print_json, render_response};
 
@@ -33,6 +33,7 @@ enum Prepared {
     Single {
         request: Request,
         shape: OutputShape,
+        timeout_ms: Option<u64>,
     },
     OperationStart {
         request: Request,
@@ -107,8 +108,12 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: VelaResult<Prepar
         Err(error) => return emit_local_error(cli, error),
     };
     match prepared {
-        Prepared::Single { request, shape } => {
-            let timeout = Duration::from_millis(cli.timeout_ms);
+        Prepared::Single {
+            request,
+            shape,
+            timeout_ms,
+        } => {
+            let timeout = Duration::from_millis(timeout_ms.unwrap_or(cli.timeout_ms));
             match client.call_raw(request, timeout).await {
                 Ok(response) => render_response(&response, shape, cli.json),
                 Err(error) => emit_local_error(cli, error),
@@ -537,6 +542,12 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
             })
         }
         Command::Sftp(args) => match &args.command {
+            SftpCommand::Ls(args) => Ok(single_with_timeout(
+                request_with_flags(cli, methods::SFTP_LIST, build_sftp_list_params(args)?),
+                OutputShape::SftpList,
+                args.list_timeout_ms
+                    .map(|timeout| timeout.saturating_add(5_000)),
+            )),
             SftpCommand::Put(args) => {
                 validate_wait_timeout(args.wait_timeout_ms)?;
                 Ok(Prepared::OperationStart {
@@ -808,6 +819,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
                     "ca_cert_pem": ca_pem,
                     "enrollment_token": token,
                     "agent_binary_path": deploy.agent_binary,
+                    "service_proxies": parse_service_proxies(&deploy.service_proxies)?,
                     "service_mode": deploy.service_mode.as_str(),
                     "remote_bin_dir": deploy.remote_bin_dir,
                     "direct_mode": if deploy.relay_only { "relay_only" } else { "auto" },
@@ -838,6 +850,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
                             "platform": install.platform,
                             "agent_binary_path": install.agent_binary,
                             "ca_file": install.ca_file,
+                            "service_proxies": parse_service_proxies(&install.service_proxies)?,
                         }),
                     ),
                     OutputShape::Pretty,
@@ -911,7 +924,19 @@ fn resolve_required_token(args: &EnrollmentTokenArgs) -> VelaResult<String> {
 }
 
 fn single(request: Request, shape: OutputShape) -> Prepared {
-    Prepared::Single { request, shape }
+    Prepared::Single {
+        request,
+        shape,
+        timeout_ms: None,
+    }
+}
+
+fn single_with_timeout(request: Request, shape: OutputShape, timeout_ms: Option<u64>) -> Prepared {
+    Prepared::Single {
+        request,
+        shape,
+        timeout_ms,
+    }
 }
 
 fn request_with_flags(cli: &Cli, method: &str, params: Value) -> Request {
@@ -995,6 +1020,16 @@ fn build_policy(args: &ServiceCreateArgs) -> Value {
     })
 }
 
+fn parse_service_proxies(raw: &[String]) -> VelaResult<Value> {
+    let proxies = raw
+        .iter()
+        .map(|value| LoopbackServiceProxy::parse(value))
+        .collect::<VelaResult<Vec<_>>>()?;
+    validate_service_proxies(&proxies)?;
+    serde_json::to_value(proxies)
+        .map_err(|error| VelaError::internal(format!("serialize service proxies: {error}")))
+}
+
 fn build_service_create(args: &ServiceCreateArgs) -> VelaResult<Value> {
     if let Some(file) = &args.file {
         return read_json_input(file);
@@ -1029,6 +1064,13 @@ fn build_service_create(args: &ServiceCreateArgs) -> VelaResult<Value> {
         "remote_virtual_ip": remote_virtual_ip,
         "remote_port": remote_port,
         "policy": build_policy(args),
+        "target_binding": match args.loopback_port {
+            Some(loopback_port) => json!({
+                "mode": "loopback_proxy",
+                "loopback_port": loopback_port,
+            }),
+            None => json!({ "mode": "virtual_ip" }),
+        },
     }))
 }
 
@@ -1074,6 +1116,17 @@ async fn build_service_update(
                     "denied_ports": args.denied_ports,
                 }),
             );
+        }
+        if let Some(loopback_port) = args.loopback_port {
+            patch.insert(
+                "target_binding".to_owned(),
+                json!({
+                    "mode": "loopback_proxy",
+                    "loopback_port": loopback_port,
+                }),
+            );
+        } else if args.virtual_ip_target {
+            patch.insert("target_binding".to_owned(), json!({ "mode": "virtual_ip" }));
         }
         if patch.is_empty() {
             return Err(VelaError::validation(
@@ -1339,6 +1392,31 @@ fn build_sftp_put_params(args: &SftpPutArgs) -> VelaResult<Value> {
         args.no_overwrite,
         args.rate_limit_bps,
     );
+    Ok(Value::Object(params))
+}
+
+fn build_sftp_list_params(args: &SftpListArgs) -> VelaResult<Value> {
+    let mut params = Map::new();
+    match (&args.host, &args.session) {
+        (Some(host), None) => {
+            params.insert("host_id".to_owned(), json!(host));
+        }
+        (None, Some(session)) => {
+            params.insert("session_id".to_owned(), json!(session));
+        }
+        _ => {
+            return Err(VelaError::validation(
+                "sftp ls requires exactly one of --host or --session",
+            ));
+        }
+    }
+    params.insert("path".to_owned(), json!(args.path));
+    if let Some(max_entries) = args.max_entries {
+        params.insert("max_entries".to_owned(), json!(max_entries));
+    }
+    if let Some(timeout_ms) = args.list_timeout_ms {
+        params.insert("timeout_ms".to_owned(), json!(timeout_ms));
+    }
     Ok(Value::Object(params))
 }
 

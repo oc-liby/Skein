@@ -6,7 +6,7 @@
 - **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
 - **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
 
-> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含 140 项可运行 Rust 测试、本机 PTY shell 与 32 项前端测试），真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装仍未验证（已纳入 `scripts\verify-windows-admin.ps1`，待主人以管理员身份运行后回填）；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 150 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约与 40 项前端测试），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装仍未验证（已纳入 `scripts\verify-windows-admin.ps1`，待主人以管理员身份运行后回填）；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
 
 ## 1. 产品定位
 
@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
 | 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；托盘菜单点击与 macOS 待原生验收 |
-| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（140 项可运行 Rust）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/agent-server 运行已实测；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（`scripts\verify-windows-admin.ps1` 待管理员运行）、Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（本轮 150 项可运行 Rust + 40 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/agent-server 运行已实测；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（`scripts\verify-windows-admin.ps1` 待管理员运行）、Authenticode 签名（需证书）未验证；Windows 真实 Wintun 跨机代理路径待管理员验收；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
 | 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 
@@ -51,8 +51,9 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 文件上传 | 已实现并验证 | `sftp.put` operation，分块流、进度事件、取消、大小上限、SHA-256 校验、限速、断点续传（`.vela-part`）；CLI/GUI `FilesPage`；测试 `m2_sftp.rs` | 远端目录浏览器未实现，GUI 使用路径输入 |
-| 文件下载 | 已实现并验证 | `sftp.get` operation，staging 文件、完整性校验、前缀校验续传、取消；测试 `m2_sftp.rs` | 同上 |
+| 远端 SFTP 目录浏览 | 已实现并验证（Linux 真实 OpenSSH + Windows 契约/前端） | `sftp.list` 同步 RPC（返回规范化路径、结构化 `SftpEntry[]`、权限文本、mtime、总数/截断、上限与总超时）、CLI `vela sftp ls`、GUI `FilesPage` 远端目录浏览器（导航/面包屑/上级/刷新/选文件下载/上传到当前目录/加载/空/错误态）；测试 `m2_sftp_list.rs`（Windows 通过，覆盖 dry-run/上限/超时/本机会话拒绝/方法能力与审计）、`m2_sftp.rs` 目录列表用例（WSL Kali Linux 真实 OpenSSH 通过，含排序/截断/会话目标/错误映射）、`vela-core/src/sftp.rs` 排序/权限单测、前端 `fileBrowser.test.ts` | 目录条目一次性加载后排序截断（依赖 `russh-sftp` `read_dir`）；不含目录递归/通配符传输 |
+| 文件上传 | 已实现并验证 | `sftp.put` operation，分块流、进度事件、取消、大小上限、SHA-256 校验、限速、断点续传（`.vela-part`）；CLI/GUI `FilesPage`；测试 `m2_sftp.rs` | 无 |
+| 文件下载 | 已实现并验证 | `sftp.get` operation，staging 文件、完整性校验、前缀校验续传、取消；测试 `m2_sftp.rs` | 无 |
 | 会话目标 SFTP | 已实现并验证 | 复用已有会话的 SSH 连接打开 SFTP channel；测试 `m2_sftp.rs` | 需要会话处于 `connected` |
 
 ### 2.4 跳板、代理、虚拟 IP
@@ -114,7 +115,8 @@
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
 | 虚拟局域网负责机器互通/P2P/中继，端口转发负责服务级 | 已实现并验证 | `docs/network-boundaries.md`；`network/node/virtual_ip` 与 `service/forward/local_port` 资源分离；M4 双节点转发测试 | 无 |
-| 复用虚拟局域网连通性，不重复打洞/中继/网卡/路由 | 已实现并验证 | `ForwardManager` 直接绑定本机回环端口并通过 `NetworkManager` 的虚拟网段/已有路径连接；M4 测试断言启停前后宿主/netns 网卡与默认路由不变 | 目标服务需监听目标虚拟 IP（或受控的 `0.0.0.0`） |
+| 复用虚拟局域网连通性，不重复打洞/中继/网卡/路由 | 已实现并验证 | `ForwardManager` 直接绑定本机回环端口并通过 `NetworkManager` 的虚拟网段/已有路径连接；M4 测试断言启停前后宿主/netns 网卡与默认路由不变 | `loopback_proxy` 模式同样只经 VIP/TUN/既有直连或中继，不创建额外网卡/路由 |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现并验证（Linux 真实 TUN/netns + Windows 引擎/契约） | 目标 Agent `AgentConfig.service_proxies` 显式白名单（仅 `127.0.0.1`，最多 32 项、重复端口拒绝），在 `<VIP>:<virtual_port>` 对 TCP/UDP 做字节转发并统计/记录错误；`vela-agent`/`node deploy`/`node install-command`/GUI 网络页可配置 `--service-proxy tcp:8080=8080`；`service.target_binding=loopback_proxy` 在服务/转发持久化与 GUI/CLI 展示并写审计；目标声明 `service-proxy` 能力，`forward start` 缺失时 `degraded`（`target_service_proxy_unavailable`）；内嵌节点状态转成 `service.proxy.state` 事件；测试：`service_proxy.rs` 真实 TCP/UDP 回环转发与清理单测（Windows 通过）、`m4_service_proxy_contract.rs`、`vela-agent/tests/cli.rs`、`service_target_binding.rs`、daemon `forward.rs` 就绪单测（Windows 通过）；`m4_forward.rs` 真实 TUN/netns 双节点场景在 WSL Kali 通过（直连/中继经 loopback 代理转发、能力/绑定/审计、无新增网卡路由） | Windows 真实 Wintun 跨机路径仍受管理员验收限制；远程独立 Agent 的事件经日志/`run --json` 暴露，无反向控制通道（配置随部署/安装命令落地） |
 | AI CLI 资源命名分开 | 已实现并验证 | `vela network/node/vip` 与 `vela service/forward` 独立子命令与 RPC；`ServiceId`/`ForwardId` 独立前缀；`system.version` 列出全部方法 | 无 |
 | 打洞成功数据面不走服务器；失败回退中继 | 已实现并验证 | `vela-network` QUIC 直连优先、失败回退中继、中继→直连升级；M3/M4 真实双节点测试验证抓包密文与路径切换 | 真实对称 NAT/物理网卡切换未验证；NAT 类型为 `cone|unknown` 启发式 |
 | 信令协调仍需要 | 已实现并验证 | 协调服务器负责地址交换、票据签发、在线状态；数据面路径事件/状态 | 无 |
@@ -205,12 +207,12 @@
 6. **文档与验收**：安装/CLI-AI/备份恢复/故障排查/安全审查/更新/发布/M6 验收文档与逐条追踪表。
 7. **本机 PTY shell（portable-pty）**：已补齐 `SessionKind::Local`、CLI/GUI/daemon 全链路与 Windows 原生实测；详见第 9 节 `终端：portable-pty` 行。
 8. **浅色主题配色**：`tokens.css` 改为完整浅色系（含浅色侧边栏、状态色、边框与阴影 token），`app.css` 去除硬编码深色值，终端浅色调色板抽为 `terminalTheme.ts`；前端 32 项测试含 token 对比度与调色板回归，`typecheck`/`build` 通过。
+9. **远端 SFTP 目录浏览**：补齐 `sftp.list` RPC、核心规范化/排序/截断/超时、CLI `sftp ls`、FilesPage 真实目录导航（加载/空/错误态、面包屑、上传到当前目录、选文件下载），以及跨平台契约测试与前端导航单测；Linux 真实 OpenSSH 目录列表集成用例在 WSL Kali 通过。
+10. **目标节点侧 `127.0.0.1` 服务代理**：补齐 Agent 显式 `service_proxies` 白名单与 TCP/UDP VIP 监听代理、`service-proxy` 能力声明、`service.target_binding`（schema v8）、Forward 快照/就绪校验、`service.proxy.state` 事件、CLI/GUI 配置与状态展示、审计及跨平台单测/契约测试；Linux 真实 TUN/netns 双节点场景在 WSL Kali 通过；Windows 真实 Wintun 跨机路径仍需管理员验收。
 
 仍未补齐或明确受限：
 
 - **凭据/DEK 轮换与跨机加密迁移**：保险库已有逐凭据 DEK 与 OS keychain/文件后备，但自动轮换、跨机迁移未实现。
-- **远端 SFTP 目录浏览**：上传/下载、续传、校验完成；目录浏览仍是后续增强。
-- **目标端 `127.0.0.1` 服务代理**：目标服务需监听 VIP 或受控 `0.0.0.0`；显式白名单代理未实现。
 - **外部共享状态适配器**：多实例共享基于共享 SQLite；Redis/etcd 等跨主机适配器未实现。
 - **Docker/K8s 实机验证、macOS 原生桌面/TUN/服务、Windows 真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名、`cargo audit` 本机扫描**：资产/配置/CI 已交付；Windows 原生已完成项见 `docs/operations/windows-acceptance.md`，三项管理员阻塞项由 `scripts\verify-windows-admin.ps1` 覆盖但当前 `IsAdmin=False` 未运行，仍保持未验证，不能声称已全部实机通过。
 - **自动安装更新器**：已交付签名清单、验证器与策略；默认不启用自动下载/安装，也不内置官方更新服务器，用户通过所选渠道分发安装包。

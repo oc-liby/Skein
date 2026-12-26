@@ -93,6 +93,8 @@
 | GUI 离线时只能手动重连 | M6 增加 daemon/服务检测、一键启动、自动重连、托盘状态；自启仅写当前用户配置 |
 | 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows NSIS/便携 zip 实际构建并验证安装/覆盖升级/卸载，MSI 实际构建并验证载荷提取（`perMachine` 实际安装、WinSW 服务与 Wintun 实网卡由 `scripts/verify-windows-admin.ps1` 待管理员运行后回填）；macOS 打包脚本/CI 模板 |
 | 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
+| 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
+| 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
 | 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
@@ -106,8 +108,8 @@
 6. Docker/K8s 实际拉起与滚动升级；
 7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；
 8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；
-9. 目标端 `127.0.0.1` 服务代理（当前目标服务需监听 VIP 或受控 `0.0.0.0`）；
-10. 远程 SFTP 目录浏览器（本机 PTY shell 已补齐并在 Windows 原生实测；Linux/macOS 共享 Unix `openpty` 路径未原生运行）。
+9. 目标端 `127.0.0.1` 服务代理：Windows 上 TCP/UDP 回环转发引擎、配置校验、持久化与 CLI/GUI 契约已测试；Linux 真实 TUN/netns 双节点场景已在 WSL Kali 通过；真实 Windows Wintun 跨机路径仍受管理员验收限制未实机；
+10. 远端 SFTP 目录浏览：Windows 上 `sftp.list` 契约、超时/截断/审计与前端目录导航已测试；真实 OpenSSH 目录列表集成用例已在 WSL Kali Linux 通过。
 
 ## 6. 发布前检查清单
 
@@ -118,7 +120,7 @@
 - [ ] `python3 scripts/generate-supply-chain.py --check`
 - [ ] CI `cargo audit` 通过（或记录有依据的忽略项）
 - [ ] Linux `.deb`/`.tar.gz` 构建、安装、启动冒烟与 `SHA256SUMS` 校验
-- [ ] Windows 原生已完成（非管理员范围，140 项可运行 Rust + 32 项前端测试）；macOS 在对应原生 Runner 构建；可选签名/公证；无证书时产物明确标注未签名
+- [ ] Windows 原生已完成（非管理员范围，本轮 150 项可运行 Rust + 40 项前端测试）；macOS 在对应原生 Runner 构建；可选签名/公证；无证书时产物明确标注未签名
 - [ ] 更新清单经 Ed25519 签名，发布目录 `SHA256SUMS` 经校验；无私钥进入产物
 - [ ] 未把未验证平台写入“已实测”
 - [ ] 变更未引入明文秘密/日志泄漏；新增字段经过脱敏检查

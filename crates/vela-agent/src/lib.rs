@@ -11,7 +11,10 @@ use std::path::Path;
 use serde::Serialize;
 use vela_types::{
     VelaError, VelaResult,
-    network::{AgentConfig, PeerPathState, ServerEndpoints, VirtualInterfaceState},
+    network::{
+        AgentConfig, LoopbackServiceProxy, PeerPathState, ServerEndpoints, VirtualInterfaceState,
+        validate_service_proxies,
+    },
     version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, VERSION},
 };
 
@@ -22,12 +25,14 @@ pub mod net;
 pub mod peer;
 pub mod relay_client;
 pub mod runtime;
+pub mod service_proxy;
 pub mod signaling;
 
 pub use install::render_install_command;
 pub use peer::NodeObserver;
 pub use runtime::enroll_agent;
 pub use runtime::{NodeEvent, NodeRuntimeConfig, RunningNode, start_node};
+pub use service_proxy::RunningServiceProxies;
 
 pub const KNOWN_CAPABILITIES: &[&str] = &[
     "ipv4",
@@ -37,6 +42,7 @@ pub const KNOWN_CAPABILITIES: &[&str] = &[
     "tcp-fallback",
     "tun",
     "port-forward",
+    "service-proxy",
     "hole-punch",
 ];
 
@@ -53,6 +59,7 @@ pub struct AgentSnapshot {
     pub server: ServerEndpoints,
     pub virtual_interface: VirtualInterfaceState,
     pub peer_paths: Vec<PeerPathState>,
+    pub service_proxies: Vec<LoopbackServiceProxy>,
     pub note: String,
 }
 
@@ -127,6 +134,7 @@ pub fn validate_agent_config(config: &AgentConfig) -> VelaResult<()> {
             "listen_port must be greater than zero when provided",
         ));
     }
+    validate_service_proxies(&config.service_proxies)?;
     if config.capabilities.len() > 32 {
         return Err(VelaError::validation(
             "capabilities must contain at most 32 entries",
@@ -222,6 +230,7 @@ pub fn snapshot(config: &AgentConfig) -> AgentSnapshot {
         server: config.server.clone(),
         virtual_interface: VirtualInterfaceState::default(),
         peer_paths: Vec::new(),
+        service_proxies: config.service_proxies.clone(),
         note: "Milestone M3 implements enrollment, QUIC transport, TUN interface, and path state reporting."
             .to_owned(),
     }
@@ -250,6 +259,7 @@ pub fn example_config() -> AgentConfig {
         interface_name: None,
         listen_port: None,
         direct_mode: Default::default(),
+        service_proxies: Vec::new(),
     }
 }
 
@@ -297,5 +307,24 @@ mod tests {
         assert!(validate_agent_config(&config).is_err());
         config.capabilities = vec!["bad capability".to_owned()];
         assert!(validate_agent_config(&config).is_err());
+    }
+
+    #[test]
+    fn validates_explicit_loopback_service_proxies() {
+        let mut config = example_config();
+        config.service_proxies = vec![
+            LoopbackServiceProxy::parse("tcp:8080=8080").unwrap(),
+            LoopbackServiceProxy::parse("udp:5353=127.0.0.1:5353").unwrap(),
+        ];
+        validate_agent_config(&config).unwrap();
+        assert_eq!(config.service_proxies[0].to_string(), "tcp:8080=8080");
+
+        config
+            .service_proxies
+            .push(LoopbackServiceProxy::parse("tcp:8080=9090").unwrap());
+        assert!(validate_agent_config(&config).is_err());
+
+        assert!(LoopbackServiceProxy::parse("tcp:8080=192.168.1.5:8080").is_err());
+        assert!(LoopbackServiceProxy::parse("tcp:0=8080").is_err());
     }
 }

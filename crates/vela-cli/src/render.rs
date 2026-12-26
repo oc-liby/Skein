@@ -5,9 +5,9 @@ use serde_json::Value;
 use vela_types::{
     AuditList, BatchResult, CredentialList, CredentialMetadata, CredentialStatus, DeleteResult,
     Diagnosis, ExecResult, ForwardList, ForwardStatusSnapshot, ForwardView, Group, GroupList,
-    Health, Host, Operation, OperationList, Page, Response, ServiceList, ServiceSpec, Session,
-    SessionKind, SessionList, SessionReadResult, SessionSendResult, SettingItem, SettingsList,
-    SftpTransferResult, VersionInfo,
+    Health, Host, Operation, OperationList, Page, Response, ServiceList, ServiceSpec,
+    ServiceTargetBinding, Session, SessionKind, SessionList, SessionReadResult, SessionSendResult,
+    SettingItem, SettingsList, SftpEntryType, SftpListResult, SftpTransferResult, VersionInfo,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +35,7 @@ pub enum OutputShape {
     SessionRead,
     SessionSend,
     ExecPreview,
+    SftpList,
     Setting,
     SettingsList,
     AuditList,
@@ -315,7 +316,12 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                         truncate(&service.name, 22),
                         service.protocol.as_str(),
                         truncate(
-                            &format!("{}:{}", service.remote_virtual_ip, service.remote_port),
+                            &format_target(
+                                service.protocol.as_str(),
+                                &service.remote_virtual_ip,
+                                service.remote_port,
+                                &service.target_binding,
+                            ),
                             40
                         ),
                         truncate(service.node_id.as_str(), 22),
@@ -392,6 +398,10 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
             None => print_pretty_value(value),
         },
         OutputShape::ExecPreview => print_pretty_value(value),
+        OutputShape::SftpList => match parse::<SftpListResult>(Some(value)) {
+            Some(list) => print_sftp_list(&list),
+            None => print_pretty_value(value),
+        },
         OutputShape::Setting => match parse::<SettingItem>(Some(value)) {
             Some(item) => {
                 println!("Key: {}", item.key);
@@ -566,10 +576,17 @@ fn print_service(service: &ServiceSpec) {
     println!("Network: {}", service.network_id);
     println!("Node: {}", service.node_id);
     println!(
-        "Target: {}://{}:{}",
-        service.protocol.as_str(),
-        service.remote_virtual_ip,
-        service.remote_port
+        "Target: {}",
+        format_target(
+            service.protocol.as_str(),
+            &service.remote_virtual_ip,
+            service.remote_port,
+            &service.target_binding,
+        )
+    );
+    println!(
+        "Target binding: {}",
+        format_target_binding(&service.target_binding)
     );
     println!(
         "Allowed CIDRs: {}",
@@ -619,8 +636,14 @@ fn print_forward(view: &ForwardView) {
         spec.local_port
     );
     println!(
-        "Target: {}:{} (node {})",
-        spec.remote_virtual_ip, spec.remote_port, spec.node_id
+        "Target: {} (node {})",
+        format_target(
+            spec.protocol.as_str(),
+            &spec.remote_virtual_ip,
+            spec.remote_port,
+            &spec.target_binding,
+        ),
+        spec.node_id
     );
     println!("Service: {}", spec.service_id);
     println!(
@@ -694,7 +717,12 @@ fn print_forward_table(items: &[ForwardView], seq: Option<u64>) {
                 24
             ),
             truncate(
-                &format!("{}:{}", spec.remote_virtual_ip, spec.remote_port),
+                &format_target(
+                    spec.protocol.as_str(),
+                    &spec.remote_virtual_ip,
+                    spec.remote_port,
+                    &spec.target_binding,
+                ),
                 34
             ),
             view.peer_path
@@ -725,6 +753,31 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1}K", value / KIB)
     } else {
         format!("{bytes}B")
+    }
+}
+
+fn format_target(
+    protocol: &str,
+    remote_virtual_ip: &str,
+    remote_port: u16,
+    binding: &ServiceTargetBinding,
+) -> String {
+    match binding {
+        ServiceTargetBinding::VirtualIp => {
+            format!("{protocol}://{remote_virtual_ip}:{remote_port}")
+        }
+        ServiceTargetBinding::LoopbackProxy { loopback_port } => {
+            format!("{protocol}://{remote_virtual_ip}:{remote_port} -> 127.0.0.1:{loopback_port}")
+        }
+    }
+}
+
+fn format_target_binding(binding: &ServiceTargetBinding) -> String {
+    match binding {
+        ServiceTargetBinding::VirtualIp => "virtual_ip".to_owned(),
+        ServiceTargetBinding::LoopbackProxy { loopback_port } => {
+            format!("loopback_proxy (127.0.0.1:{loopback_port})")
+        }
     }
 }
 
@@ -777,6 +830,48 @@ fn print_transfer_result(transfer: &SftpTransferResult) {
         transfer.chunk_size_bytes
     );
     println!("Duration: {} ms", transfer.duration_ms);
+}
+
+fn print_sftp_list(list: &SftpListResult) {
+    println!("Path: {}", list.path);
+    if list.entries.is_empty() {
+        println!("Directory is empty.");
+    } else {
+        println!(
+            "{:<10} {:>10} {:<10} {:<20} NAME",
+            "TYPE", "SIZE", "MODE", "MTIME"
+        );
+        for entry in &list.entries {
+            let kind = match entry.kind {
+                SftpEntryType::File => "file",
+                SftpEntryType::Directory => "directory",
+                SftpEntryType::Symlink => "symlink",
+                SftpEntryType::Other => "other",
+            };
+            let size = entry
+                .size
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "-".to_owned());
+            println!(
+                "{:<10} {:>10} {:<10} {:<20} {}",
+                kind,
+                size,
+                entry.permissions_text.as_deref().unwrap_or("-"),
+                entry
+                    .mtime
+                    .map(|value| truncate(&value.to_rfc3339(), 20))
+                    .unwrap_or_else(|| "-".to_owned()),
+                entry.name
+            );
+        }
+    }
+    println!(
+        "Showing {} of {} entries (limit {}{})",
+        list.returned_entries,
+        list.total_entries,
+        list.max_entries,
+        if list.truncated { ", truncated" } else { "" }
+    );
 }
 
 fn print_diagnosis(diagnosis: &Diagnosis) {

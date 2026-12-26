@@ -196,6 +196,9 @@ pub struct ServiceCreateArgs {
     /// Denied target port (repeatable; deny wins).
     #[arg(long = "denied-port", conflicts_with = "file")]
     pub denied_ports: Vec<u16>,
+    /// Expose this VIP port via the target Agent's explicit 127.0.0.1 proxy.
+    #[arg(long = "loopback-port", conflicts_with = "file")]
+    pub loopback_port: Option<u16>,
 }
 
 #[derive(Debug, Args)]
@@ -231,6 +234,18 @@ pub struct ServiceUpdateArgs {
     /// Replace denied target ports.
     #[arg(long = "denied-port", conflicts_with = "file")]
     pub denied_ports: Vec<u16>,
+    /// Switch the service to a target-side 127.0.0.1 proxy on this loopback port.
+    #[arg(
+        long = "loopback-port",
+        conflicts_with_all = ["file", "virtual_ip_target"]
+    )]
+    pub loopback_port: Option<u16>,
+    /// Switch the service back to a target listening on the virtual IP/wildcard.
+    #[arg(
+        long = "virtual-ip-target",
+        conflicts_with_all = ["file", "loopback_port"]
+    )]
+    pub virtual_ip_target: bool,
     /// Optimistic-lock revision. If omitted, the CLI fetches the current revision.
     #[arg(long)]
     pub revision: Option<u64>,
@@ -524,6 +539,9 @@ pub struct NodeDeployArgs {
     pub no_tun: bool,
     #[arg(long = "force-install")]
     pub force_install: bool,
+    /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    pub service_proxies: Vec<String>,
     #[arg(long = "no-wait")]
     pub no_wait: bool,
     #[arg(long = "wait-timeout-ms", default_value_t = 60_000)]
@@ -552,6 +570,9 @@ pub struct NodeInstallCommandArgs {
     pub platform: Option<String>,
     #[arg(long = "agent-binary", default_value = "vela-agent")]
     pub agent_binary: String,
+    /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    pub service_proxies: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -1198,10 +1219,30 @@ impl TransferVerifyArg {
 
 #[derive(Debug, Subcommand)]
 pub enum SftpCommand {
+    /// List a remote directory through SFTP.
+    #[command(alias = "list", visible_alias = "readdir")]
+    Ls(SftpListArgs),
     /// Upload a local file to a host or open session.
     Put(SftpPutArgs),
     /// Download a remote file from a host or open session.
     Get(SftpGetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SftpListArgs {
+    #[arg(long, conflicts_with = "session")]
+    pub host: Option<String>,
+    #[arg(long, conflicts_with = "host")]
+    pub session: Option<String>,
+    /// Remote directory path (defaults to the login home directory).
+    #[arg(default_value = ".")]
+    pub path: String,
+    /// Maximum entries returned; larger directories are truncated.
+    #[arg(long = "max-entries", alias = "limit")]
+    pub max_entries: Option<u32>,
+    /// Total listing timeout in milliseconds (separate from the global IPC timeout).
+    #[arg(long = "list-timeout-ms")]
+    pub list_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Args)]

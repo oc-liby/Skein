@@ -4,9 +4,9 @@
 
 | 平台 | 架构 | 目标版本 | 当前验证程度 |
 | --- | --- | --- | --- |
-| Linux | x86_64（后续 arm64） | 主流发行版（glibc 2.31+；WebKitGTK 4.1） | M6 阶段已在本机（Kali rolling / Rust 1.100.1）完整编译、测试（148 项 Rust + 26 项前端）、运行 daemon/CLI/GUI；M3 TUN、M4 双节点转发、M6 崩溃恢复、deb/tar 构建安装与 Xvfb GUI 冒烟通过。本机 PTY 与浅色主题增补后本轮在 Windows 原生重跑（140 项可运行 Rust + 32 项前端），Linux 尚未在本轮重跑 |
+| Linux | x86_64（后续 arm64） | 主流发行版（glibc 2.31+；WebKitGTK 4.1） | M6 阶段已在本机（Kali rolling / Rust 1.100.1）完整编译、测试（148 项 Rust + 26 项前端）、运行 daemon/CLI/GUI；M3 TUN、M4 双节点转发、M6 崩溃恢复、deb/tar 构建安装与 Xvfb GUI 冒烟通过。本机 PTY、浅色主题、SFTP 目录浏览与目标侧代理增补后本轮在 Windows 原生重跑（150 项可运行 Rust + 40 项前端）；WSL Kali（root）已补跑真实 OpenSSH `sftp.list` 与真实 TUN/netns M4 loopback 代理集成测试通过，Linux 全量回归未在本轮重跑 |
 | macOS | Apple Silicon / Intel | macOS 13+ | `vela-network`/`vela-agent` 交叉检查通过；M6 提供 dmg/pkg、LaunchAgent、签名/公证脚本与 macOS CI；**未在 macOS 原生环境运行/安装/签名** |
-| Windows | x64（后续 arm64） | Windows 10/11 | 已在 Windows 10 19045 x64 原生（非管理员）验证：Rust 1.100.1 + MSVC 14.44 + Win11 SDK 10.0.22621 构建；`cargo fmt/test/clippy`（140 项可运行 Rust 测试）与前端 32 项测试通过；`package-windows.ps1` 产出 NSIS/MSI/便携 zip；NSIS 安装/覆盖升级/卸载、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe DACL 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）、`vela-agent`/`vela-server`/daemon（`--no-tun`）原生运行通过。**未验证（无管理员/签名证书）**：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名；三项管理员项已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填；详见 `docs/operations/windows-acceptance.md` |
+| Windows | x64（后续 arm64） | Windows 10/11 | 已在 Windows 10 19045 x64 原生（非管理员）验证：Rust 1.100.1 + MSVC 14.44 + Win11 SDK 10.0.22621 构建；`cargo fmt/test/clippy`（150 项可运行 Rust 测试）与前端 40 项测试通过；`package-windows.ps1` 产出 NSIS/MSI/便携 zip；NSIS 安装/覆盖升级/卸载、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe DACL 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）、SFTP 目录列表契约/前端目录浏览、目标侧 127.0.0.1 代理引擎与服务绑定契约、`vela-agent`/`vela-server`/daemon（`--no-tun`）原生运行通过；WSL Kali（root）补充验证了真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。**未验证（无管理员/签名证书）**：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Authenticode 签名；三项管理员项已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填；详见 `docs/operations/windows-acceptance.md` |
 
 Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操作、真实 OpenSSH `sshd` 集成测试与远程 PTY/exec；Windows 原生已实测命名管道 DACL、令牌 ACL、本机 PTY 与桌面生命周期；macOS 仍只有交叉检查。跨平台代码通过条件编译模块实现（Unix Socket / Windows Named Pipe、Unix 权限 / Windows 令牌 ACL、OS Keychain 平台存储），但**不把未实际运行的目标称为已验证**。
 
@@ -34,7 +34,7 @@ Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操�
 | 本地 IPC 传输 | Unix Domain Socket | Unix Domain Socket | Named Pipe |
 | IPC 对端身份 | `SO_PEERCRED` UID 比较 | `SO_PEERCRED` UID 比较 | 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS` + HMAC 握手；原生实测 SDDL 仅含当前用户 SID 允许 ACE |
 | 令牌文件权限 | 0600（mode 检查、拒绝非普通文件/符号链接） | 同 Linux | 创建时应用仅当前用户 DACL（禁用继承）；读取时校验有效 DACL 仅当前用户允许 ACE 且为普通文件；原生实测 `AreAccessRulesProtected=True` 且仅当前用户 ACE |
-| SFTP（M2） | `russh-sftp` 流式分块、校验、续传、进度、取消，Linux 实测 | 同实现（待 macOS 实测） | 同实现（Windows 原生未做真实 sshd/SFTP 端到端） |
+| SFTP（M2 + 目录浏览） | `russh-sftp` 流式分块、校验、续传、进度、取消，Linux 实测；`sftp.list`/`vela sftp ls`/GUI 目录浏览器已实现，真实 OpenSSH 目录列表用例在 WSL Kali 通过 | 同实现（待 macOS 实测） | 同实现；Windows 原生通过 `sftp.list` 契约（dry-run/上限/超时/本机会话拒绝/审计）与前端导航单测；真实 sshd/SFTP 端到端按 Linux cfg |
 | 代理/跳板（M2） | SOCKS5/HTTP CONNECT、两跳 ProxyJump，Linux 实测 | 同实现（待 macOS 实测） | 同实现（Windows 原生未做真实代理/跳板端到端） |
 | GUI 渲染与前端 | WebKitGTK 4.1 + Vite/React/TS/xterm.js，Xvfb 实测 | WKWebView，同前端产物（待原生实测） | WebView2 原生实测：窗口渲染、daemon 连接、托盘、关闭到托盘、单实例激活、`--minimized`、自启 |
 | 系统托盘与窗口 | libayatana-appindicator / StatusNotifier；托盘/关闭到托盘/单实例/窗口状态逻辑已实现，Xvfb 启动与窗口几何实测，真实托盘点击待桌面验收 | 菜单栏托盘，同实现（待实测） | 系统托盘原生实测：`tray_icon_app` 托盘窗口注册、关闭到托盘、单实例激活、`--minimized`；托盘菜单点击与多显示器未自动化 |
@@ -46,6 +46,7 @@ Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操�
 | 虚拟网卡（M3） | TUN `/dev/net/tun` + `ip`，**已真实运行测试**（`/32` 地址、虚拟网段路由、MTU/metric、退出清理） | utun `com.apple.net.utun_control` + `/sbin/ifconfig`/`/sbin/route`，代码已实现并通过交叉检查；**未实机** | Wintun 0.14.1 已打包并可动态加载；路由冲突检查已修复并新增 Windows 单测；非管理员下 `WintunCreateAdapter` 返回 error 5；**真实 Wintun 适配器/IP/路由/清理未实机（需管理员）** |
 | TUN 权限 | `CAP_NET_ADMIN`/root | 管理员授权/网络扩展 | 管理员安装驱动/服务（本次会话无管理员权限，未执行真实网卡创建；提权验收见 `scripts/verify-windows-admin.ps1`） |
 | 节点 Agent / 服务器（M3） | `vela-agent`/`vela-server` 已真实运行测试（协调/中继/部署/配额） | `vela-network`/`vela-agent` 交叉检查通过，运行待实测 | `vela-server init/run`、健康/指标/令牌、`vela-agent` 入网、daemon 内嵌节点 `--no-tun` 双节点直连 QUIC 与 VIP 分配已在 Windows 原生验证；TUN 模式待管理员 |
+| 目标侧 `127.0.0.1` 服务代理 | `m4_forward.rs` 真实 TUN/netns 双节点场景在 WSL Kali（root）通过，含直连/仅中继代理转发 | 同实现（未实测） | `vela-agent` TCP/UDP 回环转发引擎、配置校验/能力声明、`service.target_binding` 持久化/就绪与 CLI/GUI 契约在 Windows 原生测试通过；真实 Wintun 跨机代理待管理员验收 |
 | 系统服务（M6） | daemon：systemd user/system 模板 + `install-daemon.sh`（临时 unit 目录幂等与 `systemd-analyze verify` 已测）；Agent：`node.install-command`/`node.deploy` 支持 systemd user/system | daemon：LaunchAgent 模板 + `install-daemon.sh`（脚本已实现，未实机）；Agent：LaunchAgent 生成，远程部署未实现 | daemon：WinSW 模板 + `install-daemon.ps1`；`-DryRun` 渲染与 XML 校验通过；实际服务 `install/start/stop/uninstall` 需管理员，已纳入 `scripts/verify-windows-admin.ps1`，当前未验证；Agent：`sc.exe` 安装命令模板，远程 SSH 部署未实现 |
 | 安装包（M6） | Tauri bundle 配置 + `package-linux.sh`；**deb/tar.gz 已实际构建安装**；rpm spec/AppImage 入口存在但本机无工具未产出 | dmg/pkg 构建、sidecar、LaunchAgent、签名/公证脚本模板（未实机） | NSIS currentUser 已实际构建并验证安装/覆盖升级/卸载；MSI 已构建并 `msiexec /a` 提取载荷（`perMachine` 实际安装需管理员，已纳入 `scripts/verify-windows-admin.ps1`，当前未验证）；便携 zip 已验证；WebView2 引导；Authenticode 签名未执行 |
 | 桌面自启（M6） | XDG `~/.config/autostart/vela.desktop`，`--minimized`，路径转义单测通过 | `~/Library/LaunchAgents/dev.vela.ssh-manager.autostart.plist`，`--minimized`，XML 转义单测通过 | `HKCU\...\Run\Vela` = `"<exe>" --minimized`，原生实测写入/移除通过 |
@@ -94,7 +95,7 @@ cargo check -p vela-network -p vela-agent -p vela-core -p vela-store \
 ### 4.4 Windows
 
 - Rust MSVC 工具链（推荐 `x86_64-pc-windows-msvc`）+ Visual Studio Build Tools（C++）；Tauri 2 使用系统 WebView2 Runtime（Windows 11 预装，Windows 10 需引导安装）。
-- 当前已在 Windows 10 19045 x64 原生（非管理员会话）完成：Rust 1.100.1 + MSVC 14.44 + Windows 11 SDK 10.0.22621 + Node 26.12.1；`cargo fmt/test/clippy`（140 项可运行 Rust 测试）、前端 32 项测试（含浅色主题 token 对比度与终端调色板单测）与 Vite 构建、`scripts/package-windows.ps1`（NSIS/MSI/便携 zip）全部通过（详见 `docs/operations/windows-acceptance.md`）。
+- 当前已在 Windows 10 19045 x64 原生（非管理员会话）完成：Rust 1.100.1 + MSVC 14.44 + Windows 11 SDK 10.0.22621 + Node 26.12.1；`cargo fmt/test/clippy`（150 项可运行 Rust 测试）、前端 40 项测试（含 SFTP 目录导航、代理规格解析、浅色主题与终端调色板单测）与 Vite 构建、`scripts/package-windows.ps1`（NSIS/MSI/便携 zip）全部通过（详见 `docs/operations/windows-acceptance.md`）。
 - 已验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/一键启动 daemon/已运行 daemon 自动连接、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe 仅当前用户 DACL 与令牌文件受保护 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`vela-server`/`vela-agent`/daemon `--no-tun` 双节点直连 QUIC 与 VIP 分配。
 - 仍待完成（需管理员权限或签名证书）：
   1. 真实 Wintun 网卡创建、虚拟 IP、虚拟网段路由、MTU/metric 与退出清理（非管理员下 `WintunCreateAdapter` 返回 `GetLastError=5`；路由冲突检查已修复并单测；已纳入 `scripts\verify-windows-admin.ps1`，待管理员运行后回填）；
@@ -153,7 +154,7 @@ npm test --prefix crates/vela-gui/frontend
 - Windows 目标上完整 workspace（含 daemon/store/CLI/GUI、`russh`、`russh-sftp`、Windows ACL FFI、`keyring` Windows 后端、Wintun 代码路径）历史 M4 阶段曾通过交叉编译；**后续已在 Windows 10 原生实机运行，见本文末尾“Windows 原生实测补充（2026-12-25）”与 `docs/operations/windows-acceptance.md`**；
 - macOS 目标上 `vela-network`（含 utun 代码路径）、`vela-agent`、`vela-core`、`vela-store`、`vela-daemon` 与 `vela-cli` 交叉检查通过（按 §4.3 环境变量用主机 ABI 编译 C 依赖）；`vela-gui` 的 Apple SDK 依赖、Keychain/utun/转发路径的原生运行未在本环境验证，需在 macOS CI/原生环境补充；
 - 阶段四 GUI 在 Linux Xvfb + D-Bus 下真实启动 daemon 与 GUI，验证 health/version、CLI 写入后 GUI 实时同步（host/group 事件）、主机 CRUD 与连通性测试、凭据掩码单向导入且 SQLite/保险库无明文、真实 `sshd` 多标签终端交互与 fit resize、SFTP 512 KiB 上传与 SHA-256 校验、操作/事件/审计展示、主题与语言切换、单实例激活信号与窗口状态；M4 新增虚拟局域网与 P2P 转发页面通过类型检查、25 项前端单测与生产构建，并复用同一事件/RPC 桥接；未在真实托盘桌面环境做 M4 页面鼠标点击/多显示器验证。该条为历史 Linux 记录；Windows 原生 GUI 生命周期后续已实测（见文末），macOS 原生桌面仍未运行；
-- 远端 SFTP 目录浏览尚未实现（GUI 使用路径输入）；导出 JSON/NDJSON 由 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免同名覆盖并在 UI 返回实际路径，Linux 已验证写入逻辑，Windows/macOS 待原生实测。
+- 远端 SFTP 目录浏览已实现（`sftp.list`/`vela sftp ls`/GUI 目录浏览器；Windows 契约、核心排序/权限单测与前端导航测试通过；WSL Kali Linux 真实 OpenSSH 目录列表集成测试通过）；导出 JSON/NDJSON 由 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免同名覆盖并在 UI 返回实际路径，Linux 已验证写入逻辑，Windows/macOS 待原生实测。
 
 ### M5 本机实测补充（2026-12-21，Linux x86_64 容器，Rust 1.100.1）
 
@@ -223,7 +224,7 @@ npm run build --prefix crates\vela-gui\frontend
 - NSIS 安装/覆盖升级/卸载、GUI 启动与一键启动 daemon、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe DACL（仅当前用户）与令牌 ACL 均在本机实测通过；
 - 本机 PTY shell（`portable-pty`/ConPTY）Windows 原生 3 项端到端测试通过：无主机开显式 `cmd.exe`、默认 `powershell.exe -NoLogo`、交互输入/`session.read`/`100x30` resize/退出关闭、幂等重放、审计、`session.output`/`session.status`/`session.resized` 事件、`exec/sftp --session` 拒绝；
 - `vela-server init/run`、`/livez`/`/readyz`/`/status`/`/metrics`、`vela-agent` 入网、daemon `network connect --no-tun` 双节点直连 QUIC 与 VIP 分配/断开在 Windows 原生通过；
-- 未验证/阻塞：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已提供 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未执行，保持未验证，待主人以管理员身份运行后回填）、Authenticode 签名（需证书），以及远端 SFTP 目录浏览、目标端 `127.0.0.1` 代理等功能缺口。完整证据见 `docs/operations/windows-acceptance.md`。
+- 未验证/阻塞：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已提供 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未执行，保持未验证，待主人以管理员身份运行后回填）、Authenticode 签名（需证书）；以及真实 Wintun 跨机代理路径（受管理员验收限制）。Linux 真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理已在 WSL Kali 补充验证通过。完整证据见 `docs/operations/windows-acceptance.md` 与 `docs/requirements-traceability.md`。
 
 ## 8. CI 计划
 

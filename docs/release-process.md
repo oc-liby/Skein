@@ -81,7 +81,7 @@ $env:VELA_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 5. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`；
 6. 生成便携 zip 与 `dist/windows/SHA256SUMS.txt`。
 
-Windows 原生已实际执行并验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell（`portable-pty`/ConPTY，3 项端到端测试）与 140 项可运行 Rust/32 项前端测试（见 `docs/operations/windows-acceptance.md`）。仍未在 Windows 实机验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人以管理员身份运行后回填）、WebView2 引导器真实下载安装（本机已预装 WebView2）与 Authenticode 验签（无签名证书）。
+Windows 原生已实际执行并验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell（`portable-pty`/ConPTY，3 项端到端测试）、SFTP 目录列表契约/前端目录浏览与目标侧代理引擎/服务绑定契约，以及本轮 150 项可运行 Rust / 40 项前端测试（见 `docs/operations/windows-acceptance.md`）；WSL Kali Linux（root）补充验证了真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理。仍未在 Windows 实机验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人以管理员身份运行后回填）、WebView2 引导器真实下载安装（本机已预装 WebView2）、真实 Wintun 跨机代理路径以及 Authenticode 验签（无签名证书）。
 
 ## 5. macOS 打包
 

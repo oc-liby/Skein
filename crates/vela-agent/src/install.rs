@@ -5,7 +5,7 @@
 use serde_json::json;
 use vela_types::{
     AgentConfig, DirectMode, NodeInstallCommandParams, NodeInstallCommandResult, ServerEndpoints,
-    VelaError, VelaResult,
+    VelaError, VelaResult, validate_service_proxies,
 };
 
 pub fn render_install_command(
@@ -13,6 +13,7 @@ pub fn render_install_command(
     ca_pem: &str,
     service_mode: &str,
 ) -> VelaResult<NodeInstallCommandResult> {
+    validate_service_proxies(&params.service_proxies)?;
     let platform = params
         .platform
         .clone()
@@ -56,6 +57,7 @@ pub fn render_install_command(
                 "ca_file": format!("{cfg_dir}/ca.crt"),
                 "capabilities": ["ipv4", "quic", "udp", "tcp-fallback", "tun", "hole-punch"],
                 "direct_mode": DirectMode::Auto,
+                "service_proxies": params.service_proxies,
             });
             let config_text = serde_json::to_string_pretty(&config_json).unwrap_or_default();
             if service_mode == "user" {
@@ -99,6 +101,7 @@ pub fn render_install_command(
                 "ca_file": "/usr/local/etc/vela-agent/ca.crt",
                 "capabilities": ["ipv4", "quic", "udp", "tcp-fallback", "tun", "hole-punch"],
                 "direct_mode": DirectMode::Auto,
+                "service_proxies": params.service_proxies,
             });
             let config_text = serde_json::to_string_pretty(&config_json).unwrap_or_default();
             let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>com.vela.agent</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>/usr/local/bin/vela-agent</string>\n    <string>run</string>\n    <string>--config</string>\n    <string>/usr/local/etc/vela-agent/config.json</string>\n  </array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>StandardErrorPath</key><string>/usr/local/var/log/vela-agent.err.log</string>\n</dict>\n</plist>\n".to_owned();
@@ -128,6 +131,7 @@ pub fn render_install_command(
                 "ca_file": "C:\\ProgramData\\Vela\\Agent\\ca.crt",
                 "capabilities": ["ipv4", "quic", "udp", "tcp-fallback", "tun", "hole-punch"],
                 "direct_mode": DirectMode::Auto,
+                "service_proxies": params.service_proxies,
             });
             let config_text = serde_json::to_string_pretty(&config_json).unwrap_or_default();
             let service_unit = format!(
@@ -176,6 +180,7 @@ pub fn agent_config_from_params(
         interface_name: None,
         listen_port: None,
         direct_mode,
+        service_proxies: params.service_proxies.clone(),
     }
 }
 

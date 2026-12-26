@@ -4,7 +4,7 @@ use serde_json::Value;
 use vela_types::{
     DeleteResult, ErrorCode, EventEnvelope, ForwardId, ForwardProtocol, ForwardSpec,
     ForwardStateEvent, ForwardStatus, NetworkId, NodeId, RequestId, ServiceId, ServiceSpec,
-    TargetPolicy, VelaError, VelaResult, events::topics,
+    ServiceTargetBinding, TargetPolicy, VelaError, VelaResult, events::topics,
 };
 
 use crate::sqlite::{
@@ -13,7 +13,8 @@ use crate::sqlite::{
 
 const SERVICE_SELECT: &str = "
     SELECT id, network_id, name, node_id, protocol, remote_virtual_ip,
-           remote_port, policy_json, revision, created_at, updated_at
+           remote_port, policy_json, revision, created_at, updated_at,
+           target_binding_json
     FROM services
 ";
 
@@ -21,7 +22,8 @@ const FORWARD_SELECT: &str = "
     SELECT id, name, service_id, network_id, node_id, protocol, bind_address,
            local_port, remote_virtual_ip, remote_port, enabled, status,
            max_connections, idle_timeout_ms, allow_non_loopback,
-           last_error_json, revision, created_at, updated_at
+           last_error_json, revision, created_at, updated_at,
+           target_binding_json
     FROM forwards
 ";
 
@@ -46,6 +48,9 @@ fn decode_service_row(row: &Row<'_>) -> VelaResult<ServiceSpec> {
     let policy_raw: String = row.get(7).map_err(|error| row_error("service", error))?;
     let policy: TargetPolicy = serde_json::from_str(&policy_raw)
         .map_err(|error| VelaError::internal(format!("corrupt service policy: {error}")))?;
+    let binding_raw: String = row.get(11).map_err(|error| row_error("service", error))?;
+    let target_binding: ServiceTargetBinding = serde_json::from_str(&binding_raw)
+        .map_err(|error| VelaError::internal(format!("corrupt service target binding: {error}")))?;
     let created_raw: String = row.get(9).map_err(|error| row_error("service", error))?;
     let updated_raw: String = row.get(10).map_err(|error| row_error("service", error))?;
     Ok(ServiceSpec {
@@ -60,6 +65,7 @@ fn decode_service_row(row: &Row<'_>) -> VelaResult<ServiceSpec> {
             .map_err(|error| row_error("service", error))?
             .clamp(0, i64::from(u16::MAX)) as u16,
         policy,
+        target_binding,
         revision: row
             .get::<_, i64>(8)
             .map_err(|error| row_error("service", error))?
@@ -101,6 +107,9 @@ fn decode_forward_row(row: &Row<'_>) -> VelaResult<ForwardSpec> {
         .transpose()?;
     let created_raw: String = row.get(17).map_err(|error| row_error("forward", error))?;
     let updated_raw: String = row.get(18).map_err(|error| row_error("forward", error))?;
+    let binding_raw: String = row.get(19).map_err(|error| row_error("forward", error))?;
+    let target_binding: ServiceTargetBinding = serde_json::from_str(&binding_raw)
+        .map_err(|error| VelaError::internal(format!("corrupt forward target binding: {error}")))?;
     Ok(ForwardSpec {
         id,
         name: row.get(1).map_err(|error| row_error("forward", error))?,
@@ -118,6 +127,7 @@ fn decode_forward_row(row: &Row<'_>) -> VelaResult<ForwardSpec> {
             .get::<_, i64>(9)
             .map_err(|error| row_error("forward", error))?
             .clamp(0, i64::from(u16::MAX)) as u16,
+        target_binding,
         enabled: row
             .get::<_, i64>(10)
             .map_err(|error| row_error("forward", error))?
@@ -277,12 +287,14 @@ impl SqliteStore {
             .map_err(|error| VelaError::internal(format!("begin service create: {error}")))?;
         let policy_json = serde_json::to_string(&spec.policy)
             .map_err(|error| VelaError::internal(format!("serialize service policy: {error}")))?;
+        let target_binding_json = serde_json::to_string(&spec.target_binding)
+            .map_err(|error| VelaError::internal(format!("serialize target binding: {error}")))?;
         transaction
             .execute(
                 "INSERT INTO services
                     (id, network_id, name, node_id, protocol, remote_virtual_ip,
-                     remote_port, policy_json, revision, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)",
+                     remote_port, policy_json, target_binding_json, revision, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10)",
                 params![
                     spec.id.as_str(),
                     spec.network_id.as_str(),
@@ -292,6 +304,7 @@ impl SqliteStore {
                     spec.remote_virtual_ip,
                     spec.remote_port,
                     policy_json,
+                    target_binding_json,
                     format_timestamp(spec.created_at),
                 ],
             )
@@ -333,14 +346,16 @@ impl SqliteStore {
             .map_err(|error| VelaError::internal(format!("begin service update: {error}")))?;
         let policy_json = serde_json::to_string(&spec.policy)
             .map_err(|error| VelaError::internal(format!("serialize service policy: {error}")))?;
+        let target_binding_json = serde_json::to_string(&spec.target_binding)
+            .map_err(|error| VelaError::internal(format!("serialize target binding: {error}")))?;
         let now = Utc::now();
         let changed = transaction
             .execute(
                 "UPDATE services SET
                     name = ?1, node_id = ?2, protocol = ?3,
                     remote_virtual_ip = ?4, remote_port = ?5, policy_json = ?6,
-                    revision = revision + 1, updated_at = ?7
-                 WHERE id = ?8 AND revision = ?9",
+                    target_binding_json = ?7, revision = revision + 1, updated_at = ?8
+                 WHERE id = ?9 AND revision = ?10",
                 params![
                     spec.name,
                     spec.node_id.as_str(),
@@ -348,6 +363,7 @@ impl SqliteStore {
                     spec.remote_virtual_ip,
                     spec.remote_port,
                     policy_json,
+                    target_binding_json,
                     format_timestamp(now),
                     spec.id.as_str(),
                     expected_revision as i64,
@@ -564,15 +580,17 @@ impl SqliteStore {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| VelaError::internal(format!("serialize forward error: {error}")))?;
+        let target_binding_json = serde_json::to_string(&spec.target_binding)
+            .map_err(|error| VelaError::internal(format!("serialize target binding: {error}")))?;
         transaction
             .execute(
                 "INSERT INTO forwards
                     (id, name, service_id, network_id, node_id, protocol, bind_address,
-                     local_port, remote_virtual_ip, remote_port, enabled, status,
+                     local_port, remote_virtual_ip, remote_port, target_binding_json, enabled, status,
                      max_connections, idle_timeout_ms, allow_non_loopback,
                      last_error_json, revision, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                         ?13, ?14, ?15, ?16, 1, ?17, ?17)",
+                         ?13, ?14, ?15, ?16, ?17, 1, ?18, ?18)",
                 params![
                     spec.id.as_str(),
                     spec.name,
@@ -584,6 +602,7 @@ impl SqliteStore {
                     spec.local_port,
                     spec.remote_virtual_ip,
                     spec.remote_port,
+                    target_binding_json,
                     i64::from(spec.enabled),
                     spec.status.as_str(),
                     spec.max_connections,
@@ -640,17 +659,19 @@ impl SqliteStore {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| VelaError::internal(format!("serialize forward error: {error}")))?;
+        let target_binding_json = serde_json::to_string(&spec.target_binding)
+            .map_err(|error| VelaError::internal(format!("serialize target binding: {error}")))?;
         let now = Utc::now();
         let changed = transaction
             .execute(
                 "UPDATE forwards SET
                     name = ?1, service_id = ?2, network_id = ?3, node_id = ?4,
                     protocol = ?5, bind_address = ?6, local_port = ?7,
-                    remote_virtual_ip = ?8, remote_port = ?9, enabled = ?10,
-                    status = ?11, max_connections = ?12, idle_timeout_ms = ?13,
-                    allow_non_loopback = ?14, last_error_json = ?15,
-                    revision = revision + 1, updated_at = ?16
-                 WHERE id = ?17 AND revision = ?18",
+                    remote_virtual_ip = ?8, remote_port = ?9, target_binding_json = ?10,
+                    enabled = ?11, status = ?12, max_connections = ?13,
+                    idle_timeout_ms = ?14, allow_non_loopback = ?15,
+                    last_error_json = ?16, revision = revision + 1, updated_at = ?17
+                 WHERE id = ?18 AND revision = ?19",
                 params![
                     spec.name,
                     spec.service_id.as_str(),
@@ -661,6 +682,7 @@ impl SqliteStore {
                     spec.local_port,
                     spec.remote_virtual_ip,
                     spec.remote_port,
+                    target_binding_json,
                     i64::from(spec.enabled),
                     spec.status.as_str(),
                     spec.max_connections,

@@ -253,6 +253,7 @@ async fn start_drill_node(
         interface_name: None,
         listen_port: None,
         direct_mode,
+        service_proxies: Vec::new(),
     };
     let token = cluster.token_for(name);
     let (packets_tx, mut packets_rx) = mpsc::unbounded_channel::<(NodeId, Vec<u8>)>();

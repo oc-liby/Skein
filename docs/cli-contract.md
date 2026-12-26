@@ -318,6 +318,8 @@ vela exec (--host <HOST_ID> | --session <SESSION_ID>) \
 ### 2.11 SFTP 文件传输
 
 ```bash
+vela sftp ls (--host <HOST_ID> | --session <SESSION_ID>) [REMOTE_PATH] \
+             [--max-entries N] [--list-timeout-ms MS]
 vela sftp put (--host <HOST_ID> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
               [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
@@ -326,6 +328,9 @@ vela sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_P
               [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
 ```
 
+- `sftp ls`（别名 `list`/`readdir`）是同步只读 RPC `sftp.list`：默认路径为登录主目录（`.`），返回服务端 `realpath` 规范化后的绝对 `path`、结构化 `entries`（`name`、`type=file|directory|symlink|other`、`path`、`size?`、`permissions?`、`permissions_text?`、`mtime?`、`uid?`、`gid?`）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`。条目按“目录优先、名称大小写不敏感升序”稳定排序，并过滤 `.`/`..`。
+- `sftp ls` 目标规则与 put/get 相同（`--host` 或 `--session` 之一；本机 shell 会话返回 `invalid_request`）；默认上限 500、最大 5000；`--list-timeout-ms` 控制本次列目录总超时（100–300000 ms，默认 15000 ms；与全局 IPC `--timeout-ms` 分开，显式设置时 CLI 自动为本地 IPC 调用额外留 5 秒宽限）。超限返回 `truncated=true` 且保留精确 `total_entries`；目录不存在映射 `not_found`、非目录/权限/协议错误分别映射既有错误码，超时映射 `timeout`。成功、dry-run 与失败均写入 `sftp.list` 审计（`resource_id` 为目标主机/会话，details 含路径、返回条数、是否截断与上限，不含文件内容）。
+- `sftp ls --dry-run` 只校验目标、路径、上限与超时并返回 `SftpListPreview`（含 `dry_run=true`），不连接远端；`--json` 直接输出结构化响应。
 - 目标必须是 `--host` 或 `--session` 之一；`--host` 新建独立 SSH 连接并打开 SFTP 子系统；`--session` 复用已有 SSH 会话连接，不影响 PTY shell。目标会话必须处于 `connected`；本机 shell 会话（`kind=local`）返回 `invalid_request`。
 - 传输是流式分块的，不使用单个 IPC 大帧：`--chunk-bytes` 4096–4194304（默认读取设置 `transfer.chunk_size_bytes`，初始 32768）；`--max-bytes` 1–68719476736（默认读取 `transfer.max_file_bytes`，初始 536870912）；`--rate-limit-bps` 1024–10737418240。
 - `--verify size|sha256`：默认读取 `transfer.verify_mode`（初始 `size`）。`size` 校验目标字节数；`sha256` 在传输期间计算 SHA-256 并在完成后重新读取目标文件比对，任何不一致返回 `integrity_mismatch`。
@@ -434,8 +439,8 @@ vela vip list
 - `network token create`：daemon 通过自部署服务器的 Admin mTLS 端点创建一次性短期令牌，返回 `NetworkTokenCreateResult { token_id, token, network_id, tenant_id, expires_at, max_uses }`。`token` 只在本次响应出现，不写 daemon 数据库/审计/日志；该方法不能出现在 `batch` 中（`invalid_request`）。`--token` 参数会进入 argv，调用方应优先使用 `--token-file` 或 `--token-stdin`。
 - `node list`：返回 `NetworkNodeList`（本地节点 + 已知对端）；离线时仍返回已入网节点的本地快照。`vip list` 返回 `VirtualIpList`。
 - `node enroll`：在本地完成一次性入网（不启动数据面），材料写入 `<data_dir>/network/`（`node.key` 0600、`node.crt`、`ca.crt`、`enrolled.json`）；支持 `--failover-coordination-url` 与 `--dry-run`。入网遇到排水/灰度 `unavailable` 时自动尝试下一个端点且不浪费一次性令牌。
-- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接上传 `vela-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动。配置可携带 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 持久化到自身配置用于后续故障切换。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
-- `node install-command`：同步生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令（`NodeInstallCommandResult`）；服务单元与配置不含令牌，安装命令文本含一次性短期令牌，应按秘密处理。支持 `--dry-run`，不接受幂等键。
+- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接上传 `vela-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动。配置可携带 `--failover-coordination-url` / `--failover-relay-url`，以及可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>`（也接受 `=127.0.0.1:<PORT>`），由 Agent 持久化为目标侧显式白名单；白名单非空且启用 TUN 时 Agent 自动声明 `service-proxy` 能力。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
+- `node install-command`：同步生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令（`NodeInstallCommandResult`）；同一 `--service-proxy` 参数会写入生成的 `config.json` 的 `service_proxies` 白名单。服务单元与配置不含令牌，安装命令文本含一次性短期令牌，应按秘密处理。支持 `--dry-run`，不接受幂等键。
 - `node revoke`：daemon 经 Admin mTLS 吊销节点，返回 `NodeRevokeResult { node_id, revoked, revoked_at }`；支持 `--dry-run` 与 `--idempotency-key`。
 - 令牌解析顺序：`--token` > `--token-file` > `--token-stdin`；独立 `vela-agent` 额外支持环境变量 `VELA_ENROLL_TOKEN`。令牌是一次性且短期的，注册成功后即失效；daemon 不保存令牌明文，操作/幂等缓存仅保存请求指纹与响应。
 
@@ -447,11 +452,13 @@ vela service get <SERVICE_ID>
 vela service create [--file <PATH|->] \
   --network-id <NET_ID> --name <NAME> --node-id <NODE_ID> \
   --protocol tcp|udp --remote-virtual-ip <IP> --remote-port <PORT> \
+  [--loopback-port <TARGET_127_0_0_1_PORT>] \
   [--allowed-cidr <CIDR>]... [--denied-cidr <CIDR>]... \
   [--allowed-port <PORT>]... [--denied-port <PORT>]...
 vela service update <SERVICE_ID> [--file <PATH|->] \
   [--name <NAME>] [--node-id <NODE_ID>] [--protocol tcp|udp] \
   [--remote-virtual-ip <IP>] [--remote-port <PORT>] \
+  [--loopback-port <TARGET_127_0_0_1_PORT> | --virtual-ip-target] \
   [--allowed-cidr <CIDR>]... [--denied-cidr <CIDR>]... \
   [--allowed-port <PORT>]... [--denied-port <PORT>]... \
   [--revision N]
@@ -474,9 +481,10 @@ vela forward status [FORWARD_ID]
 ```
 
 - 命名空间严格分离：`service` 定义目标（`svc_`，`network_id`、`node_id`、协议、目标虚拟 IP/端口与 `TargetPolicy`）；`forward` 定义本机监听（`fwd_`，`service_id`、`bind_address`、`local_port`、`enabled`、`status`、`max_connections`、`idle_timeout_ms`、`allow_non_loopback`、`revision`）。`forward` 创建/更新时复制 service 的目标快照，之后 service 修改不影响已存在 forward；仍被引用时删除 service 返回 `conflict`（`details.reason=service_in_use`、`details.references` 列出 forward ID）。
+- 目标绑定 `target_binding` 默认 `{"mode":"virtual_ip"}`（目标服务监听 VIP 或受控 `0.0.0.0`）；`--loopback-port <PORT>` 设置 `{"mode":"loopback_proxy","loopback_port":<PORT>}`，表示目标服务只监听目标机 `127.0.0.1:<PORT>`，由目标 Agent 在 `<VIP>:<remote-port>` 显式代理并转发；`--virtual-ip-target` 切回默认模式。`ForwardSpec` 同步保存 `target_binding` 快照；`forward start` 对 `loopback_proxy` 额外要求目标节点声明 `service-proxy` 能力，否则返回 `unavailable`（`details.reason=target_service_proxy_unavailable`）。数据面仍连接 VIP，不新增网卡、路由、打洞或中继。
 - `service create/update` 完整校验目标：`remote_virtual_ip` 必须是虚拟网段内 IPv4，与 `node_id` 当前虚拟 IP 一致且不能是本地节点；`TargetPolicy.allowed_cidrs` 为空表示默认仅虚拟网段，`denied_*` 优先于 `allowed_*`。地址或端口被策略拒绝返回 `permission_denied`（退出码 4），`details.reason` 为 `target_address_denied`、`target_address_not_allowed`、`target_port_denied`、`target_port_not_allowed` 或 `target_outside_virtual_network`。名称在 network 内大小写不敏感唯一（`conflict`）。
 - `forward create` 仅创建并持久化停止态配置，不自动启动；默认 `bind_address=127.0.0.1`。`--bind-address` 为非回环地址时必须同时传 `--allow-non-loopback`，否则返回 `validation_failed`（`details.reason=non_loopback_bind_requires_confirmation`）；显式允许的绑定会写入审计。创建时先检查 SQLite 配置冲突（`details.reason=local_port_conflict`、`existing_forward_id`），再检查 OS 端口占用（`details.reason=local_port_in_use`），均返回 `conflict`（退出码 5）。
-- `forward start` 仅在网络已连接、本地虚拟网卡存在且虚拟网段路由已安装、目标节点在线且声明 `tun` 能力、目标虚拟 IP 匹配、peer 路径为 `direct` 或 `relayed` 时绑定监听并进入 `active`；否则返回 `unavailable`（`details.reason=network_not_connected|virtual_interface_unavailable|target_peer_offline|target_tun_unavailable|peer_path_connecting` 等）且保持 `stopped`。`forward stop` 释放本地端口并设置 `enabled=false`；start/stop 不推进配置 `revision`。
+- `forward start` 仅在网络已连接、本地虚拟网卡存在且虚拟网段路由已安装、目标节点在线且声明 `tun` 能力（`loopback_proxy` 还须声明 `service-proxy`）、目标虚拟 IP 匹配、peer 路径为 `direct` 或 `relayed` 时绑定监听并进入 `active`；否则返回 `unavailable`（`details.reason=network_not_connected|virtual_interface_unavailable|target_peer_offline|target_tun_unavailable|target_service_proxy_unavailable|peer_path_connecting` 等）且保持 `stopped`。`forward stop` 释放本地端口并设置 `enabled=false`；start/stop 不推进配置 `revision`。
 - `forward update` 支持修改名称、所属 service、监听地址/端口、并发/空闲限制与回环确认；运行中更新会原子重启本地监听，新配置绑定失败时恢复旧监听并返回错误，数据库保持旧定义。`--revision` 缺省时 CLI 自动读取当前 revision；并发修改返回 `conflict`（含 `current_revision`）。
 - `forward list` 返回 `ForwardList { items: ForwardView[] }`；`forward get` 返回 `ForwardView`；`forward status [ID]` 返回 `ForwardStatusSnapshot { id?, items, seq, updated_at }`，`seq` 与 `event_log` 对齐。`ForwardView` 在 `ForwardSpec` 字段基础上展开 `stats`（`connections_active/total/rejected`、`bytes_sent/received`、`datagrams_sent/received`、`last_connect_latency_ms?`、`last_error?`）与 `peer_path?`。
 - 状态机与自动恢复：`stopped`/`starting`/`active`/`degraded`/`failed`。对端离线或路径不可达时 `active -> degraded` 并关闭监听；网络断开/虚拟网卡不可用/启动失败进入 `failed` 并关闭监听。`enabled=true` 的转发在路径或网络恢复后自动重新绑定；direct↔relay 切换保留监听、不要求重建，已有 TCP 连接依赖内核重传继续（若中断超过 TCP 超时需客户端重连）。

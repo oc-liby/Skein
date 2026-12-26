@@ -134,7 +134,7 @@ Node                                     Coordinator
 ```
 
 - `protocol_min/max` 与 IPC 相同采用区间交集，选择最高公共版本；当前 Agent 协议范围 `[1, 1]`。
-- `capabilities` 允许值：`ipv4`、`ipv6`、`quic`、`udp`、`tcp-fallback`、`tun`、`port-forward`、`hole-punch`；当前取客户端能力与服务器已知能力的交集，未知可选能力忽略。
+- `capabilities` 允许值：`ipv4`、`ipv6`、`quic`、`udp`、`tcp-fallback`、`tun`、`port-forward`、`service-proxy`、`hole-punch`；当前取客户端能力与服务器已知能力的交集，未知可选能力忽略。`service-proxy` 表示该节点启用了显式 `service_proxies` 白名单并可在自身 VIP 上代理 `127.0.0.1` TCP/UDP 服务。
 - `PendingRelay`（未过期票据）随 `hello`/`peer.sync`/`heartbeat` 返回，支持节点断线后的租约/路径恢复。
 - 协议消息统一封装 `ProtocolEnvelope`：
 
@@ -298,7 +298,7 @@ vela-server --json cert rotate --config /var/lib/vela-server/server.json --kind 
 `AgentConfig`（`vela-types::network`）字段：
 
 - `server.coordination_url`（必填）、`server.relay_url`（可选）、`server.failover_coordination_urls[]`（可选）与 `server.failover_relay_urls[]`（可选）：完全由用户填写；客户端无内置默认服务器。Agent 运行期还会从 `hello`/`peer.sync`/`heartbeat`/`server.draining` 学习其他健康协调端点与中继目录；
-- `network_id`、`node_name`、可选 `data_dir`、`capabilities[]`、`ca_file`、`interface_name`、`listen_port`、`direct_mode`（`auto`/`relay_only`）。
+- `network_id`、`node_name`、可选 `data_dir`、`capabilities[]`、`ca_file`、`interface_name`、`listen_port`、`direct_mode`（`auto`/`relay_only`）、可选 `service_proxies[]`（每项 `{protocol: "tcp"|"udp", virtual_port, loopback_port, enabled?}`，仅允许把目标机 `127.0.0.1:<loopback_port>` 经 `<VIP>:<virtual_port>` 暴露，最多 32 项且协议+VIP 端口唯一）。
 
 `vela-agent` 子命令：
 
@@ -307,7 +307,7 @@ vela-server --json cert rotate --config /var/lib/vela-server/server.json --kind 
 - `example-config`：显式示例占位，不包含内置服务器；
 - `enroll --config <file> [--token | --token-file <path> | --token-stdin] [--ca-file] [--data-dir] [--no-tun]`：生成/载入 Ed25519 密钥、提交一次性令牌完成注册并写入证书；
 - `run --config <file> [--token...] [--ca-file] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port]`：入网并运行节点数据面；未注册时可携带令牌首次自动 enroll；
-- `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary vela-agent] [--service-mode system|user]`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令。
+- `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary vela-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`vela-agent run` 也支持同名参数覆盖。
 
 M5 故障切换行为：
 

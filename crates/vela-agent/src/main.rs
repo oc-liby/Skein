@@ -13,7 +13,8 @@ use vela_agent::{
 };
 use vela_network::protocol::ClientRuntimeConfig;
 use vela_types::{
-    DirectMode, NetworkId, NodeInstallCommandParams, VelaError, VelaResult, version::VERSION,
+    DirectMode, LoopbackServiceProxy, NetworkId, NodeInstallCommandParams, VelaError, VelaResult,
+    version::VERSION,
 };
 
 #[derive(Debug, Parser)]
@@ -92,6 +93,9 @@ struct RunArgs {
     interface_name: Option<String>,
     #[arg(long)]
     listen_port: Option<u16>,
+    /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    service_proxies: Vec<String>,
 }
 
 #[derive(Debug, Parser)]
@@ -118,6 +122,9 @@ struct InstallArgs {
     platform: Option<String>,
     #[arg(long, default_value = "system")]
     service_mode: String,
+    /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    service_proxies: Vec<String>,
 }
 
 fn main() {
@@ -152,6 +159,7 @@ fn run(args: Args) -> i32 {
                             "server": config.server,
                             "capabilities": config.capabilities,
                             "direct_mode": config.direct_mode,
+                            "service_proxies": config.service_proxies,
                         }))
                         .unwrap()
                     );
@@ -200,6 +208,17 @@ fn run(args: Args) -> i32 {
                         snapshot.server.coordination_url,
                         snapshot.server.relay_url.as_deref().unwrap_or("(none)")
                     );
+                    if !snapshot.service_proxies.is_empty() {
+                        println!(
+                            "Loopback service proxies: {}",
+                            snapshot
+                                .service_proxies
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                    }
                     match &enrolled {
                         Some(enrolled) => {
                             println!("Enrolled: true");
@@ -326,6 +345,7 @@ fn effective_config(
     relay_only: bool,
     interface_name: Option<String>,
     listen_port: Option<u16>,
+    service_proxies: &[String],
 ) -> VelaResult<vela_types::AgentConfig> {
     if let Some(data_dir) = data_dir {
         config.data_dir = Some(data_dir.display().to_string());
@@ -339,6 +359,12 @@ fn effective_config(
     if let Some(listen_port) = listen_port {
         config.listen_port = Some(listen_port);
     }
+    if !service_proxies.is_empty() {
+        config.service_proxies = service_proxies
+            .iter()
+            .map(|raw| LoopbackServiceProxy::parse(raw))
+            .collect::<VelaResult<Vec<_>>>()?;
+    }
     validate_agent_config(&config)?;
     Ok(config)
 }
@@ -347,7 +373,7 @@ fn run_enroll(args: EnrollArgs) -> VelaResult<EnrolledState> {
     let config = load_config(&args.config)?;
     let ca_pem = resolve_ca_file(args.ca_file, &config)?;
     let token = resolve_token(args.token, args.token_file, args.token_stdin)?;
-    let config = effective_config(config, args.data_dir, false, None, None)?;
+    let config = effective_config(config, args.data_dir, false, None, None, &[])?;
     let data_dir = config
         .data_dir
         .as_deref()
@@ -404,6 +430,7 @@ fn run_agent(args: RunArgs, json_output: bool) -> i32 {
         args.relay_only,
         args.interface_name.clone(),
         args.listen_port,
+        &args.service_proxies,
     ) {
         Ok(config) => config,
         Err(error) => return emit_error(json_output, error),
@@ -460,6 +487,7 @@ fn run_agent(args: RunArgs, json_output: bool) -> i32 {
                     "virtual_ip": connected.local_node.as_ref().and_then(|node| node.virtual_ip.clone()),
                     "network_id": connected.network_id,
                     "virtual_interface": connected.virtual_interface,
+                    "service_proxies": node.proxy_status(),
                     "coordination_url": connected.server.as_ref().map(|server| server.coordination_url.clone()),
                 })
             );
@@ -482,6 +510,15 @@ fn run_agent(args: RunArgs, json_output: bool) -> i32 {
                     .map(|server| server.coordination_url.as_str())
                     .unwrap_or("-")
             );
+            for proxy in node.proxy_status() {
+                println!(
+                    "Service proxy: {} {} -> 127.0.0.1:{} ({:?})",
+                    proxy.protocol.as_str(),
+                    proxy.bind_address,
+                    proxy.loopback_port,
+                    proxy.state
+                );
+            }
         }
         let _ = std::io::Write::flush(&mut std::io::stdout());
         wait_for_signal().await;
@@ -507,6 +544,15 @@ async fn wait_for_signal() {
 }
 
 fn run_install_command(args: InstallArgs, json_output: bool) -> i32 {
+    let service_proxies = match args
+        .service_proxies
+        .iter()
+        .map(|raw| LoopbackServiceProxy::parse(raw))
+        .collect::<VelaResult<Vec<_>>>()
+    {
+        Ok(proxies) => proxies,
+        Err(error) => return emit_error(json_output, error),
+    };
     let ca_pem = match std::fs::read_to_string(&args.ca_file) {
         Ok(pem) => pem,
         Err(error) => {
@@ -530,6 +576,7 @@ fn run_install_command(args: InstallArgs, json_output: bool) -> i32 {
         platform: args.platform,
         agent_binary_path: Some(args.agent_binary),
         ca_file: Some(args.ca_file.display().to_string()),
+        service_proxies,
     };
     match render_install_command(&params, &ca_pem, &args.service_mode) {
         Ok(result) => {
