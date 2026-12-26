@@ -6,7 +6,7 @@
 - **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
 - **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
 
-> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 161 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约与 45 项前端测试）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 171 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约、凭据轮换与迁移、CA 自动双信任切换、更新器逻辑与 48 项前端测试）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
 
 ## 1. 产品定位
 
@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
 | 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；托盘菜单点击与 macOS 待原生验收 |
-| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（当前基线 161 项可运行 Rust + 45 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（当前基线 171 项可运行 Rust + 48 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
 | 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 

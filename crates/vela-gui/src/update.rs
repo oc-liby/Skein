@@ -1484,6 +1484,8 @@ fn hash_file(path: &Path) -> VelaResult<DownloadDigest> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8], private: bool) -> VelaResult<()> {
+    #[cfg(not(unix))]
+    let _ = private;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
             VelaError::unavailable(format!(
