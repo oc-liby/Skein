@@ -400,6 +400,11 @@ pub struct NetworkStatus {
     /// local node) for `node list` / GUI node tables.
     #[serde(default)]
     pub nodes: Vec<NodeState>,
+    /// Runtime snapshots of target-side loopback proxies owned by the embedded
+    /// node runtime. Standalone Agent events are not forwarded through this
+    /// snapshot until a control channel is added.
+    #[serde(default)]
+    pub service_proxies: Vec<LoopbackProxyStatus>,
     pub summary: NetworkSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<VelaError>,
@@ -425,6 +430,7 @@ impl Default for NetworkStatus {
             virtual_interface: VirtualInterfaceState::default(),
             peers: Vec::new(),
             nodes: Vec::new(),
+            service_proxies: Vec::new(),
             summary: NetworkSummary::default(),
             last_error: None,
             connected_at: None,
@@ -1067,6 +1073,10 @@ pub struct NetworkConnectParams {
     /// Whether to restore this connection automatically when the daemon starts.
     #[serde(default)]
     pub auto_connect: bool,
+    /// Explicit target-side loopback proxy allowlist for the embedded node.
+    /// Enabled entries require `enable_tun=true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

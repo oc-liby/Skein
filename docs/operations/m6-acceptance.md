@@ -80,8 +80,8 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 ## 6. 备份、更新与发布脚本验收
 
-- `backup-data.py`：合成数据目录（SQLite v7 + vault + network + `run/token` + `node.lock`）→ backup → inspect → restore：
-  - `vela.db` 内容与 `user_version=7` 保留；
+- `backup-data.py`：合成数据目录（SQLite v9 + vault + network + `run/token` + `node.lock`）→ backup → inspect → restore：
+  - `vela.db` 内容与 `user_version=9` 保留；
   - `vault/` 文件哈希一致；
   - `run/ipc.token` 与 `node.lock` 未进入归档；
   - 恢复后无运行态文件污染；`inspect` 校验哈希与 SQLite integrity。

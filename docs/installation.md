@@ -227,7 +227,7 @@ rm -rf "$HOME/Library/Application Support/dev.Vela.Vela"
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
 2. 停止 daemon（`systemctl --user stop vela-daemon` 或托盘退出/系统服务停止）；
 3. 安装新包（deb/MSI/NSIS/dmg/pkg 或替换二进制）；
-4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v8）。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
+4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v9）。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `vela --json health`、`vela --json version` 与事件序号。
 
 安装包升级不会自动迁移 OS Keychain 主密钥或外部服务器；跨机迁移请按 `docs/backup-restore.md` 处理。

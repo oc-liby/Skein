@@ -42,6 +42,7 @@ import {
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
 import { parseServiceProxies } from "../utils/serviceProxy";
+import { sortServiceProxyStatuses } from "../utils/serviceProxyState";
 
 type DeployTab = "token" | "install" | "deploy";
 
@@ -57,6 +58,7 @@ interface ConnectForm {
   direct_mode: DirectMode;
   enable_tun: boolean;
   auto_connect: boolean;
+  service_proxies: string;
 }
 
 interface TokenForm {
@@ -110,6 +112,7 @@ const EMPTY_CONNECT: ConnectForm = {
   direct_mode: "auto",
   enable_tun: true,
   auto_connect: false,
+  service_proxies: "",
 };
 
 const EMPTY_TOKEN: TokenForm = {
@@ -170,6 +173,21 @@ function runtimeTone(runtime?: string | null) {
   return statusTone(runtime ?? "disconnected");
 }
 
+function proxyStateTone(
+  state: string,
+): "success" | "info" | "warning" | "danger" | "neutral" {
+  switch (state) {
+    case "listening":
+      return "success";
+    case "starting":
+      return "warning";
+    case "failed":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
 function parseServiceProxiesOrThrow(input: string, message: string) {
   try {
     return parseServiceProxies(input);
@@ -183,6 +201,7 @@ export function NetworkPage() {
   const {
     bridgeStatus,
     networkStatus,
+    serviceProxies,
     hosts,
     eventFeed,
     refreshNetwork,
@@ -231,6 +250,10 @@ export function NetworkPage() {
         .slice(0, 20),
     [eventFeed],
   );
+  const proxyStatuses = useMemo(
+    () => sortServiceProxyStatuses(serviceProxies),
+    [serviceProxies],
+  );
 
   const connected = networkStatus?.runtime === "connected";
   const iface = networkStatus?.virtual_interface;
@@ -244,6 +267,10 @@ export function NetworkPage() {
       const listenPort = connectForm.listen_port.trim()
         ? Number(connectForm.listen_port)
         : null;
+      const serviceProxyList = parseServiceProxiesOrThrow(
+        connectForm.service_proxies,
+        t("network.serviceProxyInvalid"),
+      );
       const params: NetworkConnectParams = {
         network_id: connectForm.network_id.trim() || networkStatus?.network_id || "",
         node_name: connectForm.node_name.trim(),
@@ -262,6 +289,7 @@ export function NetworkPage() {
         direct_mode: connectForm.direct_mode,
         enable_tun: connectForm.enable_tun,
         auto_connect: connectForm.auto_connect,
+        service_proxies: serviceProxyList,
       };
       const outcome = await daemonApi.networkConnect(params, {
         idempotency_key: newIdempotencyKey("gui-network-connect"),
@@ -876,6 +904,24 @@ export function NetworkPage() {
                         }
                       />
                     </Field>
+                    <Field
+                      label={t("network.serviceProxies")}
+                      hint={t("network.serviceProxiesHint")}
+                      className="span-2"
+                    >
+                      <textarea
+                        className="textarea mono"
+                        rows={2}
+                        value={connectForm.service_proxies}
+                        placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                        onChange={(event) =>
+                          setConnectForm((current) => ({
+                            ...current,
+                            service_proxies: event.target.value,
+                          }))
+                        }
+                      />
+                    </Field>
                     <div className="span-3 checkbox-row">
                       <label className="checkbox-row">
                         <input
@@ -921,6 +967,98 @@ export function NetworkPage() {
               </div>
             </section>
           ) : null}
+
+          <section className="card" style={{ marginTop: 14 }}>
+            <div className="card-header">
+              <div>
+                <h3>{t("forward.proxyTitle")}</h3>
+                <p>{t("forward.proxyDesc")}</p>
+              </div>
+              <StatusBadge tone="teal">{proxyStatuses.length}</StatusBadge>
+            </div>
+            {proxyStatuses.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<ServerCog size={20} />}
+                title={t("forward.noProxyStatus")}
+                description={t("forward.noProxyStatusDesc")}
+              />
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{t("forward.proxyEndpoint")}</th>
+                      <th>{t("common.status")}</th>
+                      <th>{t("forward.proxyBinding")}</th>
+                      <th>{t("forward.proxyLoopback")}</th>
+                      <th>{t("forward.proxyConnections")}</th>
+                      <th>{t("forward.proxyTraffic")}</th>
+                      <th>{t("forward.proxyLastError")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {proxyStatuses.map((proxy) => (
+                      <tr
+                        key={`${proxy.node_id}:${proxy.protocol}:${proxy.virtual_port}`}
+                      >
+                        <td>
+                          <div className="cell-main mono">
+                            {proxy.protocol.toUpperCase()}:{proxy.virtual_port}
+                          </div>
+                          <div className="cell-sub">
+                            {localNode?.node_id === proxy.node_id
+                              ? localNode.node_name
+                              : shortId(proxy.node_id, 10)}
+                          </div>
+                        </td>
+                        <td>
+                          <StatusBadge tone={proxyStateTone(proxy.state)} dot>
+                            {t(
+                              `status.${proxy.state}` as Parameters<typeof t>[0],
+                            )}
+                          </StatusBadge>
+                        </td>
+                        <td className="mono">{proxy.bind_address}</td>
+                        <td className="mono">127.0.0.1:{proxy.loopback_port}</td>
+                        <td>
+                          {proxy.connections_active} / {proxy.connections_total}
+                          <div className="cell-sub">
+                            {t("forward.proxyRejected", {
+                              count: proxy.connections_rejected,
+                            })}
+                          </div>
+                        </td>
+                        <td className="mono">
+                          <div>↑ {formatBytes(proxy.bytes_sent)}</div>
+                          <div className="cell-sub">
+                            ↓ {formatBytes(proxy.bytes_received)}
+                          </div>
+                        </td>
+                        <td>
+                          {proxy.last_error ? (
+                            <span
+                              className="mono"
+                              style={{
+                                color: "var(--danger)",
+                                fontSize: 11,
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              [{proxy.last_error.code}]{" "}
+                              {proxy.last_error.message}
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
           <section className="card" style={{ marginTop: 14 }}>
             <div className="card-header">

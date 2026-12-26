@@ -136,6 +136,11 @@ impl NetworkManager {
         }
         let config = connect_params_to_agent(params, &self.node_dir);
         validate_agent_config(&config)?;
+        if params.service_proxies.iter().any(|proxy| proxy.enabled) && !params.enable_tun {
+            return Err(VelaError::validation(
+                "service_proxies require the virtual network interface; enable TUN or remove them",
+            ));
+        }
         if let Some(pem) = &params.ca_cert_pem {
             parse_certificates_pem(pem)?;
         }
@@ -159,6 +164,7 @@ impl NetworkManager {
             relay_url: params.relay_url.clone(),
             failover_coordination_urls: params.failover_coordination_urls.clone(),
             failover_relay_urls: params.failover_relay_urls.clone(),
+            service_proxies: params.service_proxies.clone(),
             ca_file: params.ca_file.clone(),
             ca_cert_pem: params.ca_cert_pem.clone(),
             interface_name: params.interface_name.clone(),
@@ -347,6 +353,7 @@ impl NetworkManager {
             direct_mode: stored.direct_mode,
             enable_tun: stored.enable_tun,
             auto_connect: true,
+            service_proxies: stored.service_proxies,
         };
         let manager = Arc::clone(self);
         tokio::spawn(async move {
@@ -484,6 +491,7 @@ impl NetworkManager {
             relay_url: None,
             failover_coordination_urls: params.failover_coordination_urls,
             failover_relay_urls: Vec::new(),
+            service_proxies: Vec::new(),
             ca_file: params.ca_file,
             ca_cert_pem: None,
             interface_name: None,
@@ -540,6 +548,9 @@ fn connect_params_to_agent(
     if params.enable_tun {
         capabilities.push("tun".to_owned());
     }
+    if params.enable_tun && params.service_proxies.iter().any(|proxy| proxy.enabled) {
+        capabilities.push("service-proxy".to_owned());
+    }
     AgentConfig {
         server: ServerEndpoints {
             coordination_url: params.coordination_url.clone(),
@@ -555,7 +566,7 @@ fn connect_params_to_agent(
         interface_name: params.interface_name.clone(),
         listen_port: params.listen_port,
         direct_mode: params.direct_mode,
-        service_proxies: Vec::new(),
+        service_proxies: params.service_proxies.clone(),
     }
 }
 
@@ -684,4 +695,97 @@ fn _types(
     _: NetworkConfig,
     _: VirtualIpAllocation,
 ) {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vela_types::{ForwardProtocol, LoopbackServiceProxy, NetworkId};
+
+    fn params(enable_tun: bool) -> NetworkConnectParams {
+        NetworkConnectParams {
+            network_id: NetworkId::parse("net_00000000000000000000000000000001").unwrap(),
+            node_name: "daemon-node".to_owned(),
+            coordination_url: "quic://127.0.0.1:7443".to_owned(),
+            relay_url: None,
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+            ca_file: None,
+            ca_cert_pem: None,
+            enrollment_token: Some("one-time-token".to_owned()),
+            interface_name: None,
+            listen_port: None,
+            direct_mode: DirectMode::Auto,
+            enable_tun,
+            auto_connect: false,
+            service_proxies: vec![LoopbackServiceProxy {
+                protocol: ForwardProtocol::Tcp,
+                virtual_port: 8080,
+                loopback_port: 3000,
+                enabled: true,
+            }],
+        }
+    }
+
+    #[test]
+    fn connect_params_pass_service_proxies_and_advertise_capability() {
+        let agent = connect_params_to_agent(&params(true), std::path::Path::new("network"));
+        assert_eq!(agent.service_proxies.len(), 1);
+        assert_eq!(agent.service_proxies[0].virtual_port, 8080);
+        assert_eq!(agent.service_proxies[0].loopback_port, 3000);
+        assert!(
+            agent
+                .capabilities
+                .iter()
+                .any(|capability| capability == "service-proxy")
+        );
+
+        let mut disabled = params(true);
+        disabled.service_proxies[0].enabled = false;
+        let agent = connect_params_to_agent(&disabled, std::path::Path::new("network"));
+        assert!(
+            !agent
+                .capabilities
+                .iter()
+                .any(|capability| capability == "service-proxy")
+        );
+    }
+
+    #[test]
+    fn validate_connect_rejects_enabled_service_proxy_without_tun() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open(&directory.path().join("vela.db")).unwrap());
+        let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
+        let error = manager.validate_connect(&params(false)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+        assert!(error.message.contains("service_proxies require"));
+    }
+
+    #[test]
+    fn prepare_connect_persists_service_proxy_allowlist() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("vela.db");
+        let ca_file = directory.path().join("ca.crt");
+        std::fs::write(
+            &ca_file,
+            "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let store = Arc::new(SqliteStore::open(&database).unwrap());
+        let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
+        let mut connect = params(true);
+        connect.ca_file = Some(ca_file.display().to_string());
+        connect.auto_connect = true;
+
+        let stored = manager.prepare_connect(&connect).unwrap();
+        assert_eq!(stored.service_proxies, connect.service_proxies);
+        assert!(stored.auto_connect);
+        drop(manager);
+
+        let reopened = SqliteStore::open(&database).unwrap();
+        let loaded = reopened.load_network_config().unwrap().unwrap();
+        assert_eq!(loaded.service_proxies, connect.service_proxies);
+        assert!(loaded.auto_connect);
+        assert!(loaded.enable_tun);
+    }
 }

@@ -838,6 +838,7 @@ export interface NetworkStatus {
   virtual_interface: VirtualInterfaceState;
   peers: PeerPathState[];
   nodes: NetworkNode[];
+  service_proxies: ServiceProxyStatus[];
   summary: NetworkSummary;
   last_error?: VelaError | null;
   connected_at?: string | null;
@@ -858,6 +859,7 @@ export interface NetworkConnectParams {
   direct_mode?: DirectMode;
   enable_tun?: boolean;
   auto_connect?: boolean;
+  service_proxies?: LoopbackServiceProxy[];
 }
 
 export interface NetworkNodeList {
@@ -982,6 +984,34 @@ export interface LoopbackServiceProxy {
 export type ServiceTargetBinding =
   | { mode: "virtual_ip" }
   | { mode: "loopback_proxy"; loopback_port: number };
+
+export type LoopbackProxyState = "starting" | "listening" | "stopped" | "failed";
+
+export interface ServiceProxyStatus {
+  network_id: string;
+  node_id: string;
+  protocol: ForwardProtocol;
+  bind_address: string;
+  virtual_port: number;
+  loopback_port: number;
+  state: LoopbackProxyState;
+  connections_active: number;
+  connections_total: number;
+  connections_rejected: number;
+  bytes_sent: number;
+  bytes_received: number;
+  datagrams_sent: number;
+  datagrams_received: number;
+  last_error?: VelaError | null;
+  updated_at: string;
+}
+
+export interface ServiceProxyEvent {
+  network_id: string;
+  node_id: string;
+  status: ServiceProxyStatus;
+  occurred_at: string;
+}
 
 export interface TargetPolicy {
   allowed_cidrs: string[];

@@ -44,7 +44,7 @@
 | 节点入网/部署 CLI 与 SSH 部署入口 | 已实现：`vela network/node/vip`、`vela-agent enroll/run/install-command`、经已知 SSH 主机部署（POSIX：systemd/user_process/files_only）、安装命令模板（Linux/macOS/Windows）；M5 增加 `--failover-coordination-url` / `--failover-relay-url` | `vela-daemon`、`vela-cli`、`vela-agent` | 远程 Windows SSH 部署与签名安装包（M6） |
 | 供应链与工程基线 | 已实现：三平台 CI、`THIRD_PARTY_LICENSES.md`、CycloneDX 1.5 `sbom.cdx.json`、许可证/SBOM 可重复生成与检查、`cargo audit` CI、M6 发布流水线/校验和/Ed25519 更新清单验证器 | `.github/workflows/{ci,release}.yml`、`scripts/`、仓库根产物 | 本机 `cargo audit`、真实签名证书与 Docker/K8s 实机验证（受本环境网络/运行时限制） |
 | P2P 服务级端口转发 | 已实现：`service`/`forward` CRUD、目标策略、`target_binding`（`virtual_ip`/`loopback_proxy`）、TCP/UDP 回环监听、端口冲突/并发/空闲超时、状态机与自动恢复、`forward.state`/`forward.traffic`、CLI 与 GUI；双节点真实直连/中继/切换/离线/重连验收通过 | `vela-core`、`vela-types`、`vela-store`、`vela-daemon`、`vela-cli`、`vela-gui` | 窗口/租户策略（后续） |
-| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、VIP 端口 TCP/UDP 转发、`service-proxy` 能力声明、`service.proxy.state` 事件、部署/安装命令与 GUI 网络页配置；Windows 引擎/契约/持久化测试通过，WSL Kali Linux 真实 TUN/netns 双节点用例通过 | `vela-agent`、`vela-types`、`vela-daemon`、`vela-cli`、`vela-gui` | 真实 Wintun 跨机路径待管理员验收；独立远程 Agent 暂无反向控制通道 |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、VIP 端口 TCP/UDP 转发、`service-proxy` 能力声明、监听/错误/停止 `service.proxy.state` 事件、本机入网/部署/安装命令与 GUI 网络页配置，内嵌节点白名单 schema v9 持久化并提供 `NetworkStatus.service_proxies` 快照；Windows 引擎/契约/持久化测试通过，WSL Kali Linux 真实 TUN/netns 双节点用例通过 | `vela-agent`、`vela-types`、`vela-store`、`vela-daemon`、`vela-cli`、`vela-gui` | 真实 Wintun 跨机路径待管理员验收；独立远程 Agent 暂无反向状态通道 |
 
 ## 文档写作约定
 

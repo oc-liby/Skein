@@ -37,6 +37,7 @@ import type {
   NetworkStatus,
   Operation,
   ResyncNotice,
+  ServiceProxyStatus,
   ServiceSpec,
   Session,
   SessionOutputPayload,
@@ -56,6 +57,11 @@ import {
   upsertById,
 } from "../utils/events";
 import { newIdempotencyKey } from "../utils/ids";
+import {
+  mergeServiceProxyStatus,
+  mergeServiceProxySnapshot,
+  parseServiceProxyStatusFromEvent,
+} from "../utils/serviceProxyState";
 import { sessionOutputHub } from "./sessionOutputHub";
 
 export type ViewId =
@@ -131,6 +137,7 @@ interface AppStoreValue {
   services: ServiceSpec[];
   forwards: ForwardView[];
   forwardSeq: number;
+  serviceProxies: Record<string, ServiceProxyStatus>;
   sftpProgress: Record<string, SftpProgress>;
   settings: SettingItem[];
   eventFeed: EventEnvelope[];
@@ -230,6 +237,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [services, setServices] = useState<ServiceSpec[]>([]);
   const [forwards, setForwards] = useState<ForwardView[]>([]);
   const [forwardSeq, setForwardSeq] = useState(0);
+  const [serviceProxies, setServiceProxies] = useState<
+    Record<string, ServiceProxyStatus>
+  >({});
   const [sftpProgress, setSftpProgress] = useState<Record<string, SftpProgress>>({});
   const [settings, setSettings] = useState<SettingItem[]>([]);
   const [eventFeed, setEventFeed] = useState<EventEnvelope[]>([]);
@@ -315,7 +325,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshNetwork = useCallback(async () => {
-    setNetworkStatus(await daemonApi.networkStatus());
+    const status = await daemonApi.networkStatus();
+    setNetworkStatus(status);
+    setServiceProxies((current) =>
+      mergeServiceProxySnapshot(
+        current,
+        status.service_proxies ?? [],
+        status.updated_at,
+      ),
+    );
   }, []);
 
   const refreshServices = useCallback(async () => {
@@ -475,7 +493,15 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         void refreshNetwork().catch(() => {});
         void refreshForwards().catch(() => {});
       }
-      if (event.topic.startsWith("service.")) {
+      if (event.topic === "service.proxy.state") {
+        const proxyStatus = parseServiceProxyStatusFromEvent(event);
+        if (proxyStatus) {
+          setDataRevision((value) => value + 1);
+          setServiceProxies((current) =>
+            mergeServiceProxyStatus(current, proxyStatus),
+          );
+        }
+      } else if (event.topic.startsWith("service.")) {
         setDataRevision((value) => value + 1);
         void refreshServices().catch(() => {});
       }
@@ -842,6 +868,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       services,
       forwards,
       forwardSeq,
+      serviceProxies,
       sftpProgress,
       settings,
       eventFeed,
@@ -904,6 +931,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       navigate,
       forwards,
       forwardSeq,
+      serviceProxies,
+      services,
       networkStatus,
       operations,
       operationsTotal,

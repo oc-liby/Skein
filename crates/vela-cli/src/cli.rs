@@ -415,6 +415,9 @@ pub struct NetworkConnectArgs {
     /// Reconnect this network automatically when the daemon starts.
     #[arg(long = "auto-connect")]
     pub auto_connect: bool,
+    /// Explicit target-side 127.0.0.1 proxy allowlist for the embedded node.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    pub service_proxies: Vec<String>,
     /// Return immediately after starting the operation.
     #[arg(long = "no-wait")]
     pub no_wait: bool,

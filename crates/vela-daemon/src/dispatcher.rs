@@ -1761,6 +1761,7 @@ impl Dispatcher {
             "direct_mode": params.direct_mode,
             "enable_tun": params.enable_tun,
             "auto_connect": params.auto_connect,
+            "service_proxies": params.service_proxies,
             "requires_enrollment": params.enrollment_token.is_some(),
         });
         if request.dry_run {
@@ -1774,6 +1775,7 @@ impl Dispatcher {
                 "direct_mode": stored.direct_mode,
                 "enable_tun": stored.enable_tun,
                 "auto_connect": stored.auto_connect,
+                "service_proxies": stored.service_proxies,
                 "requires_enrollment": params.enrollment_token.is_some(),
             });
             self.audit_simple(

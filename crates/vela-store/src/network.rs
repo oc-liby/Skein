@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use vela_types::{DirectMode, NetworkId, VelaError, VelaResult};
+use vela_types::{DirectMode, LoopbackServiceProxy, NetworkId, VelaError, VelaResult};
 
 use crate::sqlite::{SqliteStore, format_timestamp, parse_timestamp};
 
@@ -18,6 +18,8 @@ pub struct StoredNetworkConfig {
     pub failover_coordination_urls: Vec<String>,
     #[serde(default)]
     pub failover_relay_urls: Vec<String>,
+    #[serde(default)]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
     pub ca_file: Option<String>,
     pub ca_cert_pem: Option<String>,
     pub interface_name: Option<String>,
@@ -38,6 +40,8 @@ impl SqliteStore {
             serde_json::to_string(&config.failover_relay_urls).map_err(|error| {
                 VelaError::internal(format!("serialize failover relay URLs: {error}"))
             })?;
+        let service_proxies_json = serde_json::to_string(&config.service_proxies)
+            .map_err(|error| VelaError::internal(format!("serialize service proxies: {error}")))?;
         let connection = self.lock_connection()?;
         connection
             .execute(
@@ -45,8 +49,8 @@ impl SqliteStore {
                     (id, network_id, node_name, coordination_url, relay_url,
                      failover_coordination_urls_json, failover_relay_urls_json, ca_file,
                      ca_cert_pem, interface_name, listen_port, direct_mode, enable_tun,
-                     auto_connect, updated_at)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                     auto_connect, updated_at, service_proxies_json)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(id) DO UPDATE SET
                     network_id = excluded.network_id,
                     node_name = excluded.node_name,
@@ -61,7 +65,8 @@ impl SqliteStore {
                     direct_mode = excluded.direct_mode,
                     enable_tun = excluded.enable_tun,
                     auto_connect = excluded.auto_connect,
-                    updated_at = excluded.updated_at",
+                    updated_at = excluded.updated_at,
+                    service_proxies_json = excluded.service_proxies_json",
                 params![
                     config.network_id.as_str(),
                     config.node_name,
@@ -77,6 +82,7 @@ impl SqliteStore {
                     i64::from(config.enable_tun),
                     i64::from(config.auto_connect),
                     format_timestamp(config.updated_at),
+                    service_proxies_json,
                 ],
             )
             .map_err(|error| VelaError::internal(format!("save network config: {error}")))?;
@@ -90,7 +96,7 @@ impl SqliteStore {
                 "SELECT network_id, node_name, coordination_url, relay_url,
                         failover_coordination_urls_json, failover_relay_urls_json, ca_file,
                         ca_cert_pem, interface_name, listen_port, direct_mode, enable_tun,
-                        auto_connect, updated_at
+                        auto_connect, updated_at, service_proxies_json
                  FROM network_configs WHERE id = 1",
                 [],
                 |row| {
@@ -109,6 +115,7 @@ impl SqliteStore {
                         row.get::<_, i64>(11)?,
                         row.get::<_, i64>(12)?,
                         row.get::<_, String>(13)?,
+                        row.get::<_, String>(14)?,
                     ))
                 },
             )
@@ -129,6 +136,7 @@ impl SqliteStore {
             enable_tun,
             auto_connect,
             updated_at,
+            service_proxies_json,
         )) = row
         else {
             return Ok(None);
@@ -137,6 +145,8 @@ impl SqliteStore {
             serde_json::from_str(&failover_coordination_json).unwrap_or_default();
         let failover_relay_urls: Vec<String> =
             serde_json::from_str(&failover_relay_json).unwrap_or_default();
+        let service_proxies: Vec<LoopbackServiceProxy> =
+            serde_json::from_str(&service_proxies_json).unwrap_or_default();
         Ok(Some(StoredNetworkConfig {
             network_id: NetworkId::parse(&network_id)
                 .map_err(|error| VelaError::internal(error.to_string()))?,
@@ -145,6 +155,7 @@ impl SqliteStore {
             relay_url,
             failover_coordination_urls,
             failover_relay_urls,
+            service_proxies,
             ca_file,
             ca_cert_pem,
             interface_name,

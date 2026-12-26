@@ -131,6 +131,7 @@ vela network direct-mode auto|relay-only
 - 服务器角色：`signaling_only`（仅信令）或 `signaling_and_relay`（信令+中继）；
 - 本地节点在线状态、虚拟 IP、接口名/网段/路由与 MTU/metric；
 - 当前网络/节点路径汇总（直连数量、中继数量、不可达数量、连接中数量）。
+- 内嵌节点的目标侧代理快照：`NetworkStatus.service_proxies` 返回 `LoopbackProxyStatus[]`（状态、连接/流量计数与 `last_error`）；独立 Agent 当前不回传 daemon。
 - 快照 `seq`：与 daemon 持久事件 `event_log.seq` 对齐，用于和 `network.*` 实时事件衔接或在重连后执行 `event.replay` 补齐。
 
 ### 4.3 路径变化事件
@@ -143,6 +144,7 @@ vela network direct-mode auto|relay-only
 - `forward.state`：转发运行状态变化，payload 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous`、`status`、`reason?`、`last_error?`、`occurred_at`）。
 - `forward.traffic`：ephemeral 流量事件（不落盘，高半区 seq），payload 为 `ForwardTrafficEvent`（含 `path` 与 `ForwardStats`），每秒仅在统计变化时推送。
 - `service.created/updated/deleted`：服务定义与目标策略变更事件。
+- `service.proxy.state`：内嵌节点目标侧代理的监听/错误/停止快照；高频错误事件按 100ms 窗口节流合并，恢复为 `listening` 与停止 `stopped` 会发布终态事件。
 
 `PathChangeKind`：
 
@@ -176,9 +178,9 @@ vela network direct-mode auto|relay-only
 ### 5.2 部署入口（M3 已实现部分）
 
 - 生成注册令牌/安装命令：`vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）与 `vela node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
-- 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
+- 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
 - 从已知 SSH 主机部署：`vela node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
-- 部署/安装命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 把目标侧白名单写入 Agent `config.json`（`node deploy`、`node install-command` 与 GUI 网络页安装/部署表单均支持；`vela-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。
+- 部署/安装/本机入网命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 配置目标侧白名单（`network connect`、`node deploy`、`node install-command` 与 GUI 网络页连接/安装/部署表单均支持；`vela-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单，启用项要求 TUN；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/错误/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。内嵌节点的白名单保存到 `network_configs.service_proxies_json`（v9）并在 `auto_connect` 恢复；实时快照通过 `NetworkStatus.service_proxies`/`vela network status` 暴露，GUI 以快照初始化并结合事件更新。
 - 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS currentUser 已构建并实测安装/覆盖升级/卸载，MSI 已构建并验证载荷提取，`perMachine` 实际安装、WinSW 服务与真实 Wintun 网卡已纳入 `scripts/verify-windows-admin.ps1`，待管理员运行后回填；macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
 - AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
 - Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
@@ -222,7 +224,7 @@ vela network direct-mode auto|relay-only
 | 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡/路由需管理员（`scripts/verify-windows-admin.ps1`，待回填、未验证）；macOS 代码路径通过交叉检查、未实机 | M3 |
 | CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
-| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、`service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径待管理员验收） |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、监听/错误/停止 `service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；内嵌节点白名单 v9 持久化并纳入 `NetworkStatus.service_proxies` 快照；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径待管理员验收；独立 Agent 暂无反向状态通道） |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
 | 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
 | GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |

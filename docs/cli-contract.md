@@ -217,7 +217,7 @@ vela events [--topic PATTERN]... [--after-seq N] [--limit N]
 - `--json`：stdout 只输出 **NDJSON**，每行一个 `EventEnvelope` JSON；不输出其他文本。事件字段见 `ipc-contract.md` §5。
 - 普通模式：每行 `[seq] topic resource_id <payload JSON>`。
 - Ctrl-C 退出码 0；daemon 关闭导致事件流断开时返回 `unavailable`（退出码 6）。
-- 已启用主题：`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`forward.created/updated/deleted/state/traffic`、`session.status`、`session.resized`、`session.output`、`sftp.progress`、`settings.updated`、`host.imported`。
+- 已启用主题：`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`、`forward.created/updated/deleted/state/traffic`、`session.status`、`session.resized`、`session.output`、`sftp.progress`、`settings.updated`、`host.imported`。
 - 持久事件（`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.*`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`、`host.imported`）写入 `event_log` 并可由 `event.replay` 重放；`session.output`、`sftp.progress` 与 `forward.traffic` 带 `"ephemeral": true`，只实时推送、不落盘，其 `seq` 使用高半区（`>= 2^63`）。`session.output` 的 payload 内 `seq`/`offset`/`bytes` 提供每会话输出排序，缓冲缺口时回退 `session.read`；`sftp.progress` 只作提示，最终状态以 `operation get/wait` 为准；`forward.traffic` 每秒仅在统计变化时推送，最终状态以 `forward status` / `forward get` 为准。
 - 网络事件 payload：`network.node.state` 为 `NodeStateEvent`（`network_id`、`node`、`change`、`occurred_at`），`network.path.changed` 为 `PathChangeEvent`（`network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`）。先调用 `vela network status` 取全量快照（含 `seq`），再以 `vela events --topic "network.*"` 订阅；重连时用 `--after-seq` 补齐保留窗口内事件，缺口按 `resync_required` 回退快照。
 - 转发事件 payload：`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。先取 `vela forward status` 快照（含 `seq`），再订阅 `--topic "forward.*" --topic "service.*"`，按 seq 无缝衔接。
@@ -404,6 +404,7 @@ vela network connect --network-id <NET_ID> --node-name <NAME> \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
   [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
   [--interface-name <IF>] [--listen-port <PORT>] [--relay-only] [--no-tun] \
+  [--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>]... \
   [--auto-connect] [--no-wait] [--wait-timeout-ms MS]
 vela network disconnect
 vela network token create --admin-url <URL> --admin-cert-file <PEM> \
@@ -432,9 +433,9 @@ vela node revoke --admin-url <URL> --admin-cert-file <PEM> \
 vela vip list
 ```
 
-- `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由、节点列表、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、汇总与事件 `seq`。
+- `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由、节点列表、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
 - `network direct-mode auto|relay-only`：同步切换本地 peer 路径策略并持久化到 `network_configs`，返回更新后的 `NetworkStatus`；`relay-only` 强制中继并关闭直连，`auto` 允许重新探测/升级直连。支持 `--dry-run`（返回当前快照 + `dry_run=true`、`requested_direct_mode`）。不接受幂等键。
-- `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点（SQLite v6 `network_configs`）；`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
+- `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 为 daemon 内嵌节点配置显式目标侧白名单，启用项要求 TUN，并持久化到 `network_configs.service_proxies_json`（schema v9）；`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点及该白名单。`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
 - `network disconnect`：同步停止本地节点、清理虚拟网卡/路由并清除 `auto_connect`，返回 `NetworkStatus`；支持 `--dry-run`，不接受幂等键。
 - `network token create`：daemon 通过自部署服务器的 Admin mTLS 端点创建一次性短期令牌，返回 `NetworkTokenCreateResult { token_id, token, network_id, tenant_id, expires_at, max_uses }`。`token` 只在本次响应出现，不写 daemon 数据库/审计/日志；该方法不能出现在 `batch` 中（`invalid_request`）。`--token` 参数会进入 argv，调用方应优先使用 `--token-file` 或 `--token-stdin`。
 - `node list`：返回 `NetworkNodeList`（本地节点 + 已知对端）；离线时仍返回已入网节点的本地快照。`vip list` 返回 `VirtualIpList`。

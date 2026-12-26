@@ -29,6 +29,60 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const UDP_SESSION_IDLE: Duration = Duration::from_secs(60);
 const UDP_CLEANUP_INTERVAL: Duration = Duration::from_secs(10);
 const COPY_BUFFER_BYTES: usize = 16 * 1024;
+const EVENT_COALESCE_WINDOW: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoalesceAction {
+    EmitNow,
+    ScheduleFlush,
+    Coalesced,
+    ForceEmit,
+}
+
+#[derive(Debug, Default)]
+struct EventCoalescer {
+    last_emit: Option<Instant>,
+    pending: bool,
+    flush_scheduled: bool,
+}
+
+impl EventCoalescer {
+    fn request(&mut self, now: Instant, interval: Duration) -> CoalesceAction {
+        if self
+            .last_emit
+            .is_none_or(|last| now.saturating_duration_since(last) >= interval)
+        {
+            self.last_emit = Some(now);
+            self.pending = false;
+            CoalesceAction::EmitNow
+        } else {
+            self.pending = true;
+            if self.flush_scheduled {
+                CoalesceAction::Coalesced
+            } else {
+                self.flush_scheduled = true;
+                CoalesceAction::ScheduleFlush
+            }
+        }
+    }
+
+    fn force(&mut self, now: Instant) -> CoalesceAction {
+        self.last_emit = Some(now);
+        self.pending = false;
+        CoalesceAction::ForceEmit
+    }
+
+    fn begin_flush(&mut self) -> bool {
+        self.flush_scheduled = false;
+        let due = self.pending;
+        self.pending = false;
+        due
+    }
+
+    fn finish_flush(&mut self, now: Instant) {
+        self.last_emit = Some(now);
+    }
+}
 
 #[derive(Default)]
 struct ProxyCounters {
@@ -50,6 +104,9 @@ struct ProxyRuntime {
     loopback_port: u16,
     state: Mutex<LoopbackProxyState>,
     last_error: Mutex<Option<VelaError>>,
+    last_error_log: Mutex<Option<Instant>>,
+    events: Option<mpsc::UnboundedSender<NodeEvent>>,
+    event_coalescer: Mutex<EventCoalescer>,
     counters: ProxyCounters,
 }
 
@@ -79,23 +136,148 @@ impl ProxyRuntime {
         }
     }
 
-    fn set_state(&self, state: LoopbackProxyState) {
-        if let Ok(mut guard) = self.state.lock() {
-            *guard = state;
+    fn record_error(self: &Arc<Self>, message: impl Into<String>) {
+        let message = message.into();
+        let previous = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if *guard == LoopbackProxyState::Stopped {
+                return;
+            }
+            let previous = *guard;
+            *guard = LoopbackProxyState::Failed;
+            previous
+        };
+        let error = VelaError::new(ErrorCode::Unavailable, message);
+        if let Ok(mut guard) = self.last_error.lock() {
+            *guard = Some(error.clone());
+        }
+        let should_log = {
+            let mut guard = self
+                .last_error_log
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = Instant::now();
+            let due = previous != LoopbackProxyState::Failed
+                || guard.is_none_or(|last| {
+                    now.saturating_duration_since(last) >= Duration::from_secs(5)
+                });
+            if due {
+                *guard = Some(now);
+            }
+            due
+        };
+        if should_log {
+            tracing::warn!(
+                protocol = self.protocol.as_str(),
+                bind = %self.bind_address,
+                loopback_port = self.loopback_port,
+                error = %error.message,
+                "loopback service proxy failed"
+            );
+        }
+        self.publish_snapshot(false);
+    }
+
+    fn mark_listening(self: &Arc<Self>) {
+        let recovered = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if matches!(
+                *guard,
+                LoopbackProxyState::Listening | LoopbackProxyState::Stopped
+            ) {
+                return;
+            }
+            *guard = LoopbackProxyState::Listening;
+            true
+        };
+        if recovered {
+            tracing::info!(
+                protocol = self.protocol.as_str(),
+                bind = %self.bind_address,
+                loopback_port = self.loopback_port,
+                "loopback service proxy recovered"
+            );
+            self.publish_snapshot(false);
         }
     }
 
-    fn record_error(&self, message: impl Into<String>) {
-        let message = message.into();
-        tracing::warn!(
+    fn mark_stopped(self: &Arc<Self>) {
+        {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = LoopbackProxyState::Stopped;
+        }
+        tracing::info!(
             protocol = self.protocol.as_str(),
             bind = %self.bind_address,
-            loopback_port = self.loopback_port,
-            %message,
-            "loopback service proxy error"
+            "loopback service proxy stopped"
         );
-        if let Ok(mut guard) = self.last_error.lock() {
-            *guard = Some(VelaError::new(ErrorCode::Unavailable, message));
+        self.publish_snapshot(true);
+    }
+
+    fn publish_snapshot(self: &Arc<Self>, force: bool) {
+        let Some(events) = self.events.clone() else {
+            return;
+        };
+        let now = Instant::now();
+        let action = {
+            let mut gate = self
+                .event_coalescer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if force {
+                gate.force(now)
+            } else {
+                gate.request(now, EVENT_COALESCE_WINDOW)
+            }
+        };
+        match action {
+            CoalesceAction::EmitNow | CoalesceAction::ForceEmit => {
+                let _ = events.send(NodeEvent::ServiceProxy(self.event()));
+            }
+            CoalesceAction::ScheduleFlush => {
+                let runtime = Arc::clone(self);
+                tokio::spawn(async move {
+                    tokio::time::sleep(EVENT_COALESCE_WINDOW).await;
+                    runtime.flush_pending_event();
+                });
+            }
+            CoalesceAction::Coalesced => {}
+        }
+    }
+
+    fn flush_pending_event(self: &Arc<Self>) {
+        let due = {
+            let mut gate = self
+                .event_coalescer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let due = gate.begin_flush();
+            if due {
+                gate.finish_flush(Instant::now());
+            }
+            due
+        };
+        if due && let Some(events) = &self.events {
+            let _ = events.send(NodeEvent::ServiceProxy(self.event()));
+        }
+    }
+
+    fn event(&self) -> LoopbackProxyEvent {
+        let status = self.status();
+        LoopbackProxyEvent {
+            network_id: status.network_id.clone(),
+            node_id: status.node_id.clone(),
+            status,
+            occurred_at: Utc::now(),
         }
     }
 }
@@ -110,7 +292,6 @@ pub struct RunningServiceProxies {
     runtimes: Vec<Arc<ProxyRuntime>>,
     stop_tx: watch::Sender<bool>,
     tasks: JoinSet<()>,
-    events: Option<mpsc::UnboundedSender<NodeEvent>>,
 }
 
 impl RunningServiceProxies {
@@ -159,7 +340,6 @@ impl RunningServiceProxies {
         let (stop_tx, stop_rx) = watch::channel(false);
         let mut runtimes = Vec::with_capacity(bound.len());
         let mut tasks = JoinSet::new();
-        let input_events = events.clone();
         for entry in bound {
             let (proxy, protocol, bind_address, tcp_listener, udp_socket) = match entry {
                 Bound::Tcp(proxy, listener, address) => {
@@ -178,6 +358,9 @@ impl RunningServiceProxies {
                 loopback_port: proxy.loopback_port,
                 state: Mutex::new(LoopbackProxyState::Listening),
                 last_error: Mutex::new(None),
+                last_error_log: Mutex::new(None),
+                events: events.clone(),
+                event_coalescer: Mutex::new(EventCoalescer::default()),
                 counters: ProxyCounters::default(),
             });
             runtimes.push(Arc::clone(&runtime));
@@ -187,7 +370,7 @@ impl RunningServiceProxies {
                 loopback_port = runtime.loopback_port,
                 "loopback service proxy listening"
             );
-            emit_proxy_event(&input_events, &runtime);
+            runtime.publish_snapshot(true);
             if let Some(listener) = tcp_listener {
                 let stop = stop_rx.clone();
                 tasks.spawn(async move {
@@ -204,7 +387,6 @@ impl RunningServiceProxies {
             runtimes,
             stop_tx,
             tasks,
-            events,
         })
     }
 
@@ -233,13 +415,7 @@ impl RunningServiceProxies {
             self.tasks.abort_all();
         }
         for runtime in &self.runtimes {
-            runtime.set_state(LoopbackProxyState::Stopped);
-            tracing::info!(
-                protocol = runtime.protocol.as_str(),
-                bind = %runtime.bind_address,
-                "loopback service proxy stopped"
-            );
-            emit_proxy_event(&self.events, runtime);
+            runtime.mark_stopped();
         }
     }
 }
@@ -270,18 +446,6 @@ fn bind_error(
         "loopback_port": proxy.loopback_port,
         "bind_address": address.to_string(),
     }))
-}
-
-fn emit_proxy_event(events: &Option<mpsc::UnboundedSender<NodeEvent>>, runtime: &ProxyRuntime) {
-    if let Some(events) = events {
-        let status = runtime.status();
-        let _ = events.send(NodeEvent::ServiceProxy(LoopbackProxyEvent {
-            network_id: status.network_id.clone(),
-            node_id: status.node_id.clone(),
-            status,
-            occurred_at: Utc::now(),
-        }));
-    }
 }
 
 async fn run_tcp_listener(
@@ -346,7 +510,10 @@ async fn bridge_tcp_connection(
         }
         result = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(target_address)) => {
             match result {
-                Ok(Ok(stream)) => stream,
+                Ok(Ok(stream)) => {
+                    runtime.mark_listening();
+                    stream
+                }
                 Ok(Err(error)) => {
                     runtime.record_error(format!(
                         "connect 127.0.0.1:{} failed: {error}",
@@ -491,6 +658,7 @@ async fn run_udp_listener(
                     .counters
                     .bytes_sent
                     .fetch_add(count as u64, Ordering::Relaxed);
+                runtime.mark_listening();
             }
         }
     }
@@ -608,6 +776,7 @@ async fn run_udp_session(
             ));
             break;
         }
+        runtime.mark_listening();
         runtime
             .counters
             .datagrams_received
@@ -683,6 +852,77 @@ mod tests {
                 socket.local_addr().unwrap().port()
             }
         }
+    }
+
+    async fn wait_status<F>(running: &RunningServiceProxies, predicate: F) -> LoopbackProxyStatus
+    where
+        F: Fn(&LoopbackProxyStatus) -> bool,
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(status) = running
+                .statuses()
+                .into_iter()
+                .find(|status| predicate(status))
+            {
+                return status;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!(
+                    "timed out waiting for proxy status; last={:?}",
+                    running.statuses()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn wait_event<F>(
+        receiver: &mut mpsc::UnboundedReceiver<NodeEvent>,
+        predicate: F,
+    ) -> LoopbackProxyStatus
+    where
+        F: Fn(&LoopbackProxyStatus) -> bool,
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let event = tokio::time::timeout(remaining, receiver.recv())
+                .await
+                .unwrap_or_else(|_| panic!("timed out waiting for service proxy event"))
+                .expect("service proxy event channel closed");
+            if let NodeEvent::ServiceProxy(event) = event
+                && predicate(&event.status)
+            {
+                return event.status;
+            }
+        }
+    }
+
+    #[test]
+    fn coalesces_high_frequency_state_events() {
+        let start = Instant::now();
+        let interval = Duration::from_millis(100);
+        let mut gate = EventCoalescer::default();
+        assert_eq!(gate.request(start, interval), CoalesceAction::EmitNow);
+        assert_eq!(
+            gate.request(start + Duration::from_millis(10), interval),
+            CoalesceAction::ScheduleFlush
+        );
+        assert_eq!(
+            gate.request(start + Duration::from_millis(20), interval),
+            CoalesceAction::Coalesced
+        );
+        assert_eq!(
+            gate.request(start + Duration::from_millis(30), interval),
+            CoalesceAction::Coalesced
+        );
+        assert!(gate.begin_flush());
+        gate.finish_flush(start + Duration::from_millis(100));
+        assert_eq!(
+            gate.request(start + Duration::from_millis(200), interval),
+            CoalesceAction::EmitNow
+        );
     }
 
     #[tokio::test]
@@ -786,5 +1026,113 @@ mod tests {
         );
         tcp_tasks.abort_all();
         udp_tasks.abort_all();
+    }
+
+    #[tokio::test]
+    async fn publishes_failed_recovery_and_stopped_state_events() {
+        let network_id = NetworkId::parse("net_00000000000000000000000000000001").unwrap();
+        let node_id = NodeId::parse("node_00000000000000000000000000000001").unwrap();
+        let virtual_port = free_port(ForwardProtocol::Tcp);
+        let closed = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let loopback_port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let proxies = vec![LoopbackServiceProxy {
+            protocol: ForwardProtocol::Tcp,
+            virtual_port,
+            loopback_port,
+            enabled: true,
+        }];
+        let running = RunningServiceProxies::start(
+            network_id,
+            node_id,
+            Ipv4Addr::LOCALHOST,
+            &proxies,
+            Some(event_tx),
+        )
+        .await
+        .unwrap();
+        let listening = wait_event(&mut event_rx, |status| {
+            status.state == LoopbackProxyState::Listening && status.last_error.is_none()
+        })
+        .await;
+        assert_eq!(listening.protocol, ForwardProtocol::Tcp);
+        assert_eq!(listening.virtual_port, virtual_port);
+        assert_eq!(listening.loopback_port, loopback_port);
+        assert_eq!(
+            wait_status(&running, |status| {
+                status.state == LoopbackProxyState::Listening
+            })
+            .await
+            .state,
+            LoopbackProxyState::Listening
+        );
+
+        let _failed_client = TcpStream::connect((Ipv4Addr::LOCALHOST, virtual_port))
+            .await
+            .unwrap();
+        let failed_status = wait_status(&running, |status| {
+            status.state == LoopbackProxyState::Failed && status.last_error.is_some()
+        })
+        .await;
+        assert!(
+            failed_status
+                .last_error
+                .as_ref()
+                .is_some_and(|error| error.message.contains("connect 127.0.0.1"))
+        );
+        assert!(failed_status.connections_total >= 1);
+        let failed_event = wait_event(&mut event_rx, |status| {
+            status.state == LoopbackProxyState::Failed && status.last_error.is_some()
+        })
+        .await;
+        assert!(failed_event.connections_total >= 1);
+        assert!(failed_event.last_error.is_some());
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, loopback_port))
+            .await
+            .unwrap();
+        let mut echo_tasks = JoinSet::new();
+        echo_tasks.spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (mut reader, mut writer) = stream.split();
+                    let _ = tokio::io::copy(&mut reader, &mut writer).await;
+                });
+            }
+        });
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, virtual_port))
+            .await
+            .unwrap();
+        client.write_all(b"recovered").await.unwrap();
+        let mut echoed = [0_u8; 9];
+        client.read_exact(&mut echoed).await.unwrap();
+        assert_eq!(&echoed, b"recovered");
+        let recovered = wait_status(&running, |status| {
+            status.state == LoopbackProxyState::Listening && status.last_error.is_some()
+        })
+        .await;
+        assert!(recovered.connections_total >= 2);
+        assert!(recovered.bytes_sent >= b"recovered".len() as u64);
+        let recovered_event = wait_event(&mut event_rx, |status| {
+            status.state == LoopbackProxyState::Listening && status.last_error.is_some()
+        })
+        .await;
+        assert!(recovered_event.connections_total >= 2);
+        assert!(recovered_event.last_error.is_some());
+        drop(client);
+
+        running.shutdown().await;
+        let stopped = wait_event(&mut event_rx, |status| {
+            status.state == LoopbackProxyState::Stopped
+        })
+        .await;
+        assert!(stopped.last_error.is_some());
+        assert!(
+            TcpListener::bind((Ipv4Addr::LOCALHOST, virtual_port))
+                .await
+                .is_ok()
+        );
+        echo_tasks.abort_all();
     }
 }

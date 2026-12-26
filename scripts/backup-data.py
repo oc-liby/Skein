@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "vela.backup.v1"
-KNOWN_DATA_SCHEMA_VERSION = 7
+KNOWN_DATA_SCHEMA_VERSION = 9
 ARCHIVE_ROOT = "vela-backup"
 DIRECTORIES = ("vault", "network")
 OPTIONAL_FILES = ("known_hosts",)

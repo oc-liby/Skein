@@ -196,7 +196,7 @@ systemd-analyze verify /usr/lib/systemd/user/vela-daemon.service
 结果：
 
 - Rust 全量 **148 项**（32 个测试二进制 + 8 个 doc-test 目标）、前端 **26 项**、fmt/clippy、SBOM/许可证一致性全部通过（均为 M6 Linux 阶段计数；本机 PTY 与浅色主题增补后本轮在 Windows 原生重跑，Linux 未重跑）；真实 `sshd`、TUN、netns/M4 双节点转发（含 daemon 重启后网络/转发恢复）与 M6 daemon 强杀恢复测试均在 Linux 实际执行；
-- Linux `deb` 与 `tar.gz` 实际生成、`sha256sum -c` 通过、`dpkg -i` 安装成功；安装后 `vela-daemon`/`vela`/`vela-agent`/`vela-server` 均报告 `0.1.0`，`health` 显示 schema v7 与 `host.certificate_ca`/`session.recovery` 能力；
+- Linux `deb` 与 `tar.gz` 实际生成、`sha256sum -c` 通过、`dpkg -i` 安装成功；安装后 `vela-daemon`/`vela`/`vela-agent`/`vela-server` 均报告 `0.1.0`，`health` 显示 schema v7（该次 M6 Linux 验收时的版本；当前已迁移至 v9）与 `host.certificate_ca`/`session.recovery` 能力；
 - GUI 在 Xvfb + D-Bus 下启动：窗口标题 `Vela SSH Manager`、`gui.lock` 存在、daemon `active_connections=3`、第二次启动退出且窗口数仍为 1、daemon 日志无探测握手失败；窗口出现约 1007 ms；daemon 启动 55–62 ms、空闲 RSS 12.3–12.4 MiB；
 - 服务脚本在 `--unit-dir` 下 user/system 重复安装幂等、状态/卸载通过；`systemd-analyze verify` 通过；
 - 备份/恢复、Ed25519 更新清单签名/篡改拒绝、`start_daemon` 真实拉起 daemon 测试通过；

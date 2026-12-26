@@ -128,8 +128,19 @@ struct InstallArgs {
 }
 
 fn main() {
+    init_tracing();
+    tracing::info!(version = VERSION, "vela-agent starting");
     let args = Args::parse();
     std::process::exit(run(args));
+}
+
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
 }
 
 fn run(args: Args) -> i32 {
@@ -477,6 +488,19 @@ fn run_agent(args: RunArgs, json_output: bool) -> i32 {
                 return emit_error(json_output, error);
             }
         };
+        tracing::info!(
+            node_id = connected
+                .local_node
+                .as_ref()
+                .map(|node| node.node_id.to_string())
+                .unwrap_or_else(|| "-".to_owned()),
+            virtual_ip = connected
+                .local_node
+                .as_ref()
+                .and_then(|node| node.virtual_ip.as_deref())
+                .unwrap_or("-"),
+            "vela-agent connected"
+        );
         if json_output {
             println!(
                 "{}",
@@ -522,7 +546,9 @@ fn run_agent(args: RunArgs, json_output: bool) -> i32 {
         }
         let _ = std::io::Write::flush(&mut std::io::stdout());
         wait_for_signal().await;
+        tracing::info!("vela-agent shutting down");
         node.shutdown().await;
+        tracing::info!("vela-agent stopped");
         0
     })
 }

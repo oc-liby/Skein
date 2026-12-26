@@ -100,3 +100,25 @@ fn service_proxy_config_and_install_command_are_explicit() {
     assert!(install_command.contains("\"service_proxies\""));
     assert!(install_command.contains("\"virtual_port\": 8080"));
 }
+
+#[test]
+fn rust_log_writes_to_stderr_without_polluting_json_stdout() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vela-agent"))
+        .env("RUST_LOG", "info")
+        .args(["--json", "example-config"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: Value =
+        serde_json::from_slice(&output.stdout).expect("stdout must remain pure JSON");
+    assert_eq!(parsed["node_name"], "my-server");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("vela-agent starting"),
+        "expected tracing output on stderr, got: {stderr}"
+    );
+}

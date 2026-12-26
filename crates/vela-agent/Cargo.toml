@@ -27,11 +27,11 @@ ipnet.workspace = true
 async-trait.workspace = true
 fs2.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 libc.workspace = true
-tracing-subscriber.workspace = true
 vela-server = { path = "../vela-server", features = ["test-support"] }
 vela-daemon = { path = "../vela-daemon" }
 vela-ipc.workspace = true

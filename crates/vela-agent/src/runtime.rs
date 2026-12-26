@@ -79,7 +79,9 @@ pub struct RunningNode {
 
 impl RunningNode {
     pub fn status(&self) -> NetworkStatus {
-        self.shared.status()
+        let mut status = self.shared.status();
+        status.service_proxies = self.proxy_status();
+        status
     }
 
     pub fn net_listen_addr(&self) -> std::net::SocketAddr {
@@ -484,6 +486,7 @@ impl NodeShared {
             virtual_interface,
             peers,
             nodes,
+            service_proxies: Vec::new(),
             summary: NetworkSummary::default(),
             last_error: self.last_error.read().ok().and_then(|guard| guard.clone()),
             connected_at: self.connected_at.read().ok().and_then(|guard| *guard),

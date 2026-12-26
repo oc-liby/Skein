@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use vela_types::{VelaError, VelaResult};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 8;
+pub const CURRENT_SCHEMA_VERSION: u32 = 9;
 
 struct Migration {
     version: u32,
@@ -56,6 +56,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 8,
         name: "service_target_binding",
         sql: include_str!("../migrations/0008_service_target_binding.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "network_service_proxies",
+        sql: include_str!("../migrations/0009_network_service_proxies.sql"),
     },
 ];
 
@@ -169,4 +174,69 @@ pub(crate) fn sha256_hex(text: &str) -> String {
 
 pub(crate) fn db_error(context: &str, error: rusqlite::Error) -> VelaError {
     VelaError::internal(format!("database error while {context}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_v8_network_config_to_v9_with_empty_proxy_allowlist() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        configure_connection(&connection).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    checksum TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                );",
+            )
+            .unwrap();
+        for migration in &MIGRATIONS[..8] {
+            connection.execute_batch(migration.sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations (version, name, checksum, applied_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        migration.version,
+                        migration.name,
+                        sha256_hex(migration.sql),
+                        Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+            connection
+                .pragma_update(None, "user_version", migration.version)
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO network_configs
+                    (id, network_id, node_name, coordination_url, direct_mode,
+                     enable_tun, auto_connect, updated_at)
+                 VALUES (1, 'net_00000000000000000000000000000001', 'legacy-node',
+                         'quic://coordinator.example:4433', 'auto', 1, 0,
+                         '2026-12-26T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let version: u32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let proxies: String = connection
+            .query_row(
+                "SELECT service_proxies_json FROM network_configs WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(proxies, "[]");
+    }
 }

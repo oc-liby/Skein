@@ -787,6 +787,7 @@ export const zh = {
   "status.relayed": "中继",
   "status.unreachable": "不可达",
   "status.enrolling": "入网中",
+  "status.listening": "监听中",
 
   "network.title": "虚拟局域网",
   "network.desc":
@@ -951,6 +952,20 @@ export const zh = {
     "索引序号 {seq}。实时显示状态、路径、连接数与流量。",
   "forward.noForwards": "暂无端口转发",
   "forward.noForwardsDesc": "创建后点击启动即可监听本机回环端口。",
+  "forward.proxyTitle": "目标侧服务代理",
+  "forward.proxyDesc":
+    "目标节点 Agent 的 127.0.0.1 服务代理状态；GUI 从 network.status 快照初始化，并随 service.proxy.state 实时更新。",
+  "forward.noProxyStatus": "暂无目标侧代理状态",
+  "forward.noProxyStatusDesc":
+    "daemon 内嵌节点启用 service_proxies 后会写入 network.status 与事件流；独立 Agent 当前不回传 daemon，可在其日志或 `vela-agent run --json` 中查看。",
+  "forward.proxyEndpoint": "代理端点",
+  "forward.proxyBinding": "VIP 绑定地址",
+  "forward.proxyLoopback": "目标 127.0.0.1",
+  "forward.proxyConnections": "连接 / 会话",
+  "forward.proxyTraffic": "累计流量",
+  "forward.proxyLastError": "最后一次错误",
+  "forward.proxyRejected": "拒绝 {count}",
+  "forward.proxyDatagrams": "数据报 {sent}/{received}",
   "forward.events": "转发事件",
   "forward.eventsDesc": "服务与转发状态变化事件；流量统计在表格中实时刷新。",
   "forward.noEvents": "暂无转发事件",
@@ -1865,6 +1880,7 @@ export const en: Record<MessageKey, string> = {
   "status.relayed": "Relayed",
   "status.unreachable": "Unreachable",
   "status.enrolling": "Enrolling",
+  "status.listening": "Listening",
 
   "network.title": "Virtual LAN",
   "network.desc":
@@ -2030,6 +2046,20 @@ export const en: Record<MessageKey, string> = {
     "Snapshot seq {seq}. Shows live status, path, connection counts and traffic.",
   "forward.noForwards": "No port forwards",
   "forward.noForwardsDesc": "Create one and start it to listen on a local loopback port.",
+  "forward.proxyTitle": "Target-side service proxies",
+  "forward.proxyDesc":
+    "127.0.0.1 service proxies reported by target Agents; the GUI initializes from the network.status snapshot and updates live via service.proxy.state.",
+  "forward.noProxyStatus": "No target proxy status yet",
+  "forward.noProxyStatusDesc":
+    "The daemon-embedded node reports through network.status and the event stream when service_proxies are enabled; standalone Agents do not currently report back to the daemon, so inspect their logs or `vela-agent run --json`.",
+  "forward.proxyEndpoint": "Proxy endpoint",
+  "forward.proxyBinding": "VIP bind address",
+  "forward.proxyLoopback": "Target 127.0.0.1",
+  "forward.proxyConnections": "Connections / sessions",
+  "forward.proxyTraffic": "Cumulative traffic",
+  "forward.proxyLastError": "Last error",
+  "forward.proxyRejected": "Rejected {count}",
+  "forward.proxyDatagrams": "Datagrams {sent}/{received}",
   "forward.events": "Forward events",
   "forward.eventsDesc": "Service and forward state transitions; traffic updates live in the table.",
   "forward.noEvents": "No forward events",

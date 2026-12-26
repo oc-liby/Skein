@@ -112,6 +112,7 @@ scripts/install-daemon.sh uninstall --mode user
 | 转发端口冲突 | `forward.status` / `conflict`；检查本机端口与现有 forward；更新/删除冲突项 |
 | 策略拒绝 | `service` 的 allowed/denied CIDR/端口；deny 优先；非回环绑定需要显式 `allow_non_loopback` 与审计 |
 | 目标 `127.0.0.1` 服务不可访问 | 先确认目标 Agent 配置了显式白名单（`vela-agent run --service-proxy tcp:8080=8080`、`node deploy/install-command --service-proxy ...` 或 GUI 网络页），重启后 `vela node list` 应出现 `service-proxy` 能力；再以 `vela service create ... --loopback-port 8080` 声明 `loopback_proxy` 并启动 `forward`。若 forward 仍 `degraded` 且 `details.reason=target_service_proxy_unavailable`，说明目标未声明能力或白名单未启用；检查目标 `127.0.0.1:8080` 服务、VIP 监听端口冲突与 Agent 日志。 |
+| Agent 日志/`--json` 输出 | 用 `RUST_LOG=debug`（PowerShell：`$env:RUST_LOG="debug"`）开启 `vela-agent` 日志；日志只写 stderr，`--json` 的 stdout 仅输出子命令约定的 JSON（`run --json` 为启动摘要），重定向时可分别保存。内嵌节点代理状态可在 `vela network status` 的 `service_proxies` 或 `service.proxy.state` 事件中查看；独立 Agent 当前不回传 daemon。 |
 
 ## 8. 事件、设置与审计
 

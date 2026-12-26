@@ -16,7 +16,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 已实现并真实测试：
 
 - Cargo workspace 与模块划分：`types / core / store / ipc / daemon / cli / agent / server / gui`
-- SQLite v7 持久化、校验和迁移器、WAL、主机与分组 CRUD、标签、搜索、乐观锁、SSH 算法/主机密钥/重连/代理/跳板配置，以及 M3 `network_configs`（v6 含故障切换端点）、M4 `services`/`forwards`（目标策略、监听配置、启停意图、状态/错误、版本与引用约束）、M6 `sessions` 会话崩溃恢复检查点
+- SQLite v9 持久化、校验和迁移器、WAL、主机与分组 CRUD、标签、搜索、乐观锁、SSH 算法/主机密钥/重连/代理/跳板配置，以及 M3 `network_configs`（v6 故障切换端点、v9 内嵌节点 `service_proxies_json`）、M4 `services`/`forwards`（目标策略、v8 目标绑定、监听配置、启停意图、状态/错误、版本与引用约束）、M6 `sessions` 会话崩溃恢复检查点
 - 本地 IPC：Unix Domain Socket / Windows Named Pipe，16 字节二进制帧头，HMAC-SHA256 双向认证与版本协商；Windows 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`，Unix/Windows 令牌文件权限/ACL 校验（Windows 原生已实测管道 SDDL 仅当前用户 SID 与令牌受保护 ACL）
 - 常驻 daemon：单实例锁、私有令牌文件（0600/当前用户 ACL）、优雅关闭、结构化日志、每连接 32 个在途请求上限、排队背压与请求硬超时、120+ 并发请求测试
 - CLI 通过本地 IPC 连接 daemon（绝不直接访问数据库），输出结构化 JSON
@@ -54,7 +54,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M4 直连与界面**：候选地址非回环优先并并发竞速 QUIC 握手，入站直连在 peer task 注册前进入有界 pending 队列；GUI 新增虚拟局域网与 P2P 端口转发页面，状态/流量/路径与 CLI 实时一致
 - **M4 集成测试**：宿主 TUN 节点 + 独立 netns/TUN 目标节点 + 本地 TCP/UDP echo 服务，验证直连与中继转发、长连接跨中继→直连升级、对端离线降级/恢复、虚拟局域网断开/重连恢复、策略/端口错误码与审计、事件序列、端口释放以及宿主/netns 无新增网卡与路由；Rust workspace 共 119 项测试通过
 - **SFTP 远端目录浏览**：新增 `sftp.list`、CLI `sftp ls` 与 FilesPage 目录浏览器（进入目录/上级/面包屑/路径/刷新/选文件下载/上传到当前目录/加载/空/错误态），保留原有上传/下载校验、续传、进度与取消
-- **目标节点侧 127.0.0.1 服务代理**：`vela-agent`/节点运行时按显式 `service_proxies` 白名单在 VIP 上对 TCP/UDP 转发到 `127.0.0.1`；`node deploy`/`node install-command`/GUI 网络页可写入白名单；`service.target_binding=loopback_proxy`（schema v8）由 CLI/GUI 展示并写审计，目标未声明 `service-proxy` 能力时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继
+- **目标节点侧 127.0.0.1 服务代理**：`vela-agent`/节点运行时按显式 `service_proxies` 白名单在 VIP 上对 TCP/UDP 转发到 `127.0.0.1`；`network connect`/`node deploy`/`node install-command`/GUI 网络页可写入白名单，内嵌节点配置由 schema v9 持久化并随 `auto_connect` 恢复；`NetworkStatus.service_proxies` 提供真实快照，监听/错误/停止通过 `service.proxy.state` 实时更新；`service.target_binding=loopback_proxy`（schema v8）由 CLI/GUI 展示并写审计，目标未声明 `service-proxy` 能力时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继
 - **M5 多实例与弱状态**：`WeakState` 抽象（SQLite 共享/内存）、`server_instances` / `node_presence` / `pending_relays` / `relay_load` / `server_meta` 共享表、实例心跳与节点在场同步、跨实例待配对中继、UTC 月周期配额（`node_usage_periods`）、区域/优先级/负载/权重中继调度与容量拒绝
 - **M5 热加载与发布控制**：`rollout.hot_reload` 文件哈希监听 + SIGHUP + mTLS admin `reload`；limits/observability/rollout/relays/relay 容量/TLS 证书/票据密钥可热更；监听地址变化先绑定新监听再停止旧 accept（已有连接保持）；`/readyz` 就绪门控、`/status` JSON、排水拒绝新 register/hello/allocate 并广播 `server.draining`；灰度准入与 `rollout set-canary`（0 = 回滚）；`cert rotate --kind server|admin-server|ticket|ca` 与备份/双公钥过渡
 - **M5 Agent 故障切换**：主/备协调端点与中继回退（`--failover-coordination-url`/`--failover-relay-url`，SQLite v6 持久化）、`server.draining` 即时迁移、灰度重定向不浪费一次性令牌、状态中反映当前活跃端点与候选端点
@@ -284,7 +284,7 @@ vela/
 ├── crates/
 │   ├── vela-types/                # ID、错误码、事件、RPC、操作、网络契约
 │   ├── vela-core/                 # 领域校验、应用服务、SSH/SFTP、凭据端口、TCP/UDP 转发引擎
-│   ├── vela-store/                # SQLite v7 迁移与事务性仓储实现（含 failover/service/forward/sessions）
+│   ├── vela-store/                # SQLite v9 迁移与事务性仓储实现（含 failover/service/forward/sessions/network proxies）
 │   ├── vela-ipc/                  # 本地 IPC 帧、握手、传输、客户端
 │   ├── vela-network/              # 节点身份/CA/票据、协议、QUIC/TLS、UDP mux、TUN/Wintun/utun
 │   ├── vela-daemon/               # 常驻进程、事件总线、操作管理、RPC 分发

@@ -309,6 +309,8 @@ vela-server --json cert rotate --config /var/lib/vela-server/server.json --kind 
 - `run --config <file> [--token...] [--ca-file] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port]`：入网并运行节点数据面；未注册时可携带令牌首次自动 enroll；
 - `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary vela-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`vela-agent run` 也支持同名参数覆盖。
 
+`vela-agent` 的 tracing 日志由 `RUST_LOG` 控制（默认 `info`，例如 `RUST_LOG=debug vela-agent run ...`；PowerShell 可用 `$env:RUST_LOG="debug"`），并固定写入 stderr。`--json` 模式不会把日志混入 stdout：stdout 只保留该子命令约定的输出，`run --json` 仅输出连接/启动摘要 JSON，诊断日志继续走 stderr，便于脚本管道解析。
+
 M5 故障切换行为：
 
 - `enroll`/首次注册按 `coordination_urls()`（主 + failover）顺序尝试；`unavailable`（排水/灰度）/连接失败切换下一个端点，`auth_failed` 立即失败；`node.register` 的灰度/排水拒绝发生在消费令牌前，令牌不浪费；

@@ -15,7 +15,7 @@ PRAGMA temp_store = MEMORY;
 ```
 
 - 并发模型：daemon 内单连接由 `Mutex` 保护；写事务使用 `BEGIN IMMEDIATE` 串行化。桌面单用户场景优先保证一致性与可预测性，而不是多写并发吞吐。
-- schema 当前版本：**8**（`PRAGMA user_version = 8`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
+- schema 当前版本：**9**（`PRAGMA user_version = 9`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
 
 ## 2. 迁移机制
 
@@ -38,7 +38,7 @@ CREATE TABLE schema_migrations (
   3. 校验最终版本等于编译期 `CURRENT_SCHEMA_VERSION`。
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
 
-## 3. 当前 schema（v8）
+## 3. 当前 schema（v9）
 
 ### 3.1 `groups`
 
@@ -226,7 +226,7 @@ CREATE INDEX idx_event_log_ts ON event_log(ts);
 ```
 
 - `seq` 为 `AUTOINCREMENT` 单调递增，是 GUI/CLI 事件排序与 `event.replay` 游标重放的基础；保留策略只删旧行，不重置序列。
-- 当前持久事件主题：`host.created/updated/deleted`、`host.imported`、`group.created/updated/deleted`、`operation.queued/updated/completed/failed/cancelled`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`。
+- 当前持久事件主题：`host.created/updated/deleted`、`host.imported`、`group.created/updated/deleted`、`operation.queued/updated/completed/failed/cancelled`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`。
 - `network.node.state` 与 `network.path.changed` 的 payload 分别为 `NodeStateEvent` 与 `PathChangeEvent`；`NetworkStatus.seq` 取当前 `event_log` 最大序号，供快照与事件衔接。
 - `forward.state` payload 为 `ForwardStateEvent`；`ForwardStatusSnapshot.seq` 取当前 `event_log` 最大序号，与网络快照采用同一套“快照 + 游标”语义。
 - `session.output`、`sftp.progress` 与 `forward.traffic` 为 **ephemeral** 事件，不写入 `event_log`；其 `EventEnvelope.seq` 使用 daemon 本地高半区（`>= 2^63`）计数。`session.output` payload 内每会话 `seq`/`offset` 提供有序性；`sftp.progress` 用 `operation_id` 关联异步操作；`forward.traffic` 携带 `forward_id`、当前 `path` 与 `ForwardStats`，约每秒按变化推送。
@@ -315,12 +315,14 @@ CREATE TABLE network_configs (
     direct_mode TEXT NOT NULL,
     enable_tun INTEGER NOT NULL,
     auto_connect INTEGER NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    service_proxies_json TEXT NOT NULL DEFAULT '[]'
 );
 ```
 
 - 单行表（`id = 1`）保存本地 daemon 的当前虚拟局域网连接配置；`network.connect` 成功准备后写入，`network.disconnect` 清除 `auto_connect`。
 - 迁移 v6 新增 `failover_coordination_urls_json` / `failover_relay_urls_json`，保存用户显式配置的多实例/多区域备用端点（字符串数组 JSON）；不接受凭据或令牌。
+- 迁移 v9 新增 `service_proxies_json`，保存 daemon 内嵌节点的显式 `LoopbackServiceProxy[]` 白名单；`auto_connect` 恢复连接时一并传回 Agent 运行时，启用项要求 TUN。`NetworkStatus.service_proxies` 是运行时快照，不从此表伪造。
 - **不保存**注册令牌、节点私钥、密码或中继票据；`relay_url` 可为空（用户可仅配置协调服务器）。`ca_cert_pem` 仅在用户显式提供 PEM 时保存，对应 CA 文件内容也写入 `<data_dir>/network/ca.crt`。
 - 节点身份与注册结果保存在文件系统：`<data_dir>/network/{node.key,node.crt,ca.crt,enrolled.json,node.lock}`（目录 `0700`，私钥/证书/状态 `0600`）；`enrolled.json` 只含 `node_id`、网络与 VIP、证书到期时间，不含令牌。
 - 自部署 `vela-server` 的节点/租户/VIP/令牌/用量/弱状态位于服务器自己的 SQLite（默认 `<server_data_dir>/server.db`），与本地 daemon 的 `vela.db` 及本机节点私钥完全分离。服务器表见 §3.13。
@@ -517,7 +519,7 @@ CREATE TABLE sessions (
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*` | 归档/压缩与哈希链（后续） |
 | 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v6 含故障切换端点）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；服务器节点/VIP/令牌/用量/弱状态/月度配额在 `server.db` | 多网络聚合、流量历史持久化（可选）；外部共享状态适配器（未实现） |
+| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；服务器节点/VIP/令牌/用量/弱状态/月度配额在 `server.db` | 多网络聚合、流量历史持久化（可选）；外部共享状态适配器（未实现） |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。

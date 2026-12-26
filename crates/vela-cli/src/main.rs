@@ -649,6 +649,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
             NetworkCommand::Connect(connect) => {
                 validate_wait_timeout(connect.wait_timeout_ms)?;
                 let token = resolve_optional_token(&connect.enrollment)?;
+                let service_proxies = parse_service_proxies(&connect.service_proxies)?;
                 let params = json!({
                     "network_id": connect.network_id,
                     "node_name": connect.node_name,
@@ -663,6 +664,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
                     "direct_mode": if connect.relay_only { "relay_only" } else { "auto" },
                     "enable_tun": !connect.no_tun,
                     "auto_connect": connect.auto_connect,
+                    "service_proxies": service_proxies,
                 });
                 Ok(Prepared::OperationStart {
                     request: request_with_flags(cli, methods::NETWORK_CONNECT, params),

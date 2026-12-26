@@ -8,6 +8,81 @@ async fn service_proxy_cli_validation_and_install_command_config() {
     let dir = TempDir::new().unwrap();
     let _daemon = start_daemon(&dir, None).await;
 
+    let initial_status = run_cli(&dir, &["--json", "network", "status"], None).await;
+    assert_eq!(
+        initial_status.expect_ok()["result"]["service_proxies"],
+        serde_json::json!([])
+    );
+
+    let rejected_no_tun = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "network",
+            "connect",
+            "--network-id",
+            "net_00000000000000000000000000000001",
+            "--node-name",
+            "embedded-proxy",
+            "--coordination-url",
+            "quic://127.0.0.1:7443",
+            "--token",
+            "one-time-token",
+            "--no-tun",
+            "--service-proxy",
+            "tcp:8080=8080",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(rejected_no_tun.code, Some(2));
+    assert_eq!(
+        rejected_no_tun.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+    assert!(
+        rejected_no_tun.json.as_ref().unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("service_proxies require")
+    );
+
+    let ca_file = dir.path().join("ca.crt");
+    std::fs::write(
+        &ca_file,
+        "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let preview = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "network",
+            "connect",
+            "--network-id",
+            "net_00000000000000000000000000000001",
+            "--node-name",
+            "embedded-proxy",
+            "--coordination-url",
+            "quic://127.0.0.1:7443",
+            "--ca-file",
+            ca_file.to_str().unwrap(),
+            "--token",
+            "one-time-token",
+            "--service-proxy",
+            "tcp:8080=127.0.0.1:3000",
+        ],
+        None,
+    )
+    .await;
+    let preview = preview.expect_ok()["result"].clone();
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["service_proxies"][0]["protocol"], "tcp");
+    assert_eq!(preview["service_proxies"][0]["virtual_port"], 8080);
+    assert_eq!(preview["service_proxies"][0]["loopback_port"], 3000);
+
     let invalid_port = run_cli(
         &dir,
         &[
@@ -64,12 +139,6 @@ async fn service_proxy_cli_validation_and_install_command_config() {
         "validation_failed"
     );
 
-    let ca_file = dir.path().join("ca.crt");
-    std::fs::write(
-        &ca_file,
-        "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n",
-    )
-    .unwrap();
     let generated = run_cli(
         &dir,
         &[

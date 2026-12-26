@@ -75,7 +75,7 @@ npm run build --prefix crates\vela-gui\frontend
 - **开机自启**：GUI 命令 `autostart_set(enabled=true)` 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Vela`，值为 `"C:\Users\liuws\AppData\Local\Vela\vela-gui.exe" --minimized`；`autostart_set(enabled=false)` 删除该值。
 - **命名管道 DACL**：对运行中 daemon 的管道 `\\.\pipe\vela-972f278160d5a50a` 用 `CreateFileW` + `GetSecurityInfo(SE_KERNEL_OBJECT)` 查询，SDDL 为 `D:(A;;0x12019f;;;S-1-5-21-2482107046-953068915-3310415373-1001)`：仅当前用户 SID 有一条允许 ACE，无其他主体；`create_pipe_server` 同时启用 `PIPE_REJECT_REMOTE_CLIENTS`（`vela-ipc` 单测覆盖）。
 - **令牌文件 ACL**：`%APPDATA%\Vela\Vela\data\run\ipc.token` 的 `AreAccessRulesProtected=True`，仅一条非继承 ACE：`DESKTOP-I9VKNL5\liuws FullControl`。
-- **覆盖升级/重装**：在旧安装上通过 CLI 创建主机 `upgrade-probe`，停止旧 daemon 后运行新安装器 `/S`，退出码 0；安装后的 daemon 与 GUI 仍显示 `upgrade-probe`（主机数 1）、Schema v7、事件游标 1，`%APPDATA%\Vela\Vela\data\vela.db` 保留。
+- **覆盖升级/重装**：在旧安装上通过 CLI 创建主机 `upgrade-probe`，停止旧 daemon 后运行新安装器 `/S`，退出码 0；安装后的 daemon 与 GUI 仍显示 `upgrade-probe`（主机数 1）、Schema v7（该次验收时的版本；当前已迁移至 v9）、事件游标 1，`%APPDATA%\Vela\Vela\data\vela.db` 保留。
 - **卸载**：`%LOCALAPPDATA%\Vela\uninstall.exe /S` 退出码 0；安装目录、卸载注册表项、开始菜单与桌面快捷方式均移除；`%APPDATA%\Vela\Vela\data` 保留（含 `vela.db`、`run/ipc.token`、`gui-window-state.json` 等）。
 
 ## 6. MSI 与便携包
@@ -194,6 +194,6 @@ Set-Location C:\Users\liuws\Desktop\DSH\vela
 本分支补齐远端 SFTP 目录浏览与目标节点侧 `127.0.0.1` 服务代理，不改变第 11 节管理员三项的“未验证”状态：
 
 - **SFTP 目录浏览**：新增 `sftp.list` 同步 RPC、核心规范化/排序/截断/超时、CLI `vela sftp ls`、FilesPage 远端目录浏览器；Windows 原生运行 `cargo test -p vela-cli --test m2_sftp_list`（1 项通过，覆盖 dry-run/上限/超时/本机会话拒绝/方法与能力/审计），前端 `npm test` 覆盖目录导航纯逻辑（13 文件 / 40 项通过）。
-- **目标节点侧 `127.0.0.1` 代理**：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发与统计、`service-proxy` 能力、`service.target_binding`（schema v8）、Forward 快照/就绪检查、`service.proxy.state` 事件与 CLI/GUI 配置；Windows 原生运行 `cargo test -p vela-agent service_proxy`（真实 TCP/UDP 回环转发与清理通过）、`cargo test -p vela-store --test service_target_binding`、`cargo test -p vela-cli --test m4_service_proxy_contract`、`cargo test -p vela-agent --test cli` 与 `cargo test -p vela-daemon forward::tests` 均通过。
+- **目标节点侧 `127.0.0.1` 代理**：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发与统计、`service-proxy` 能力、`service.target_binding`（schema v8；当前最新 schema v9）、Forward 快照/就绪检查、`service.proxy.state` 事件与 CLI/GUI 配置；Windows 原生运行 `cargo test -p vela-agent service_proxy`（真实 TCP/UDP 回环转发与清理通过）、`cargo test -p vela-store --test service_target_binding`、`cargo test -p vela-cli --test m4_service_proxy_contract`、`cargo test -p vela-agent --test cli` 与 `cargo test -p vela-daemon forward::tests` 均通过。
 - **WSL Kali Linux（root）补充实测**：离线复用本地 Cargo 缓存运行 `m2_sftp` 目录列表用例（真实 OpenSSH，1 项通过）与 `m4_forward` 真实双节点 TUN/netns 用例（1 项通过，含目标服务仅监听 `127.0.0.1`、目标 Agent 在 VIP 端口代理、直连与仅中继路径转发、`service-proxy` 能力/`target_binding`/审计及无新增网卡/路由断言）。
 - **仍保持未验证**：Windows 真实 Wintun 网卡/IP/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装、Windows 真实 Wintun 跨机 loopback 代理路径；见第 11 与第 12 节。

@@ -13,10 +13,10 @@ use vela_core::{
 use vela_store::{CURRENT_SCHEMA_VERSION, SqliteStore, StoredSession};
 use vela_types::{
     AuditQuery, CredentialKind, CredentialMetadata, CredentialRef, CredentialStatus, DeleteResult,
-    ErrorCode, EventEnvelope, GroupCreate, GroupUpdate, HostCreate, HostId, HostKeyPolicy,
-    HostListQuery, HostPatch, HostUpdate, Operation, OperationId, OperationListQuery,
-    OperationStatus, RequestId, SessionId, SettingsSetParams, SshAlgorithmPreferences,
-    VaultBackend, VelaError, VelaResult,
+    ErrorCode, EventEnvelope, ForwardProtocol, GroupCreate, GroupUpdate, HostCreate, HostId,
+    HostKeyPolicy, HostListQuery, HostPatch, HostUpdate, LoopbackServiceProxy, Operation,
+    OperationId, OperationListQuery, OperationStatus, RequestId, SessionId, SettingsSetParams,
+    SshAlgorithmPreferences, VaultBackend, VelaError, VelaResult,
 };
 
 #[derive(Default)]
@@ -724,6 +724,12 @@ fn network_failover_endpoints_persist_across_reopen() {
         relay_url: Some("quic://relay-a.example.com:7444".to_owned()),
         failover_coordination_urls: vec!["quic://coord-b.example.com:7443".to_owned()],
         failover_relay_urls: vec!["quic://relay-b.example.com:7444".to_owned()],
+        service_proxies: vec![LoopbackServiceProxy {
+            protocol: ForwardProtocol::Tcp,
+            virtual_port: 8080,
+            loopback_port: 3000,
+            enabled: true,
+        }],
         ca_file: None,
         ca_cert_pem: None,
         interface_name: None,
@@ -744,6 +750,7 @@ fn network_failover_endpoints_persist_across_reopen() {
         config.failover_coordination_urls
     );
     assert_eq!(loaded.failover_relay_urls, config.failover_relay_urls);
+    assert_eq!(loaded.service_proxies, config.service_proxies);
     assert_eq!(reopened.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
 }
 

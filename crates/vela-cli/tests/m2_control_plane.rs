@@ -240,7 +240,7 @@ async fn settings_events_audit_diagnose_and_restart() {
     let diagnose = run_cli(&dir, &["--json", "diagnose"], None).await;
     let diagnosis = diagnose.expect_ok()["result"].clone();
     assert_eq!(diagnosis["product"], "vela");
-    assert_eq!(diagnosis["database"]["schema_version"], 8);
+    assert_eq!(diagnosis["database"]["schema_version"], 9);
     assert_eq!(diagnosis["database"]["ok"], true);
     assert_eq!(diagnosis["database"]["journal_mode"], "wal");
     assert_eq!(diagnosis["vault"]["backend"], "encrypted_file");

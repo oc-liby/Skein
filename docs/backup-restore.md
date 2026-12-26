@@ -80,7 +80,7 @@ Windows 恢复前必须先退出 GUI 托盘、停止 `VelaDaemon` 服务并确�
 
 ## 6. 数据库版本兼容
 
-- 当前 schema 版本为 **v7**（v7 新增会话检查点 `sessions` 表）；
+- 当前 schema 版本为 **v9**（v7 新增会话检查点 `sessions` 表，v8 新增目标绑定，v9 新增内嵌节点 `network_configs.service_proxies_json`）；
 - 备份清单记录 `schema_version`；
 - 旧版本客户端不应打开更高 schema 的数据库（daemon 会拒绝启动并报告不匹配）；
 - 恢复较旧备份后启动新 daemon 会自动执行校验和迁移；回滚二进制前应先恢复与旧版本匹配的备份。
@@ -90,7 +90,7 @@ Windows 恢复前必须先退出 GUI 托盘、停止 `VelaDaemon` 服务并确�
 本仓库已执行：
 
 ```text
-合成数据目录（SQLite v7 + vault + network + run/token）→ backup → inspect → restore
+合成数据目录（SQLite v9 + vault + network + run/token）→ backup → inspect → restore
 验证：数据库行/user_version 保留、vault 文件一致、run/token 与 node.lock 未进入归档。
 ```
 

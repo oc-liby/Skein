@@ -43,6 +43,10 @@ import {
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
 import { formatServiceTarget } from "../utils/serviceProxy";
+import {
+  serviceProxyEventSummary,
+  sortServiceProxyStatuses,
+} from "../utils/serviceProxyState";
 
 function pathTone(path?: string | null): "success" | "info" | "warning" | "danger" | "neutral" {
   switch (path) {
@@ -53,6 +57,21 @@ function pathTone(path?: string | null): "success" | "info" | "warning" | "dange
     case "connecting":
       return "warning";
     case "unreachable":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+function proxyStateTone(
+  state: string,
+): "success" | "info" | "warning" | "danger" | "neutral" {
+  switch (state) {
+    case "listening":
+      return "success";
+    case "starting":
+      return "warning";
+    case "failed":
       return "danger";
     default:
       return "neutral";
@@ -89,6 +108,7 @@ export function ForwardPage() {
     services,
     forwards,
     forwardSeq,
+    serviceProxies,
     eventFeed,
     refreshNetwork,
     refreshServices,
@@ -165,6 +185,11 @@ export function ForwardPage() {
         .sort((left, right) => right.seq - left.seq)
         .slice(0, 30),
     [eventFeed],
+  );
+
+  const proxyStatuses = useMemo(
+    () => sortServiceProxyStatuses(serviceProxies),
+    [serviceProxies],
   );
 
   const nodes: NetworkNode[] = networkStatus?.nodes ?? [];
@@ -624,6 +649,104 @@ export function ForwardPage() {
       <section className="card">
         <div className="card-header">
           <div>
+            <h3>{t("forward.proxyTitle")}</h3>
+            <p>{t("forward.proxyDesc")}</p>
+          </div>
+          <StatusBadge tone="teal">{proxyStatuses.length}</StatusBadge>
+        </div>
+        {proxyStatuses.length === 0 ? (
+          <EmptyState
+            compact
+            icon={<Server size={20} />}
+            title={t("forward.noProxyStatus")}
+            description={t("forward.noProxyStatusDesc")}
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{t("forward.proxyEndpoint")}</th>
+                  <th>{t("common.status")}</th>
+                  <th>{t("forward.proxyBinding")}</th>
+                  <th>{t("forward.proxyLoopback")}</th>
+                  <th>{t("forward.proxyConnections")}</th>
+                  <th>{t("forward.proxyTraffic")}</th>
+                  <th>{t("forward.proxyLastError")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {proxyStatuses.map((proxy) => {
+                  const node = nodes.find((item) => item.node_id === proxy.node_id);
+                  return (
+                    <tr key={`${proxy.node_id}:${proxy.protocol}:${proxy.virtual_port}`}>
+                      <td>
+                        <div className="cell-main mono">
+                          {proxy.protocol.toUpperCase()}:{proxy.virtual_port}
+                        </div>
+                        <div className="cell-sub">
+                          {node?.node_name ?? shortId(proxy.node_id, 10)}
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge tone={proxyStateTone(proxy.state)} dot>
+                          {t(
+                            `status.${proxy.state}` as Parameters<typeof t>[0],
+                          )}
+                        </StatusBadge>
+                      </td>
+                      <td className="mono">{proxy.bind_address}</td>
+                      <td className="mono">127.0.0.1:{proxy.loopback_port}</td>
+                      <td>
+                        <div>
+                          {proxy.connections_active} / {proxy.connections_total}
+                        </div>
+                        <div className="cell-sub">
+                          {t("forward.proxyRejected", {
+                            count: proxy.connections_rejected,
+                          })}
+                          {proxy.protocol === "udp"
+                            ? ` · ${t("forward.proxyDatagrams", {
+                                sent: proxy.datagrams_sent,
+                                received: proxy.datagrams_received,
+                              })}`
+                            : ""}
+                        </div>
+                      </td>
+                      <td className="mono">
+                        <div>↑ {formatBytes(proxy.bytes_sent)}</div>
+                        <div className="cell-sub">
+                          ↓ {formatBytes(proxy.bytes_received)}
+                        </div>
+                      </td>
+                      <td>
+                        {proxy.last_error ? (
+                          <span
+                            className="mono"
+                            style={{
+                              color: "var(--danger)",
+                              fontSize: 11,
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            [{proxy.last_error.code}] {proxy.last_error.message}
+                          </span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <div>
             <h3>{t("forward.events")}</h3>
             <p>{t("forward.eventsDesc")}</p>
           </div>
@@ -635,8 +758,11 @@ export function ForwardPage() {
           <div className="compact-list">
             {forwardEvents.map((event) => {
               const payload = event.payload as Record<string, unknown>;
+              const proxySummary = serviceProxyEventSummary(event);
               const label =
-                event.topic === "forward.state"
+                proxySummary
+                  ? proxySummary.label
+                  : event.topic === "forward.state"
                   ? `${String(payload.previous ?? "—")} → ${String(payload.status ?? "—")}`
                   : event.topic;
               return (
@@ -650,7 +776,9 @@ export function ForwardPage() {
                       {payload.id ? ` · ${shortId(String(payload.id), 10)}` : ""}
                     </div>
                     <div className="compact-row-meta">
-                      {String(payload.reason ?? payload.name ?? t("common.none"))}
+                      {proxySummary
+                        ? proxySummary.detail
+                        : String(payload.reason ?? payload.name ?? t("common.none"))}
                     </div>
                   </div>
                   <span className="compact-row-time">
