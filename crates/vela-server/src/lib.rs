@@ -7,6 +7,7 @@
 
 pub mod admin;
 pub mod bootstrap;
+pub mod ca_cutover;
 pub mod cluster;
 pub mod config;
 pub mod coordination;
@@ -21,6 +22,12 @@ pub use admin::AdminClient;
 pub use bootstrap::{
     CertRotateOptions, CertRotateResult, CertRotationKind, ServerInitOptions, ServerInitResult,
     ServerPaths, init_server, rotate_certificate,
+};
+pub use ca_cutover::{
+    CA_CUTOVER_SCHEMA_VERSION, CaCutoverPhase, CaCutoverState, CaCutoverStatus,
+    DEFAULT_CA_CUTOVER_GRACE_SECONDS, MAX_CA_CUTOVER_GRACE_SECONDS, begin_ca_cutover,
+    ca_cutover_status, complete_ca_cutover, load_ca_cutover_state, node_trust_bundle,
+    promote_ca_cutover, rollback_ca_cutover,
 };
 pub use cluster::{RelayLoadRecord, WeakState, open_weak_state, select_relay};
 pub use config::{

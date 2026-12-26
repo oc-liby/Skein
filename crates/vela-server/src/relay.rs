@@ -35,6 +35,7 @@ use vela_network::transport::{
 use vela_types::{ErrorCode, NodeId, RelayTicketClaims, VelaError, VelaResult};
 
 use crate::bootstrap::ServerPaths;
+use crate::ca_cutover::relay_client_ca_bundle;
 use crate::cluster::{self, RelayLoadRecord, WeakState};
 use crate::config::{LimitsConfig, RelayConfig, ServerConfig};
 use crate::metrics::ServerMetrics;
@@ -178,7 +179,7 @@ struct RelayTls {
     client_ca_pem: String,
 }
 
-fn load_relay_tls(config: &ServerConfig) -> VelaResult<RelayTls> {
+fn load_relay_tls(config: &ServerConfig, paths: &ServerPaths) -> VelaResult<RelayTls> {
     let relay = config
         .relay
         .as_ref()
@@ -200,20 +201,11 @@ fn load_relay_tls(config: &ServerConfig) -> VelaResult<RelayTls> {
             "relay requires client_ca_file for mTLS node authentication",
         ));
     };
-    let mut client_ca_pem = std::fs::read_to_string(client_ca_file).map_err(|error| {
-        VelaError::unavailable(format!(
-            "cannot read relay client CA {client_ca_file}: {error}"
-        ))
-    })?;
-    if let Some(previous) = &relay.tls.client_ca_previous_file {
-        let previous_pem = std::fs::read_to_string(previous).map_err(|error| {
-            VelaError::unavailable(format!(
-                "cannot read previous relay client CA {previous}: {error}"
-            ))
-        })?;
-        client_ca_pem.push('\n');
-        client_ca_pem.push_str(&previous_pem);
-    }
+    let client_ca_pem = relay_client_ca_bundle(
+        paths,
+        client_ca_file,
+        relay.tls.client_ca_previous_file.as_deref(),
+    )?;
     Ok(RelayTls {
         cert_pem,
         key_pem,
@@ -322,7 +314,7 @@ impl RelayRuntime {
             VelaError::validation(format!("invalid relay.listen address `{}`", relay.listen))
         })?;
         let verifier = load_relay_verifier(&config, paths)?;
-        let tls = load_relay_tls(&config)?;
+        let tls = load_relay_tls(&config, paths)?;
         let (force_shutdown, force_rx) = watch::channel(false);
         let limiter = Arc::new(ConnectionLimiter::new(
             config.limits.max_connections_per_ip_per_minute,
@@ -458,7 +450,7 @@ impl RelayRuntime {
         };
         let new_config = Arc::new(new_config.clone());
         let new_verifier = Arc::new(load_relay_verifier(&new_config, &self.inner.paths)?);
-        let tls = load_relay_tls(&new_config)?;
+        let tls = load_relay_tls(&new_config, &self.inner.paths)?;
         let new_listen: SocketAddr = new_relay.listen.parse().map_err(|_| {
             VelaError::validation(format!(
                 "invalid relay.listen address `{}`",

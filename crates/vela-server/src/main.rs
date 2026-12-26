@@ -12,8 +12,10 @@ use vela_server::bootstrap::ServerPaths;
 use vela_server::config::load_config;
 use vela_server::store::{EnrollmentTokenRecord, ServerStore};
 use vela_server::{
-    AdminClient, CertRotateOptions, CertRotationKind, ServerConfig, ServerInitOptions,
-    ServerRuntime, effective_plan, example_config, init_server, rotate_certificate,
+    AdminClient, CertRotateOptions, CertRotationKind, DEFAULT_CA_CUTOVER_GRACE_SECONDS,
+    ServerConfig, ServerInitOptions, ServerRuntime, begin_ca_cutover, ca_cutover_status,
+    complete_ca_cutover, effective_plan, example_config, init_server, promote_ca_cutover,
+    rollback_ca_cutover, rotate_certificate,
 };
 use vela_types::{
     NetworkId, NodeId, ServerRole, VelaError, VelaResult, version::AGENT_PROTOCOL_MAX,
@@ -298,6 +300,53 @@ struct CertArgs {
 #[derive(Debug, Subcommand)]
 enum CertCommand {
     Rotate(CertRotateArgs),
+    #[command(name = "ca-cutover")]
+    CaCutover(CaCutoverArgs),
+}
+
+#[derive(Debug, Parser)]
+struct CaCutoverArgs {
+    #[command(subcommand)]
+    command: CaCutoverCommand,
+}
+
+#[derive(Debug, Parser)]
+struct CutoverTargetArgs {
+    #[arg(long)]
+    config: PathBuf,
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Subcommand)]
+enum CaCutoverCommand {
+    /// Generate rollover CAs and start the automatic dual-trust window.
+    Begin {
+        #[command(flatten)]
+        target: CutoverTargetArgs,
+        #[arg(long, default_value_t = DEFAULT_CA_CUTOVER_GRACE_SECONDS)]
+        grace_seconds: u64,
+    },
+    /// Show active/rollover CA hashes and cutover timing.
+    Status {
+        #[command(flatten)]
+        target: CutoverTargetArgs,
+    },
+    /// Promote the rollover CA immediately instead of waiting for automatic promotion.
+    Promote {
+        #[command(flatten)]
+        target: CutoverTargetArgs,
+    },
+    /// Remove the previous CA immediately after promotion.
+    Complete {
+        #[command(flatten)]
+        target: CutoverTargetArgs,
+    },
+    /// Abort a dual-trust window or restore the previous CA before completion.
+    Rollback {
+        #[command(flatten)]
+        target: CutoverTargetArgs,
+    },
 }
 
 #[derive(Debug, Parser)]
@@ -397,6 +446,7 @@ fn run(args: Args) -> i32 {
         },
         Command::Cert(cert) => match cert.command {
             CertCommand::Rotate(rotate) => run_cert_rotate(args.json, rotate),
+            CertCommand::CaCutover(cutover) => run_ca_cutover(args.json, cutover),
         },
     }
 }
@@ -762,6 +812,68 @@ fn run_cert_rotate(json_output: bool, args: CertRotateArgs) -> i32 {
         }
         Err(error) => emit_error(json_output, error),
     }
+}
+
+fn run_ca_cutover(json_output: bool, args: CaCutoverArgs) -> i32 {
+    let result = (|| -> VelaResult<Value> {
+        match args.command {
+            CaCutoverCommand::Begin {
+                target,
+                grace_seconds,
+            } => {
+                let paths = resolve_cutover_paths(&target)?;
+                let state = begin_ca_cutover(&paths, grace_seconds)?;
+                serde_json::to_value(state)
+                    .map_err(|error| VelaError::internal(format!("serialize cutover: {error}")))
+            }
+            CaCutoverCommand::Status { target } => {
+                let paths = resolve_cutover_paths(&target)?;
+                serde_json::to_value(ca_cutover_status(&paths)?)
+                    .map_err(|error| VelaError::internal(format!("serialize cutover: {error}")))
+            }
+            CaCutoverCommand::Promote { target } => {
+                let config = load_config(&target.config, false)?;
+                let paths = ServerPaths::resolve(
+                    &config,
+                    Some(&target.config),
+                    target.data_dir.as_deref(),
+                )?;
+                paths.ensure_initialized()?;
+                let state = promote_ca_cutover(&paths, Some(&config))?;
+                serde_json::to_value(state)
+                    .map_err(|error| VelaError::internal(format!("serialize cutover: {error}")))
+            }
+            CaCutoverCommand::Complete { target } => {
+                let paths = resolve_cutover_paths(&target)?;
+                let state = complete_ca_cutover(&paths)?;
+                serde_json::to_value(state)
+                    .map_err(|error| VelaError::internal(format!("serialize cutover: {error}")))
+            }
+            CaCutoverCommand::Rollback { target } => {
+                let config = load_config(&target.config, false)?;
+                let paths = ServerPaths::resolve(
+                    &config,
+                    Some(&target.config),
+                    target.data_dir.as_deref(),
+                )?;
+                paths.ensure_initialized()?;
+                let state = rollback_ca_cutover(&paths, Some(&config))?;
+                serde_json::to_value(state)
+                    .map_err(|error| VelaError::internal(format!("serialize cutover: {error}")))
+            }
+        }
+    })();
+    match result {
+        Ok(value) => emit_success(json_output, value),
+        Err(error) => emit_error(json_output, error),
+    }
+}
+
+fn resolve_cutover_paths(target: &CutoverTargetArgs) -> VelaResult<ServerPaths> {
+    let config = load_config(&target.config, false)?;
+    let paths = ServerPaths::resolve(&config, Some(&target.config), target.data_dir.as_deref())?;
+    paths.ensure_initialized()?;
+    Ok(paths)
 }
 
 fn init_tracing(config: &ServerConfig) {

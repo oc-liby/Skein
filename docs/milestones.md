@@ -219,7 +219,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - [x] 健康/就绪检查：`/livez`、`/readyz`（排水/未就绪 503）、`/status` JSON（M5）；
 - [x] 灰度升级与回滚：确定性哈希 canary 准入（在消费注册令牌前拒绝并返回稳定实例列表）、`rollout set-canary`（共享运行期覆盖，0 = 回滚/停止灰度）、兼容协议范围协商；支持配合排水与编排器滚动升级/回滚；
 - [x] 优雅排水：排水即 `/readyz` 503，拒绝新 register/hello/relay.allocate 并返回替代端点，广播 `server.draining` 节点即时迁移；已有信令、心跳、续期与中继会话继续，`drain_timeout_s` 后强制关闭；`resume` 恢复；K8s `preStop` 集成；
-- [x] 证书与密钥轮换：`vela-server cert rotate --kind server|admin-server|ticket|ca`，备份到 `<data_dir>/backups/rotate-*`；服务器证书/票据密钥支持热加载与双公钥窗口；CA rollover 生成但不自动切换（文档化人工双信任流程）；
+- [x] 证书与密钥轮换：`vela-server cert rotate --kind server|admin-server|ticket|ca`，备份到 `<data_dir>/backups/rotate-*`；服务器证书/票据密钥支持热加载与双公钥窗口；`cert ca-cutover begin/status/promote/complete/rollback` 自动执行 Node/Admin CA 双信任下发、节点 ACK 门禁、提升重签与二次宽限清理，管理面 TLS 支持热替换；
 - [x] 可观测性：Prometheus 补齐 RPC 延迟直方图、按方法/错误码计数、信令/中继/会话/配额/拒绝原因/灰度/配置重载/构建信息等指标；OTLP/HTTP JSON 追踪导出（默认关闭、内置零外部 SDK、采样、批量 flush、严格属性脱敏）；结构化日志与审计含 `instance_id`/region/耗时/字节/错误码；
 - [x] 部署资产：`deploy/docker/Dockerfile`、`compose.yaml`、Prometheus/OTel collector 配置、systemd 单元（协调/中继/合并）、K8s 清单（RWX PVC、init Job、ConfigMap、多副本 StatefulSet、探针、`preStop` 排水、Service/PDB/NetworkPolicy/ServiceMonitor）、CA/证书生成与轮换脚本；
 - [x] 压测与故障演练：`deploy/scripts/load-test.sh`、`fault-drill.sh` 与 `crates/vela-agent/examples/m5_drill.rs`（rolling/failover/load/quota），实测记录见 `docs/operations/benchmarks.md`；
@@ -253,7 +253,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 - 弱状态一致性、共享 SQLite 锁竞争与重连风暴 → TTL/幂等缓存、抖动退避、容量预留；跨机高并发需外部共享状态适配器；
 - 中继带宽成本与滥用 → 短期票据/月配额/限流/黑白名单；多实例共享 SQLite 的配额同步存在 flush 窗口（当前 500 ms/会话结束），更大规模应使用外部共享存储并进一步缩小同步窗口；
-- 证书/密钥管理 → 备份/双公钥/双 CA 流程已文档化；CA 自动 cutover 尚未实现，需预生产演练；
+- 证书/密钥管理 → 备份/双公钥/自动双 CA 双信任切换已实现并由服务器/agent 集成测试覆盖；多实例共享同一 rollover 文件仍建议预生产演练；
 - 配置热加载与监听重绑定 → 新监听绑定失败会回滚并保留旧配置；已通过单元/集成测试，但尚未在真实 K8s Service/负载均衡环境下做长时间稳定性验证。
 
 ## M6：完整桌面产品、打包与发布

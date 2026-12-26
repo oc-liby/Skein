@@ -14,13 +14,14 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use quinn::VarInt;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
 use tokio::task::JoinHandle;
 use vela_network::crypto::{
     CertificateAuthority, RelayTicketSigner, derive_node_id, hash_token, node_id_from_cert_der,
-    random_hex, random_nonce, verify_pop, verify_renew_pop,
+    parse_certificates_pem, random_hex, random_nonce, verify_pop, verify_renew_pop,
 };
 use vela_network::protocol::{
     AddressUpdateRequest, CertRenewRequest, CertRenewResponse, EventSubscribeRequest,
@@ -40,7 +41,11 @@ use vela_types::{
     RelayAllocation, RelayTicketClaims, VelaError, VelaResult, version::AGENT_PROTOCOL_MAX,
 };
 
-use crate::bootstrap::{ServerPaths, load_node_ca, load_relay_ticket_signer};
+use crate::bootstrap::{ServerPaths, load_relay_ticket_signer};
+use crate::ca_cutover::{
+    load_ca_cutover_state, load_signing_node_ca, node_trust_bundle, server_client_ca_bundle,
+    sha256_hex,
+};
 use crate::cluster::{self, InstanceRecord, PendingRelayRecord, PresenceRecord, WeakState};
 use crate::config::ServerConfig;
 use crate::metrics::ServerMetrics;
@@ -69,6 +74,10 @@ struct LiveNode {
     last_seen: Instant,
     event_tx: Option<mpsc::UnboundedSender<ServerEvent>>,
     preferred_relay_url: Option<String>,
+    trust_anchor_sha256: Option<String>,
+    client_cert_sha256: Option<String>,
+    issued_cert_sha256: Option<String>,
+    issued_ca_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +149,7 @@ struct RetiredEndpoint {
 fn load_coordination_tls(
     config: &ServerConfig,
     ca: &CertificateAuthority,
+    paths: &ServerPaths,
 ) -> VelaResult<CoordinationTls> {
     let cert_pem =
         std::fs::read_to_string(&config.coordination.tls.cert_file).map_err(|error| {
@@ -154,23 +164,12 @@ fn load_coordination_tls(
             config.coordination.tls.key_file
         ))
     })?;
-    let mut client_ca_pem = match &config.coordination.tls.client_ca_file {
-        Some(path) => Some(std::fs::read_to_string(path).map_err(|error| {
-            VelaError::unavailable(format!("cannot read client CA {path}: {error}"))
-        })?),
-        None => Some(ca.cert_pem().to_owned()),
-    };
-    if let Some(previous) = &config.coordination.tls.client_ca_previous_file
-        && let Some(current) = client_ca_pem.as_mut()
-    {
-        let previous_pem = std::fs::read_to_string(previous).map_err(|error| {
-            VelaError::unavailable(format!(
-                "cannot read previous client CA {previous}: {error}"
-            ))
-        })?;
-        current.push('\n');
-        current.push_str(&previous_pem);
-    }
+    let client_ca_pem = Some(server_client_ca_bundle(
+        paths,
+        config.coordination.tls.client_ca_file.as_deref(),
+        config.coordination.tls.client_ca_previous_file.as_deref(),
+        ca.cert_pem(),
+    )?);
     Ok(CoordinationTls {
         cert_pem,
         key_pem,
@@ -379,7 +378,7 @@ impl CoordinationRuntime {
         shutdown: watch::Receiver<bool>,
     ) -> VelaResult<Self> {
         paths.ensure_initialized()?;
-        let ca = load_node_ca(paths)?;
+        let ca = load_signing_node_ca(paths)?;
         let ticket_signer = load_relay_ticket_signer(paths)?;
         let pool = VirtualIpPool::parse(&config.network.cidr)?;
         let listen: SocketAddr = config.coordination.listen.parse().map_err(|_| {
@@ -419,7 +418,7 @@ impl CoordinationRuntime {
             shutdown: shutdown.clone(),
         });
         inner.apply_canary_state(config.rollout.canary, config.rollout.canary_traffic_percent);
-        let tls = load_coordination_tls(&config, &inner.ca_snapshot())?;
+        let tls = load_coordination_tls(&config, &inner.ca_snapshot(), paths)?;
         let listener = spawn_coordination_listener(&inner, listen, &tls).await?;
         let udp_addr = listener.udp_addr;
         let tcp_addr = listener.tcp_addr;
@@ -543,6 +542,15 @@ impl CoordinationRuntime {
         self.inner.rollout_state()
     }
 
+    pub fn unacknowledged_online_nodes(
+        &self,
+        target_trust_sha256: &str,
+        target_ca_sha256: &str,
+    ) -> Vec<NodeId> {
+        self.inner
+            .unacknowledged_online_nodes(target_trust_sha256, target_ca_sha256)
+    }
+
     pub fn relay_directory(&self) -> Vec<RelayServerInfo> {
         self.inner.relay_directory()
     }
@@ -638,9 +646,9 @@ impl CoordinationRuntime {
     /// connections, and limits/rollout settings take effect immediately.
     pub async fn apply_config(&self, new_config: &ServerConfig) -> VelaResult<()> {
         let new_config = Arc::new(new_config.clone());
-        let new_ca = Arc::new(load_node_ca(&self.inner.paths)?);
+        let new_ca = Arc::new(load_signing_node_ca(&self.inner.paths)?);
         let new_ticket_signer = Arc::new(load_relay_ticket_signer(&self.inner.paths)?);
-        let tls = load_coordination_tls(&new_config, &new_ca)?;
+        let tls = load_coordination_tls(&new_config, &new_ca, &self.inner.paths)?;
         let new_listen: SocketAddr = new_config.coordination.listen.parse().map_err(|_| {
             VelaError::validation(format!(
                 "invalid coordination.listen address `{}`",
@@ -1163,6 +1171,30 @@ impl CoordinationInner {
             .lock()
             .map(|state| state.live.len() as u32)
             .unwrap_or(0)
+    }
+
+    fn unacknowledged_online_nodes(
+        &self,
+        target_trust_sha256: &str,
+        target_ca_sha256: &str,
+    ) -> Vec<NodeId> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state
+            .live
+            .iter()
+            .filter(|(_, live)| {
+                let trust_ok = live.trust_anchor_sha256.as_deref() == Some(target_trust_sha256);
+                let cert_ok = live.issued_cert_sha256.is_some()
+                    && live.client_cert_sha256.is_some()
+                    && live.client_cert_sha256 == live.issued_cert_sha256
+                    && live.issued_ca_sha256.as_deref() == Some(target_ca_sha256);
+                !(trust_ok && cert_ok)
+            })
+            .map(|(node_id, _)| node_id.clone())
+            .collect()
     }
 
     fn send_event_to_node(&self, node_id: &NodeId, event: ServerEvent) {
@@ -1995,7 +2027,7 @@ impl CoordinationInner {
             virtual_ip: record.virtual_ip,
             network: self.network.clone(),
             node_cert_pem: issued.cert_pem,
-            ca_cert_pem: ca.cert_pem().to_owned(),
+            ca_cert_pem: node_trust_bundle(&self.paths)?,
             cert_not_after: issued.not_after,
             server_role: settings.role,
             protocol_version,
@@ -2071,10 +2103,8 @@ impl CoordinationInner {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let event_tx = state
-                .live
-                .remove(&auth.node_id)
-                .and_then(|live| live.event_tx);
+            let previous = state.live.remove(&auth.node_id);
+            let event_tx = previous.as_ref().and_then(|live| live.event_tx.clone());
             state.live.insert(
                 auth.node_id.clone(),
                 LiveNode {
@@ -2085,6 +2115,14 @@ impl CoordinationInner {
                         .preferred_relay_url
                         .clone()
                         .filter(|value| !value.trim().is_empty()),
+                    trust_anchor_sha256: previous
+                        .as_ref()
+                        .and_then(|live| live.trust_anchor_sha256.clone()),
+                    client_cert_sha256: previous
+                        .as_ref()
+                        .and_then(|live| live.client_cert_sha256.clone()),
+                    issued_cert_sha256: certificate_der_sha256(&record.node_cert_pem).ok(),
+                    issued_ca_sha256: None,
                 },
             );
             state.seq = state.seq.saturating_add(1);
@@ -2490,6 +2528,8 @@ impl CoordinationInner {
             &record.tenant_id,
             Duration::from_secs(settings.rollout.cert_ttl_s),
         )?;
+        let issued_cert_sha256 = certificate_der_sha256(&issued.cert_pem)?;
+        let issued_ca_sha256 = sha256_hex(ca.cert_pem());
         self.store.update_node_certificate(
             &auth.node_id,
             &request.public_key,
@@ -2506,6 +2546,8 @@ impl CoordinationInner {
             state.live.get_mut(&auth.node_id).map(|live| {
                 live.node.cert_not_after = Some(issued.not_after);
                 live.node.updated_at = Utc::now();
+                live.issued_cert_sha256 = Some(issued_cert_sha256);
+                live.issued_ca_sha256 = Some(issued_ca_sha256);
                 live.node.clone()
             })
         };
@@ -2522,7 +2564,7 @@ impl CoordinationInner {
         Ok(CertRenewResponse {
             node_id: auth.node_id.clone(),
             node_cert_pem: issued.cert_pem,
-            ca_cert_pem: ca.cert_pem().to_owned(),
+            ca_cert_pem: node_trust_bundle(&self.paths)?,
             cert_not_after: issued.not_after,
             virtual_ip: record.virtual_ip,
         })
@@ -2539,7 +2581,12 @@ impl CoordinationInner {
                 "heartbeat identity mismatch",
             ));
         }
-        let node_snapshot = {
+        let trust_bundle = node_trust_bundle(&self.paths)?;
+        let trust_anchor_sha256 = sha256_hex(&trust_bundle);
+        let current_ca_sha256 = sha256_hex(self.ca_snapshot().cert_pem());
+        let cutover_active = load_ca_cutover_state(&self.paths)?
+            .is_some_and(|state| state.phase != crate::ca_cutover::CaCutoverPhase::Complete);
+        let (node_snapshot, ca_rotation_required) = {
             let mut state = self
                 .state
                 .lock()
@@ -2550,7 +2597,19 @@ impl CoordinationInner {
                 ));
             };
             live.last_seen = Instant::now();
-            live.node.clone()
+            if let Some(value) = request.trust_anchor_sha256 {
+                live.trust_anchor_sha256 = Some(value);
+            }
+            if let Some(value) = request.client_cert_sha256 {
+                live.client_cert_sha256 = Some(value);
+            }
+            let trust_ok =
+                live.trust_anchor_sha256.as_deref() == Some(trust_anchor_sha256.as_str());
+            let cert_ok = live.issued_cert_sha256.is_some()
+                && live.client_cert_sha256.is_some()
+                && live.client_cert_sha256 == live.issued_cert_sha256
+                && live.issued_ca_sha256.as_deref() == Some(current_ca_sha256.as_str());
+            (live.node.clone(), cutover_active && !(trust_ok && cert_ok))
         };
         ServerMetrics::inc(&self.metrics.heartbeat_total);
         self.publish_presence(node_snapshot);
@@ -2561,6 +2620,8 @@ impl CoordinationInner {
             pending_relays: sync.pending_relays,
             coordination_urls: sync.coordination_urls,
             relay_directory: sync.relay_directory,
+            ca_rotation_required,
+            trust_anchor_sha256: Some(trust_anchor_sha256),
         })
     }
 
@@ -2606,6 +2667,14 @@ fn allocation_for(
         region,
         fallback_relay_urls: fallback_relay_urls.to_vec(),
     }
+}
+
+fn certificate_der_sha256(cert_pem: &str) -> VelaResult<String> {
+    let certs = parse_certificates_pem(cert_pem)?;
+    let first = certs
+        .first()
+        .ok_or_else(|| VelaError::internal("certificate PEM contains no certificate"))?;
+    Ok(hex::encode(Sha256::digest(first)))
 }
 
 pub fn runtime_admin_status(runtime: &CoordinationRuntime) -> Value {

@@ -383,6 +383,10 @@ pub struct CertRenewResponse {
 pub struct HeartbeatRequest {
     pub network_id: NetworkId,
     pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_anchor_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_cert_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,6 +399,10 @@ pub struct HeartbeatResponse {
     pub coordination_urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relay_directory: Vec<RelayServerInfo>,
+    #[serde(default)]
+    pub ca_rotation_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust_anchor_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

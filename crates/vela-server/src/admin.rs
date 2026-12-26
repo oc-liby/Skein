@@ -4,8 +4,8 @@
 //! can never administer the server.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -32,6 +32,7 @@ use vela_types::{
 };
 
 use crate::bootstrap::ServerPaths;
+use crate::ca_cutover::admin_trust_bundle;
 use crate::config::ServerConfig;
 use crate::coordination::CoordinationRuntime;
 use crate::metrics::ServerMetrics;
@@ -39,9 +40,10 @@ use crate::runtime::RuntimeControl;
 use crate::store::{EnrollmentTokenRecord, ServerStore};
 
 pub struct AdminRuntime {
-    tasks: std::sync::Mutex<Vec<JoinHandle<()>>>,
+    tasks: StdMutex<Vec<JoinHandle<()>>>,
     #[allow(dead_code)]
     addr: Option<SocketAddr>,
+    acceptor: Arc<RwLock<Arc<tokio_rustls::TlsAcceptor>>>,
 }
 
 impl AdminRuntime {
@@ -61,35 +63,7 @@ impl AdminRuntime {
         let addr: SocketAddr = admin_listen.parse().map_err(|_| {
             VelaError::validation(format!("invalid rollout.admin_listen `{admin_listen}`"))
         })?;
-        let admin_server_cert = paths.admin_server_cert.clone();
-        let admin_server_key = paths.admin_server_key.clone();
-        let admin_ca_cert = paths.admin_ca_cert.clone();
-        let cert_pem = std::fs::read_to_string(&admin_server_cert).map_err(|error| {
-            VelaError::unavailable(format!(
-                "cannot read admin server certificate {}: {error}",
-                admin_server_cert.display()
-            ))
-        })?;
-        let key_pem = std::fs::read_to_string(&admin_server_key).map_err(|error| {
-            VelaError::unavailable(format!(
-                "cannot read admin server key {}: {error}",
-                admin_server_key.display()
-            ))
-        })?;
-        let admin_ca_pem = std::fs::read_to_string(&admin_ca_cert).map_err(|error| {
-            VelaError::unavailable(format!(
-                "cannot read admin CA {}: {error}",
-                admin_ca_cert.display()
-            ))
-        })?;
-        let tls = build_server_tls_config(
-            &cert_pem,
-            &key_pem,
-            Some(&admin_ca_pem),
-            &[ALPN_ADMIN],
-            false,
-        )?;
-        let acceptor = tls_acceptor(Arc::new(tls));
+        let acceptor = Arc::new(RwLock::new(Arc::new(build_admin_tls(paths)?)));
         let listener = TcpListener::bind(addr).await.map_err(|error| {
             VelaError::unavailable(format!("cannot bind admin listener {addr}: {error}"))
         })?;
@@ -102,6 +76,7 @@ impl AdminRuntime {
             control,
             pool,
         });
+        let acceptor_state = Arc::clone(&acceptor);
         let mut stop = shutdown;
         let task = tokio::spawn(async move {
             loop {
@@ -109,7 +84,10 @@ impl AdminRuntime {
                     _ = stop.changed() => break,
                     accepted = listener.accept() => {
                         let Ok((stream, remote)) = accepted else { break; };
-                        let acceptor = acceptor.clone();
+                        let acceptor = acceptor_state
+                            .read()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .clone();
                         let inner = Arc::clone(&inner);
                         tokio::spawn(async move {
                             match acceptor.accept(stream).await {
@@ -128,9 +106,20 @@ impl AdminRuntime {
             }
         });
         Ok(Some(Self {
-            tasks: std::sync::Mutex::new(vec![task]),
+            tasks: StdMutex::new(vec![task]),
             addr: local_addr,
+            acceptor,
         }))
+    }
+
+    pub fn reload_tls(&self, paths: &ServerPaths) -> VelaResult<()> {
+        let next = Arc::new(build_admin_tls(paths)?);
+        let mut guard = self
+            .acceptor
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = next;
+        Ok(())
     }
 
     pub async fn stop(&self) {
@@ -145,6 +134,25 @@ impl AdminRuntime {
             let _ = handle.await;
         }
     }
+}
+
+fn build_admin_tls(paths: &ServerPaths) -> VelaResult<tokio_rustls::TlsAcceptor> {
+    let cert_pem = std::fs::read_to_string(&paths.admin_server_cert).map_err(|error| {
+        VelaError::unavailable(format!(
+            "cannot read admin server certificate {}: {error}",
+            paths.admin_server_cert.display()
+        ))
+    })?;
+    let key_pem = std::fs::read_to_string(&paths.admin_server_key).map_err(|error| {
+        VelaError::unavailable(format!(
+            "cannot read admin server key {}: {error}",
+            paths.admin_server_key.display()
+        ))
+    })?;
+    let trusted_ca = admin_trust_bundle(paths)?;
+    let tls =
+        build_server_tls_config(&cert_pem, &key_pem, Some(&trusted_ca), &[ALPN_ADMIN], false)?;
+    Ok(tls_acceptor(Arc::new(tls)))
 }
 
 struct AdminInner {

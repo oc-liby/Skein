@@ -5,14 +5,20 @@ use std::collections::HashSet;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use vela_network::crypto::parse_certificates_pem;
+use vela_network::protocol::ALPN_AGENT;
+use vela_network::transport::build_client_tls_config;
 use vela_server::{
-    AdminClient, CertRotateOptions, CertRotationKind, ServerConfig, ServerInitOptions,
-    ServerRuntime, init_server, load_config, rotate_certificate,
+    AdminClient, CaCutoverPhase, CertRotateOptions, CertRotationKind, ServerConfig,
+    ServerInitOptions, ServerPaths, ServerRuntime, begin_ca_cutover, init_server,
+    load_ca_cutover_state, load_config, node_trust_bundle, rollback_ca_cutover, rotate_certificate,
 };
 use vela_types::ServerRole;
 
@@ -298,6 +304,118 @@ async fn certificate_and_ticket_rotation_reloads_in_place() {
     let _ = tokio::net::TcpStream::connect(server.runtime.coordination_tcp_addr())
         .await
         .unwrap();
+    server.runtime.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ca_cutover_automatically_promotes_and_cleans_up() {
+    let server = start_server().await;
+    let data_dir = Path::new(&server.config_path).parent().unwrap();
+    let paths = ServerPaths::new(data_dir);
+    let old_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+
+    let begun = begin_ca_cutover(&paths, 1).unwrap();
+    assert_eq!(begun.phase, CaCutoverPhase::DualTrust);
+    let bundle = node_trust_bundle(&paths).unwrap();
+    assert_eq!(parse_certificates_pem(&bundle).unwrap().len(), 2);
+
+    let mut promoted = false;
+    for _ in 0..160 {
+        if load_ca_cutover_state(&paths)
+            .unwrap()
+            .is_some_and(|state| state.phase == CaCutoverPhase::Promoted)
+        {
+            promoted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(promoted, "CA cutover was not automatically promoted");
+    let new_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+    assert_ne!(new_ca, old_ca);
+    assert!(paths.ca_previous_cert.is_file());
+    assert!(paths.admin_ca_previous_cert.is_file());
+
+    // Wait for the runtime monitor to reload the admin listener with the new
+    // certificate/key and dual-trust CA bundle.
+    let mut admin_ready = false;
+    for _ in 0..120 {
+        match AdminClient::status(
+            &admin_url(server.admin_port),
+            &paths.admin_cert.to_string_lossy(),
+            &paths.admin_key.to_string_lossy(),
+            &paths.admin_ca_cert.to_string_lossy(),
+        )
+        .await
+        {
+            Ok(status) => {
+                assert!(status.ready);
+                admin_ready = true;
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    assert!(admin_ready, "admin TLS did not hot-reload the promoted CA");
+
+    // The coordination listener must present a server certificate issued by
+    // the new CA.
+    let client_tls = build_client_tls_config(&new_ca, None, &[ALPN_AGENT]).unwrap();
+    let connector = TlsConnector::from(Arc::new(client_tls));
+    let tcp = TcpStream::connect(server.runtime.coordination_tcp_addr())
+        .await
+        .unwrap();
+    let server_name = rustls::pki_types::ServerName::try_from("localhost".to_owned()).unwrap();
+    let _tls = tokio::time::timeout(Duration::from_secs(3), connector.connect(server_name, tcp))
+        .await
+        .expect("coordination TLS handshake timed out")
+        .expect("coordination TLS handshake failed under the promoted CA");
+
+    let mut completed = false;
+    for _ in 0..160 {
+        if load_ca_cutover_state(&paths)
+            .unwrap()
+            .is_some_and(|state| state.phase == CaCutoverPhase::Complete)
+        {
+            completed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(completed, "CA cutover was not automatically completed");
+    assert!(!paths.ca_previous_cert.exists());
+    assert!(!paths.ca_rollover_cert.exists());
+    assert_eq!(std::fs::read_to_string(&paths.ca_cert).unwrap(), new_ca);
+    server.runtime.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ca_cutover_rollback_in_dual_trust_preserves_active_ca() {
+    let server = start_server().await;
+    let data_dir = Path::new(&server.config_path).parent().unwrap();
+    let paths = ServerPaths::new(data_dir);
+    let old_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+    begin_ca_cutover(&paths, 60).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(paths.ca_rollover_cert.is_file());
+
+    let rolled_back = rollback_ca_cutover(&paths, Some(&server.config)).unwrap();
+    assert_eq!(rolled_back.phase, CaCutoverPhase::Complete);
+    assert_eq!(std::fs::read_to_string(&paths.ca_cert).unwrap(), old_ca);
+    assert!(!paths.ca_rollover_cert.exists());
+    assert!(!paths.admin_ca_rollover_cert.exists());
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let client_tls = build_client_tls_config(&old_ca, None, &[ALPN_AGENT]).unwrap();
+    let connector = TlsConnector::from(Arc::new(client_tls));
+    let tcp = TcpStream::connect(server.runtime.coordination_tcp_addr())
+        .await
+        .unwrap();
+    let server_name = rustls::pki_types::ServerName::try_from("localhost".to_owned()).unwrap();
+    let _tls = tokio::time::timeout(Duration::from_secs(3), connector.connect(server_name, tcp))
+        .await
+        .expect("coordination TLS handshake timed out after rollback")
+        .expect("coordination TLS handshake failed under the restored CA");
     server.runtime.shutdown().await;
 }
 

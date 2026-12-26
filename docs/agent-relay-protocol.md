@@ -240,7 +240,7 @@ Node                                     Coordinator
 | 灰度升级 | 已实现（M5）：canary 准入（确定性哈希 + 消费令牌前拒绝并返回稳定端点列表）；`rollout set-canary` 共享运行期覆盖（0 = 回滚/停止灰度）；配合排水与编排器滚动；未实现自动指标评估/promote |
 | 优雅下线 | 已实现：排水拒绝新 register/hello/relay.allocate 并返回替代端点，广播 `server.draining` 触发节点迁移；已有信令/心跳/续期/中继会话继续，等待活跃中继会话至 `drain_timeout_s` 后强制关闭；`resume` 恢复；`SIGTERM`/K8s `preStop` 触发 |
 | 多区域/多实例 | 已实现（M5）：`WeakState` 抽象（SQLite 共享/内存）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；外部共享状态适配器未实现；Docker/K8s 未在本环境实机验证 |
-| 证书与密钥轮换 | 已实现（M5）：`cert rotate --kind server|admin-server|ticket|ca`，备份目录、服务器证书/票据密钥热加载、票据双公钥过渡；CA rollover 生成但不自动切换（文档化人工双信任流程） |
+| 证书与密钥轮换 | 已实现：`cert rotate --kind server|admin-server|ticket|ca` 与 `cert ca-cutover begin/status/promote/complete/rollback`；CA 双信任下发给节点、心跳触发自动续期、在线节点 ACK 门禁、自动提升/清理与协调/中继/管理面 TLS 热加载；单实例 + 真实 agent 端到端测试通过 |
 | 发布与兼容 | 协议版本区间 `[1,1]` 与能力协商已实现；兼容性错误返回 `protocol_unsupported`；滚动升级由排水 + 多端点故障切换 + 灰度准入支持；部署资产见 `deploy/` 与 `docs/deployment.md` |
 
 ## 9. 服务器配置与命令契约（M3/M5 已实现）

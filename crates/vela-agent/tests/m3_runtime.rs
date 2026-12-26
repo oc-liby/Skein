@@ -12,11 +12,14 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 use vela_agent::{NodeEvent, NodeRuntimeConfig, start_node};
-use vela_network::crypto::generate_enrollment_token;
+use vela_network::crypto::{generate_enrollment_token, parse_certificates_pem};
 use vela_network::protocol::ClientRuntimeConfig;
 use vela_server::bootstrap::ServerPaths;
 use vela_server::store::{EnrollmentTokenRecord, ServerStore};
-use vela_server::{ServerInitOptions, ServerRuntime, init_server, load_config};
+use vela_server::{
+    CaCutoverPhase, ServerInitOptions, ServerRuntime, begin_ca_cutover, init_server,
+    load_ca_cutover_state, load_config,
+};
 use vela_types::{
     AgentConfig, DirectMode, NetworkRuntimeState, PathChangeKind, PathKind, ServerEndpoints,
     ServerRole,
@@ -427,5 +430,133 @@ async fn direct_relay_e2e_upgrade_and_events() {
     assert!(final_status.interface_metric.is_some());
     node_b.shutdown().await;
     node_a.shutdown().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn automatic_ca_dual_trust_cutover_keeps_node_reconnectable() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_dir = temp.path().join("server-ca-cutover");
+    let coord_port = free_dual_port();
+    let relay_port = free_dual_port();
+    let admin_port = free_tcp_port();
+    let metrics_port = free_tcp_port();
+    let health_port = free_tcp_port();
+    let init = init_server(ServerInitOptions {
+        data_dir: server_dir.clone(),
+        config_path: Some(server_dir.join("server.json")),
+        region: "ca-test".to_owned(),
+        role: ServerRole::SignalingAndRelay,
+        coordination_listen: format!("127.0.0.1:{coord_port}").parse().unwrap(),
+        relay_listen: Some(format!("127.0.0.1:{relay_port}").parse().unwrap()),
+        relay_advertise_url: Some(format!("quic://127.0.0.1:{relay_port}")),
+        admin_listen: Some(format!("127.0.0.1:{admin_port}").parse().unwrap()),
+        metrics_listen: Some(format!("127.0.0.1:{metrics_port}").parse().unwrap()),
+        health_listen: Some(format!("127.0.0.1:{health_port}").parse().unwrap()),
+        server_names: vec!["localhost".to_owned()],
+        network_id: None,
+        network_name: "ca-cutover".to_owned(),
+        cidr: "10.89.0.0/24".to_owned(),
+        mtu: 1380,
+        interface_metric: 5300,
+        cert_ttl_s: 86_400,
+        relay_ticket_ttl_s: 30,
+        node_offline_timeout_s: 10,
+        force: false,
+    })
+    .unwrap();
+    let mut config = load_config(Path::new(&init.config_path), true).unwrap();
+    config.rollout.drain_timeout_s = 1;
+    let server = ServerRuntime::start(config.clone(), Some(Path::new(&init.config_path)), None)
+        .await
+        .unwrap();
+    let paths = ServerPaths::new(&server_dir);
+    let store = ServerStore::open(&paths.database).unwrap();
+    let network_id = config.network.network_id.clone();
+    let token = token_for(&store, network_id.clone(), "ca-node");
+    let old_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+    let server_endpoints = ServerEndpoints {
+        coordination_url: format!("quic://127.0.0.1:{coord_port}"),
+        relay_url: None,
+        failover_coordination_urls: Vec::new(),
+        failover_relay_urls: Vec::new(),
+    };
+    let node_dir = temp.path().join("ca-node");
+    let node = start_node(NodeRuntimeConfig {
+        agent: make_agent_config(&server_endpoints, network_id.clone(), "ca-node", &node_dir),
+        data_dir: node_dir.clone(),
+        ca_cert_pem: Some(old_ca.clone()),
+        enrollment_token: Some(token),
+        enable_tun: false,
+        runtime: ClientRuntimeConfig::fast_for_tests(),
+        events: None,
+        received_packets: None,
+    })
+    .await
+    .unwrap();
+    let connected = node.wait_connected(Duration::from_secs(5)).await.unwrap();
+    let node_id = connected.local_node.as_ref().unwrap().node_id.clone();
+
+    begin_ca_cutover(&paths, 1).unwrap();
+    let mut saw_dual_trust = false;
+    let mut saw_promoted = false;
+    let mut completed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while tokio::time::Instant::now() < deadline {
+        if let Some(state) = load_ca_cutover_state(&paths).unwrap() {
+            match state.phase {
+                CaCutoverPhase::DualTrust => saw_dual_trust = true,
+                CaCutoverPhase::Promoted => saw_promoted = true,
+                CaCutoverPhase::Complete => {
+                    completed = true;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(saw_dual_trust, "dual-trust phase was not observed");
+    assert!(saw_promoted, "promoted phase was not observed");
+    assert!(
+        completed,
+        "CA cutover did not complete automatically; state={:?}",
+        load_ca_cutover_state(&paths).unwrap()
+    );
+    assert_ne!(std::fs::read_to_string(&paths.ca_cert).unwrap(), old_ca);
+    assert!(!paths.ca_previous_cert.exists());
+    let node_bundle = std::fs::read_to_string(node_dir.join("ca.crt")).unwrap();
+    assert_eq!(
+        parse_certificates_pem(&node_bundle).unwrap().len(),
+        2,
+        "node must retain the dual-trust CA bundle"
+    );
+    let renewed_record = store.get_node(&node_id).unwrap();
+    let node_cert_file = std::fs::read_to_string(node_dir.join("node.crt")).unwrap();
+    assert_eq!(
+        node_cert_file.trim(),
+        renewed_record.node_cert_pem.trim(),
+        "node did not renew its certificate during the cutover"
+    );
+
+    // Reconnect with the persisted dual-trust CA and new client certificate
+    // against the promoted server certificate.
+    node.shutdown().await;
+    let restarted = start_node(NodeRuntimeConfig {
+        agent: make_agent_config(&server_endpoints, network_id, "ca-node", &node_dir),
+        data_dir: node_dir.clone(),
+        ca_cert_pem: None,
+        enrollment_token: None,
+        enable_tun: false,
+        runtime: ClientRuntimeConfig::fast_for_tests(),
+        events: None,
+        received_packets: None,
+    })
+    .await
+    .unwrap();
+    restarted
+        .wait_connected(Duration::from_secs(5))
+        .await
+        .unwrap();
+    restarted.shutdown().await;
     server.shutdown().await;
 }

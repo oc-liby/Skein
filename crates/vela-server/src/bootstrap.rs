@@ -20,8 +20,16 @@ pub struct ServerPaths {
     pub data_dir: PathBuf,
     pub ca_cert: PathBuf,
     pub ca_key: PathBuf,
+    pub ca_rollover_cert: PathBuf,
+    pub ca_rollover_key: PathBuf,
+    pub ca_previous_cert: PathBuf,
+    pub ca_previous_key: PathBuf,
     pub admin_ca_cert: PathBuf,
     pub admin_ca_key: PathBuf,
+    pub admin_ca_rollover_cert: PathBuf,
+    pub admin_ca_rollover_key: PathBuf,
+    pub admin_ca_previous_cert: PathBuf,
+    pub admin_ca_previous_key: PathBuf,
     pub server_cert: PathBuf,
     pub server_key: PathBuf,
     pub admin_cert: PathBuf,
@@ -33,6 +41,7 @@ pub struct ServerPaths {
     pub ticket_pub_previous: PathBuf,
     pub config: PathBuf,
     pub database: PathBuf,
+    pub ca_cutover_state: PathBuf,
 }
 
 impl ServerPaths {
@@ -41,8 +50,16 @@ impl ServerPaths {
         Self {
             ca_cert: data_dir.join("ca.crt"),
             ca_key: data_dir.join("ca.key"),
+            ca_rollover_cert: data_dir.join("ca-rollover.crt"),
+            ca_rollover_key: data_dir.join("ca-rollover.key"),
+            ca_previous_cert: data_dir.join("ca-previous.crt"),
+            ca_previous_key: data_dir.join("ca-previous.key"),
             admin_ca_cert: data_dir.join("admin-ca.crt"),
             admin_ca_key: data_dir.join("admin-ca.key"),
+            admin_ca_rollover_cert: data_dir.join("admin-ca-rollover.crt"),
+            admin_ca_rollover_key: data_dir.join("admin-ca-rollover.key"),
+            admin_ca_previous_cert: data_dir.join("admin-ca-previous.crt"),
+            admin_ca_previous_key: data_dir.join("admin-ca-previous.key"),
             server_cert: data_dir.join("server.crt"),
             server_key: data_dir.join("server.key"),
             admin_cert: data_dir.join("admin.crt"),
@@ -54,6 +71,7 @@ impl ServerPaths {
             ticket_pub_previous: data_dir.join("ticket.pub.prev"),
             config: data_dir.join("server.json"),
             database: data_dir.join("server.db"),
+            ca_cutover_state: data_dir.join("ca-cutover.json"),
             data_dir,
         }
     }
@@ -436,7 +454,7 @@ pub fn rotate_certificate(options: CertRotateOptions) -> VelaResult<CertRotateRe
 
     match options.kind {
         CertRotationKind::Server => {
-            let ca = load_node_ca(&paths)?;
+            let ca = crate::ca_cutover::load_signing_node_ca(&paths)?;
             let old_cert = std::fs::read_to_string(&paths.server_cert).map_err(|error| {
                 VelaError::unavailable(format!(
                     "cannot read {}: {error}",
@@ -473,7 +491,7 @@ pub fn rotate_certificate(options: CertRotateOptions) -> VelaResult<CertRotateRe
             })
         }
         CertRotationKind::AdminServer => {
-            let ca = load_admin_ca(&paths)?;
+            let ca = crate::ca_cutover::load_signing_admin_ca(&paths)?;
             let old_cert = std::fs::read_to_string(&paths.admin_server_cert).map_err(|error| {
                 VelaError::unavailable(format!(
                     "cannot read {}: {error}",
@@ -542,10 +560,10 @@ pub fn rotate_certificate(options: CertRotateOptions) -> VelaResult<CertRotateRe
         CertRotationKind::Ca => {
             let node_ca = CertificateAuthority::generate("Vela Node CA (rollover)")?;
             let admin_ca = CertificateAuthority::generate("Vela Admin CA (rollover)")?;
-            let rollover_node_cert = paths.data_dir.join("ca-rollover.crt");
-            let rollover_node_key = paths.data_dir.join("ca-rollover.key");
-            let rollover_admin_cert = paths.data_dir.join("admin-ca-rollover.crt");
-            let rollover_admin_key = paths.data_dir.join("admin-ca-rollover.key");
+            let rollover_node_cert = paths.ca_rollover_cert.clone();
+            let rollover_node_key = paths.ca_rollover_key.clone();
+            let rollover_admin_cert = paths.admin_ca_rollover_cert.clone();
+            let rollover_admin_key = paths.admin_ca_rollover_key.clone();
             atomic_write_cert(&rollover_node_cert, node_ca.cert_pem())?;
             atomic_write_private(&rollover_node_key, node_ca.key_pem().as_bytes())?;
             atomic_write_cert(&rollover_admin_cert, admin_ca.cert_pem())?;
@@ -591,7 +609,7 @@ fn merge_server_names(dns_names: &mut Vec<String>, ips: &mut Vec<IpAddr>, additi
     }
 }
 
-fn load_admin_ca(paths: &ServerPaths) -> VelaResult<CertificateAuthority> {
+pub(crate) fn load_admin_ca(paths: &ServerPaths) -> VelaResult<CertificateAuthority> {
     let cert = std::fs::read_to_string(&paths.admin_ca_cert).map_err(|error| {
         VelaError::unavailable(format!(
             "cannot read {}: {error}",

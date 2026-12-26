@@ -16,9 +16,10 @@ use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use rand::Rng;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::sync::{RwLock, mpsc, watch};
 use tokio::task::JoinHandle;
-use vela_network::crypto::NodeIdentity;
+use vela_network::crypto::{NodeIdentity, parse_certificates_pem};
 use vela_network::protocol::{
     AddressUpdateRequest, CertRenewRequest, CertRenewResponse, ClientRuntimeConfig, GoodbyeRequest,
     HeartbeatRequest, HeartbeatResponse, HelloRequest, KNOWN_CAPABILITIES, PeerSyncRequest,
@@ -1570,6 +1571,8 @@ async fn run_node_main(
                     let request = HeartbeatRequest {
                         network_id: ctx.agent.network_id.clone(),
                         node_id: ctx.shared.node_id(),
+                        trust_anchor_sha256: local_trust_anchor_sha256(&ctx.files),
+                        client_cert_sha256: local_client_cert_sha256(&ctx.files),
                     };
                     let response = match client.call(
                         requests::HEARTBEAT,
@@ -1608,6 +1611,14 @@ async fn run_node_main(
                                 last_seq = sync.state_seq;
                                 apply_peer_sync(&ctx, &registry, &sync);
                             }
+                        }
+                        if response.ca_rotation_required
+                            && let Err(error) = renew_certificate_with(&ctx, &client).await
+                        {
+                            tracing::warn!(
+                                code = %error.code,
+                                "automatic CA dual-trust certificate renewal failed; will retry"
+                            );
                         }
                     }
                 }
@@ -1756,6 +1767,19 @@ async fn renew_certificate_with(
     }
     ctx.shared.bump();
     Ok(response.cert_not_after)
+}
+
+fn local_trust_anchor_sha256(files: &NodeFiles) -> Option<String> {
+    std::fs::read(&files.ca)
+        .ok()
+        .map(|bytes| hex::encode(Sha256::digest(bytes)))
+}
+
+fn local_client_cert_sha256(files: &NodeFiles) -> Option<String> {
+    let pem = std::fs::read_to_string(&files.cert).ok()?;
+    let certs = parse_certificates_pem(&pem).ok()?;
+    let first = certs.first()?;
+    Some(hex::encode(Sha256::digest(first)))
 }
 
 async fn sleep_backoff(

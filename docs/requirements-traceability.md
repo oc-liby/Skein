@@ -147,7 +147,7 @@
 | 中继透明字节流，不解析 SSH/应用协议 | 已实现并验证 | `crates/vela-server/src/relay.rs` 只转发 bytes；内层 TLS 1.3 mTLS 节点间加密；测试抓取密文断言 | 无法防流量分析（长度/时序）；中继不解析明文 |
 | 节点主动出站连接中继 | 已实现并验证 | `relay_client` 主动连接；节点无需入站端口；测试 `m3_runtime.rs` | 仍需出站网络可达 |
 | 端到端加密，中继不可见明文 | 已实现并验证 | `vela-node-e2e/1` 内层 TLS 1.3 mTLS，证书绑定 `node_id`；测试断言中继抓包不含明文 | 密钥/证书轮换需重连，未实现无中断数据面热轮换 |
-| 节点身份证书/密钥/mTLS，非简单共享令牌 | 已实现并验证 | Ed25519 节点身份、Node CA/Admin CA 分离、CSR/PoP、证书签发/续期/吊销；匿名注册后认证 RPC 强制 mTLS | CA 自动 cutover 未实现，需按文档人工滚动 |
+| 节点身份证书/密钥/mTLS，非简单共享令牌 | 已实现并验证 | Ed25519 节点身份、Node CA/Admin CA 分离、CSR/PoP、证书签发/续期/吊销；匿名注册后认证 RPC 强制 mTLS；`cert ca-cutover` 自动双信任、节点 ACK 门禁、提升/清理及 TLS 热加载（`coordination.rs`、`ca_cutover.rs`、`admin.rs`、`runtime.rs`）；服务器 2 项 CA 切换测试与 agent 双信任重连测试通过 | 多实例不共享数据目录时需分发同一 rollover CA 文件并预生产演练 |
 | 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现并验证（有限范围） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享实现；`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` | 外部 Redis/etcd 适配器未实现；跨主机共享 SQLite 仅限同机/共享卷，未在高延迟多区域验证 |
 | 每节点/每租户带宽、并发、时长、流量配额 | 已实现并验证 | 带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、租户维度；测试 `m3_limits.rs`、`m5_operations.rs` | 租户配额边界需按部署配置；无跨主机外部状态时仅局部一致 |
 | 限流、防滥用、黑白名单、异常连接检测 | 已实现并验证 | 连接速率限制、认证失败封禁、allow/deny 名单、待配对会话上限、异常拒绝指标；测试 `m3_limits.rs` | 无 GeoIP/威胁情报；异常检测基于速率/失败/配额 |
@@ -210,6 +210,7 @@
 9. **远端 SFTP 目录浏览**：补齐 `sftp.list` RPC、核心规范化/排序/截断/超时、CLI `sftp ls`、FilesPage 真实目录导航（加载/空/错误态、面包屑、上传到当前目录、选文件下载），以及跨平台契约测试与前端导航单测；Linux 真实 OpenSSH 目录列表集成用例在 WSL Kali 通过。
 10. **目标节点侧 `127.0.0.1` 服务代理**：补齐 Agent 显式 `service_proxies` 白名单与 TCP/UDP VIP 监听代理、`service-proxy` 能力声明、`service.target_binding`（schema v8）、Forward 快照/就绪校验、`service.proxy.state`（监听/错误/停止，高频事件 100ms 合并）、CLI/GUI 配置与状态展示、审计及跨平台单测/契约测试；schema v9 补齐内嵌节点白名单持久化、`auto_connect` 恢复与 `NetworkStatus.service_proxies` 快照，GUI 以快照初始化并合并实时事件；Linux 真实 TUN/netns 双节点场景在 WSL Kali 通过；Windows 真实 Wintun 跨机路径仍未实机验证。
 11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`vela.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`vela-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
+12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待在线节点 ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；管理面 TLS 支持热替换。`m5_operations` 2 项（自动提升/清理、双信任回滚）及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
 
 仍未补齐或明确受限：
 

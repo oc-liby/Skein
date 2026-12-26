@@ -53,6 +53,8 @@ vela-server --json relays list --config /etc/vela/server.json
 vela-server --json cert rotate --config /etc/vela/server.json --kind server
 vela-server --json cert rotate --config /etc/vela/server.json --kind ticket
 vela-server --json cert rotate --config /etc/vela/server.json --kind ca
+vela-server --json cert ca-cutover begin --config /etc/vela/server.json --grace-seconds 300
+vela-server --json cert ca-cutover status --config /etc/vela/server.json
 ```
 
 `init` 的 `--role` 接受 `signaling-only` / `signaling-and-relay`（CLI 值使用 kebab-case；JSON 配置使用 `signaling_only` / `signaling_and_relay`）。管理面 CLI 默认从配置的 `rollout.admin_listen` 推导 mTLS admin URL，使用数据目录中的 `admin.crt` / `admin.key` / `admin-ca.crt`；可用 `--admin-url`、`--admin-cert`、`--admin-key`、`--admin-ca` 覆盖。
@@ -261,15 +263,13 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
 
 ### 8.3 CA 滚动（Node CA / Admin CA）
 
-`--kind ca` 只生成 `ca-rollover.crt/key` 与 `admin-ca-rollover.crt/key`，不替换当前信任锚。推荐流程：
+`cert ca-cutover begin` 自动编排 Node CA 与 Admin CA 的“双信任 → 提升 → 清理”：
 
-1. 在每台协调/中继服务器执行 `cert rotate --kind ca`，得到 rollover CA（相同文件需分发到所有实例）。
-2. 在所有协调/中继实例的 `client_ca_file` 旁配置 `client_ca_previous_file` 指向旧 CA（或将旧 CA 拼接进 `client_ca_file`），先让服务端信任“新 + 旧”节点证书。
-3. 用 rollover Node CA 重新签发服务器/中继证书（当前 CLI 的 `server` 轮换使用数据目录中的当前 Node CA；需要先完成 CA 切换或按脚本手工用 rollover CA 签发）。
-4. 分批续期/重新入网节点证书（节点续期由节点在证书到期前自动发起，指向的当前 CA 仍是 `ca.crt`；因此实际 cutover 需要先用 rollover CA 作为服务器签发 CA 并让节点信任新 CA）。
-5. 所有节点完成切换后，将 rollover CA 原子替换为 `ca.crt`/`ca.key`，移除 previous CA，滚动重启或热重载实例。
-
-完整的自动化 CA 双信任切换（自动签发与节点双侧并发切换）未在 M5 中脚本化；上述为人工可控流程，需在预生产环境演练。
+1. **双信任期（`dual_trust`）**：生成或复用 `ca-rollover.crt/key` 与 `admin-ca-rollover.crt/key`，写入 `ca-cutover.json`；运行中的协调/中继 TLS 自动同时信任新旧节点 CA，管理面同时信任新旧 Admin CA。节点注册/续期响应返回规范化拼接的“旧 + 新”CA 包；心跳返回 `ca_rotation_required=true`，agent 自动续期并原子保存双 CA 包。服务端仍用当前 CA 签发节点证书与承载服务端证书，因此本阶段可安全 `rollback`。
+2. **自动提升（`promoted`）**：宽限期到且所有在线节点都确认双 CA 信任与现有签发 CA 后，自动备份旧 CA 为 `ca-previous.*`/`admin-ca-previous.*`，将 rollover 提升为 active，以新 Node CA 重签协调/中继服务器证书、以新 Admin CA 重签管理服务端与 `admin.crt/key`（保留 SAN/CN），生成新的 `admin-server` TLS。协调/中继/管理监听器由运行时监控任务自动热加载，不需要手工改配置。
+3. **自动清理（`complete`）**：再经过一个宽限期且所有在线节点确认已用新 CA 重新签发客户端证书后，移除 previous/rollover 文件；之后只信任 active CA。节点心跳/续期自动完成，无需逐个手动重启。
+4. 运维命令：`cert ca-cutover status` 查看阶段、时间与 CA SHA-256；`promote`/`complete` 可提前推进；`rollback` 仅在 `dual_trust` 阶段允许，撤销 rollover 并保留原 active CA。`rollout.admin_listen` 的 TLS 现在随配置热加载刷新。
+5. 多实例部署必须共享同一数据目录/状态文件，或由运维把一个实例生成的 rollover CA 文件分发到各实例后再执行 `begin`，确保所有实例使用同一对 rollover CA；当前自动化端到端测试覆盖单实例与真实节点，多实例仍需预生产演练。
 
 ## 9. 灰度升级、排水与回滚
 
@@ -371,8 +371,7 @@ deploy/scripts/load-test.sh   > /tmp/vela-load.json
 - **跨主机多区域共享弱状态**：`WeakState` 抽象与 SQLite 共享实现已交付；未实现 Redis/etcd 等外部后端。跨区域部署需评估共享 SQLite 的延迟/锁限制或实现外部适配器。
 - **多副本 relay 的唯一 relay_id**：每个 relay 实例必须使用唯一 `relay_id` 与可达的 `advertise_url`；K8s 示例通过 StatefulSet pod 名与 env 覆盖实现，Compose 通过独立配置文件实现。
 - **Docker / Kubernetes 实机验证**：当前构建环境没有 Docker/Kubernetes，仅完成 YAML/JSON 静态校验与脚本语法校验；首次上线前请按本文档在预生产集群验证。
-- **CA 自动切换**：`cert rotate --kind ca` 生成滚动 CA，但双信任切换与节点批量续期仍需人工编排；没有自动原子切换。
-- **管理面 TLS 热替换**：`admin-server` 证书轮换需要重启管理监听；数据面协调/中继 TLS 可热替换。
+- **CA 自动切换的多实例分发**：自动双信任/提升/清理与节点确认已在单实例 + 真实 agent 端到端测试通过；多实例若不共享数据目录，仍需人工保证 rollover CA 文件与状态一致。
 - **OTLP**：仅支持 OTLP/HTTP JSON，不支持 gRPC；HTTPS 需自备 CA 文件。
 - **cargo audit**：CI 已集成 `cargo audit`；本次本地环境因 crates.io 镜像（rsproxy）返回 502/504 且 GitHub Release 下载超时，未能在本机完成真实 advisory 扫描（详见 `docs/operations/benchmarks.md` 的“未验证项”）。
 - **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测；Windows 10 原生非管理员已验证 `vela-server init/run`、健康/指标/令牌、`vela-agent` 入网与 daemon `--no-tun` 双节点直连（`docs/operations/windows-acceptance.md`），但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。

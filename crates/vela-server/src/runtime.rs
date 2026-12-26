@@ -22,6 +22,10 @@ use vela_types::{NetworkId, ServerRole, VelaError, VelaResult, version::VERSION}
 
 use crate::admin::AdminRuntime;
 use crate::bootstrap::ServerPaths;
+use crate::ca_cutover::{
+    active_node_ca_sha256, complete_ca_cutover, load_ca_cutover_state, node_trust_bundle_sha256,
+    promote_ca_cutover,
+};
 use crate::cluster::{self, InstanceRecord, WeakState, open_weak_state};
 use crate::config::{ServerConfig, apply_env_overrides, load_config, validate_server_config};
 use crate::coordination::CoordinationRuntime;
@@ -52,9 +56,11 @@ fn role_str(role: ServerRole) -> &'static str {
 /// configuration watcher.
 pub struct RuntimeControl {
     config_path: Option<PathBuf>,
+    paths: ServerPaths,
     config: RwLock<Arc<ServerConfig>>,
     coordination: Arc<CoordinationRuntime>,
     relay: Option<Arc<RelayRuntime>>,
+    admin: RwLock<Option<Arc<AdminRuntime>>>,
     observability: Arc<ObservabilityServer>,
     telemetry: TraceRecorder,
     weak: Arc<dyn WeakState>,
@@ -85,6 +91,13 @@ impl RuntimeControl {
 
     pub fn relay(&self) -> Option<&Arc<RelayRuntime>> {
         self.relay.as_ref()
+    }
+
+    fn attach_admin(&self, admin: Arc<AdminRuntime>) {
+        *self
+            .admin
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(admin);
     }
 
     pub fn metrics(&self) -> &Arc<ServerMetrics> {
@@ -384,6 +397,14 @@ impl RuntimeControl {
         if let Some(relay) = &self.relay {
             relay.apply_config(config).await?;
         }
+        if let Some(admin) = self
+            .admin
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+        {
+            admin.reload_tls(&self.paths)?;
+        }
         self.observability
             .apply_config(config, &self.instance_id)
             .await?;
@@ -394,6 +415,11 @@ impl RuntimeControl {
             &self.instance_id,
         )?;
         Ok(())
+    }
+
+    pub async fn reload_ca_material(&self) -> VelaResult<()> {
+        let config = self.current_config();
+        self.apply_components(&config).await
     }
 
     fn unregister_instance(&self) {
@@ -526,10 +552,11 @@ pub struct ServerRuntime {
     pub coordination: Arc<CoordinationRuntime>,
     pub relay: Option<Arc<RelayRuntime>>,
     control: Arc<RuntimeControl>,
-    admin: Option<AdminRuntime>,
+    admin: Option<Arc<AdminRuntime>>,
     observability: Option<Arc<ObservabilityServer>>,
     shutdown: watch::Sender<bool>,
     hot_reload: Mutex<Option<JoinHandle<()>>>,
+    ca_cutover_monitor: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ServerRuntime {
@@ -611,9 +638,11 @@ impl ServerRuntime {
         );
         let control = Arc::new(RuntimeControl {
             config_path: config_path.map(Path::to_path_buf),
+            paths: paths.clone(),
             config: RwLock::new(Arc::clone(&config)),
             coordination: Arc::clone(&coordination),
             relay: relay.clone(),
+            admin: RwLock::new(None),
             observability: Arc::clone(&observability),
             telemetry: trace.clone(),
             weak: Arc::clone(&weak),
@@ -630,7 +659,11 @@ impl ServerRuntime {
             Arc::clone(&control),
             shutdown_rx.clone(),
         )
-        .await?;
+        .await?
+        .map(Arc::new);
+        if let Some(admin) = &admin {
+            control.attach_admin(Arc::clone(admin));
+        }
         let hot_reload = config_path.map(|path| {
             spawn_config_watcher(
                 Arc::clone(&control),
@@ -638,6 +671,11 @@ impl ServerRuntime {
                 shutdown_rx.clone(),
             )
         });
+        let ca_cutover_monitor = Some(spawn_ca_cutover_monitor(
+            Arc::clone(&control),
+            paths.clone(),
+            shutdown_rx.clone(),
+        ));
         metrics.ready.store(true, Ordering::Relaxed);
         Ok(Self {
             config,
@@ -651,6 +689,7 @@ impl ServerRuntime {
             observability: Some(observability),
             shutdown: shutdown_tx,
             hot_reload: Mutex::new(hot_reload),
+            ca_cutover_monitor: Mutex::new(ca_cutover_monitor),
         })
     }
 
@@ -706,7 +745,153 @@ impl ServerRuntime {
             task.abort();
             let _ = task.await;
         }
+        let ca_task = self
+            .ca_cutover_monitor
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        if let Some(task) = ca_task {
+            task.abort();
+            let _ = task.await;
+        }
     }
+}
+
+fn spawn_ca_cutover_monitor(
+    control: Arc<RuntimeControl>,
+    paths: ServerPaths,
+    mut shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(250));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_revision: Option<u64> = None;
+        let mut last_wait_log = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(30))
+            .unwrap_or_else(std::time::Instant::now);
+        loop {
+            tokio::select! {
+                _ = shutdown.changed() => break,
+                _ = ticker.tick() => {
+                    let state = match load_ca_cutover_state(&paths) {
+                        Ok(state) => state,
+                        Err(error) => {
+                            tracing::warn!(code = %error.code, "failed to read CA cutover state");
+                            continue;
+                        }
+                    };
+                    let revision = state.as_ref().map(|state| state.revision);
+                    let mut reload = revision != last_revision;
+                    if let Some(state) = &state {
+                        match state.phase {
+                            crate::ca_cutover::CaCutoverPhase::DualTrust => {
+                                if Utc::now() >= state.promote_at {
+                                    match (
+                                        node_trust_bundle_sha256(&paths),
+                                        active_node_ca_sha256(&paths),
+                                    ) {
+                                        (Ok(target_sha), Ok(target_ca_sha)) => {
+                                            let pending = control
+                                                .coordination()
+                                                .unacknowledged_online_nodes(
+                                                    &target_sha,
+                                                    &target_ca_sha,
+                                                );
+                                            if pending.is_empty() {
+                                                match promote_ca_cutover(
+                                                    &paths,
+                                                    Some(&control.current_config()),
+                                                ) {
+                                                    Ok(promoted) => {
+                                                        reload = true;
+                                                        tracing::info!(
+                                                            revision = promoted.revision,
+                                                            "CA cutover automatically promoted"
+                                                        );
+                                                    }
+                                                    Err(error) => {
+                                                        tracing::warn!(
+                                                            code = %error.code,
+                                                            "automatic CA cutover promotion failed"
+                                                        );
+                                                    }
+                                                }
+                                            } else if last_wait_log.elapsed() >= Duration::from_secs(10) {
+                                                last_wait_log = std::time::Instant::now();
+                                                tracing::info!(
+                                                    pending_nodes = pending.len(),
+                                                    "CA cutover waiting for online nodes to acknowledge dual trust"
+                                                );
+                                            }
+                                        }
+                                        (Err(error), _) | (_, Err(error)) => {
+                                            tracing::warn!(
+                                                code = %error.code,
+                                                "cannot compute CA trust bundle during cutover"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            crate::ca_cutover::CaCutoverPhase::Promoted => {
+                                if state.cleanup_at.is_some_and(|at| Utc::now() >= at) {
+                                    let pending = match (
+                                        node_trust_bundle_sha256(&paths),
+                                        active_node_ca_sha256(&paths),
+                                    ) {
+                                        (Ok(trust_sha), Ok(ca_sha)) => control
+                                            .coordination()
+                                            .unacknowledged_online_nodes(&trust_sha, &ca_sha),
+                                        _ => Vec::new(),
+                                    };
+                                    if !pending.is_empty() {
+                                        if last_wait_log.elapsed() >= Duration::from_secs(10) {
+                                            last_wait_log = std::time::Instant::now();
+                                            tracing::info!(
+                                                pending_nodes = pending.len(),
+                                                "CA cutover waiting for online nodes to renew under the new CA"
+                                            );
+                                        }
+                                    } else {
+                                        match complete_ca_cutover(&paths) {
+                                            Ok(completed) => {
+                                                reload = true;
+                                                tracing::info!(
+                                                    revision = completed.revision,
+                                                    "CA cutover completed; previous CA removed"
+                                                );
+                                            }
+                                            Err(error) => {
+                                                tracing::warn!(
+                                                    code = %error.code,
+                                                    "automatic CA cutover cleanup failed"
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            crate::ca_cutover::CaCutoverPhase::Complete => {}
+                        }
+                    }
+                    if reload {
+                        match load_ca_cutover_state(&paths) {
+                            Ok(current) => {
+                                last_revision = current.map(|state| state.revision);
+                            }
+                            Err(_) => last_revision = revision,
+                        }
+                        if let Err(error) = control.reload_ca_material().await {
+                            tracing::warn!(
+                                code = %error.code,
+                                "reloading TLS material after CA cutover failed"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    })
 }
 
 #[cfg(test)]
