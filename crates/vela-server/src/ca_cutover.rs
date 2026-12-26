@@ -328,10 +328,8 @@ pub fn node_trust_bundle(paths: &ServerPaths) -> VelaResult<String> {
         Some(CaCutoverPhase::DualTrust) => {
             parts.push(read_required(&paths.ca_rollover_cert)?);
         }
-        Some(CaCutoverPhase::Promoted) => {
-            if paths.ca_previous_cert.is_file() {
-                parts.push(read_required(&paths.ca_previous_cert)?);
-            }
+        Some(CaCutoverPhase::Promoted) if paths.ca_previous_cert.is_file() => {
+            parts.push(read_required(&paths.ca_previous_cert)?);
         }
         _ => {}
     }
@@ -359,10 +357,8 @@ pub fn server_client_ca_bundle(
         Some(CaCutoverPhase::DualTrust) => {
             parts.push(read_required(&paths.ca_rollover_cert)?);
         }
-        Some(CaCutoverPhase::Promoted) => {
-            if paths.ca_previous_cert.is_file() {
-                parts.push(read_required(&paths.ca_previous_cert)?);
-            }
+        Some(CaCutoverPhase::Promoted) if paths.ca_previous_cert.is_file() => {
+            parts.push(read_required(&paths.ca_previous_cert)?);
         }
         _ => {}
     }
@@ -383,10 +379,8 @@ pub fn admin_trust_bundle(paths: &ServerPaths) -> VelaResult<String> {
         Some(CaCutoverPhase::DualTrust) => {
             parts.push(read_required(&paths.admin_ca_rollover_cert)?);
         }
-        Some(CaCutoverPhase::Promoted) => {
-            if paths.admin_ca_previous_cert.is_file() {
-                parts.push(read_required(&paths.admin_ca_previous_cert)?);
-            }
+        Some(CaCutoverPhase::Promoted) if paths.admin_ca_previous_cert.is_file() => {
+            parts.push(read_required(&paths.admin_ca_previous_cert)?);
         }
         _ => {}
     }

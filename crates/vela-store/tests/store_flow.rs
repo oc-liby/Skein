@@ -53,6 +53,7 @@ impl CredentialVault for AllowTestCredentialVault {
             backend: VaultBackend::EncryptedFile,
             available: true,
             description: "test".to_owned(),
+            kek_rotated_at: None,
         }
     }
 

@@ -1082,7 +1082,7 @@ function CredentialBundleImportDialog({
               setBundleText(event.target.value);
               setPreview(null);
             }}
-            placeholder="{ \"schema\": \"vela.credentials.v1\", ... }"
+            placeholder={'{ "schema": "vela.credentials.v1", ... }'}
             spellCheck={false}
           />
         </Field>
