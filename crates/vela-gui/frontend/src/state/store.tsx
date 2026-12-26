@@ -22,6 +22,7 @@ import {
   startDaemon as startDaemonCommand,
 } from "../api/client";
 import { daemonApi } from "../api/daemon";
+import { updateApi, type UpdateCheckResponse } from "../api/updates";
 import type {
   BridgeStatus,
   CredentialMetadata,
@@ -57,6 +58,7 @@ import {
   upsertById,
 } from "../utils/events";
 import { newIdempotencyKey } from "../utils/ids";
+import { runStartupUpdateCheck } from "../utils/updateStartup";
 import {
   mergeServiceProxyStatus,
   mergeServiceProxySnapshot,
@@ -147,6 +149,8 @@ interface AppStoreValue {
   activeView: ViewId;
   intent: string | null;
   toasts: ToastMessage[];
+  updateStartupResult: UpdateCheckResponse | null;
+  updateStartupError: string | null;
   navigate: (view: ViewId, intent?: string) => void;
   clearIntent: () => void;
   refreshAll: () => Promise<void>;
@@ -250,6 +254,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [activeView, setActiveView] = useState<ViewId>(initialView);
   const [intent, setIntent] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [updateStartupResult, setUpdateStartupResult] =
+    useState<UpdateCheckResponse | null>(null);
+  const [updateStartupError, setUpdateStartupError] = useState<string | null>(
+    null,
+  );
   const toastTimers = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback((toast: Omit<ToastMessage, "id">) => {
@@ -271,6 +280,22 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  useEffect(() => {
+    let active = true;
+    void runStartupUpdateCheck(updateApi).then((outcome) => {
+      if (!active) return;
+      if (outcome.result) {
+        setUpdateStartupResult(outcome.result);
+      }
+      if (outcome.error) {
+        setUpdateStartupError(errorMessage(outcome.error));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimers.current.get(id);
@@ -878,6 +903,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       activeView,
       intent,
       toasts,
+      updateStartupResult,
+      updateStartupError,
       navigate,
       clearIntent,
       refreshAll,
@@ -961,6 +988,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       startDaemon,
       toasts,
       setAutostart,
+      updateStartupResult,
+      updateStartupError,
       upsertHost,
       upsertOperation,
       upsertSession,

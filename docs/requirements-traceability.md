@@ -6,7 +6,7 @@
 - **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
 - **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
 
-> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 171 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约、凭据轮换与迁移、CA 自动双信任切换、更新器逻辑与 48 项前端测试）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 173 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约、凭据轮换与迁移、CA 自动双信任切换、更新器逻辑与 52 项前端测试）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
 
 ## 1. 产品定位
 
@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
 | 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；托盘菜单点击与 macOS 待原生验收 |
-| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（当前基线 171 项可运行 Rust + 48 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（当前基线 173 项可运行 Rust + 52 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
 | 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 
@@ -210,7 +210,7 @@
 9. **远端 SFTP 目录浏览**：补齐 `sftp.list` RPC、核心规范化/排序/截断/超时、CLI `sftp ls`、FilesPage 真实目录导航（加载/空/错误态、面包屑、上传到当前目录、选文件下载），以及跨平台契约测试与前端导航单测；Linux 真实 OpenSSH 目录列表集成用例在 WSL Kali 通过。
 10. **目标节点侧 `127.0.0.1` 服务代理**：补齐 Agent 显式 `service_proxies` 白名单与 TCP/UDP VIP 监听代理、`service-proxy` 能力声明、`service.target_binding`（schema v8）、Forward 快照/就绪校验、`service.proxy.state`（监听/错误/停止，高频事件 100ms 合并）、CLI/GUI 配置与状态展示、审计及跨平台单测/契约测试；schema v9 补齐内嵌节点白名单持久化、`auto_connect` 恢复与 `NetworkStatus.service_proxies` 快照，GUI 以快照初始化并合并实时事件；Linux 真实 TUN/netns 双节点场景在 WSL Kali 通过；Windows 真实 Wintun 跨机路径仍未实机验证。
 11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`vela.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`vela-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
-12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待在线节点 ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；管理面 TLS 支持热替换。`m5_operations` 2 项（自动提升/清理、双信任回滚）及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
+12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待所有已注册未吊销节点（含离线节点）ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；离线未确认节点阻塞自动推进并保留旧 CA，直到上线确认、吊销或人工强制；管理面 TLS 支持热替换。`m5_operations` 3 项（自动提升/清理、双信任回滚、离线节点门禁）、`ca_cutover` 外部 CA 包单测及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
 13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
 
 仍未补齐或明确受限：

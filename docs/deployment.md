@@ -249,7 +249,7 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind server --re
 - 使用现有 Node CA 重签 `server.crt`/`server.key`，保留现有 SAN，可追加 `--server-name`；旧文件备份到 `<data_dir>/backups/rotate-<UTC>/`。
 - `--reload` 调用 `vela-server reload`，协调与中继的新连接立即使用新证书；旧连接继续。
 - 回滚：停止/排水实例 → 从备份目录复制回原文件 → 启动/重载。
-- `--kind admin-server` 重签管理面证书；当前管理监听在运行时不会热替换 TLS，需重启管理监听（滚动重启实例），命令输出会提示。
+- `--kind admin-server` 重签管理面证书；运行中执行 `vela-server reload`（或热加载）时，协调、中继与管理面 TLS acceptor 均会刷新，仅影响新连接，已有连接继续。`cert rotate` 本身只写入文件，需要随后 reload（或由 CA 切换监控自动触发热加载）。
 
 ### 8.2 中继票据密钥（零中断双公钥）
 
@@ -266,9 +266,9 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
 `cert ca-cutover begin` 自动编排 Node CA 与 Admin CA 的“双信任 → 提升 → 清理”：
 
 1. **双信任期（`dual_trust`）**：生成或复用 `ca-rollover.crt/key` 与 `admin-ca-rollover.crt/key`，写入 `ca-cutover.json`；运行中的协调/中继 TLS 自动同时信任新旧节点 CA，管理面同时信任新旧 Admin CA。节点注册/续期响应返回规范化拼接的“旧 + 新”CA 包；心跳返回 `ca_rotation_required=true`，agent 自动续期并原子保存双 CA 包。服务端仍用当前 CA 签发节点证书与承载服务端证书，因此本阶段可安全 `rollback`。
-2. **自动提升（`promoted`）**：宽限期到且所有在线节点都确认双 CA 信任与现有签发 CA 后，自动备份旧 CA 为 `ca-previous.*`/`admin-ca-previous.*`，将 rollover 提升为 active，以新 Node CA 重签协调/中继服务器证书、以新 Admin CA 重签管理服务端与 `admin.crt/key`（保留 SAN/CN），生成新的 `admin-server` TLS。协调/中继/管理监听器由运行时监控任务自动热加载，不需要手工改配置。
-3. **自动清理（`complete`）**：再经过一个宽限期且所有在线节点确认已用新 CA 重新签发客户端证书后，移除 previous/rollover 文件；之后只信任 active CA。节点心跳/续期自动完成，无需逐个手动重启。
-4. 运维命令：`cert ca-cutover status` 查看阶段、时间与 CA SHA-256；`promote`/`complete` 可提前推进；`rollback` 仅在 `dual_trust` 阶段允许，撤销 rollover 并保留原 active CA。`rollout.admin_listen` 的 TLS 现在随配置热加载刷新。
+2. **自动提升（`promoted`）**：宽限期到且所有已注册、未吊销节点（含离线节点）都确认双 CA 信任与现有签发 CA 后，自动备份旧 CA 为 `ca-previous.*`/`admin-ca-previous.*`，将 rollover 提升为 active，以新 Node CA 重签协调/中继服务器证书、以新 Admin CA 重签管理服务端与 `admin.crt/key`（保留 SAN/CN），生成新的 `admin-server` TLS。协调/中继/管理监听器由运行时监控任务自动热加载，不需要手工改配置。离线节点会阻塞自动提升直到重新上线确认或被吊销；紧急情况可由运维显式执行 `promote` 强制推进。
+3. **自动清理（`complete`）**：再经过一个宽限期且所有已注册、未吊销节点（含离线节点）确认已用新 CA 重新签发客户端证书后，移除 previous/rollover 文件；之后只信任 active CA。节点心跳/续期自动完成，无需逐个手动重启；未确认节点会继续阻塞清理并保留旧 CA，直到上线确认、吊销或运维强制 `complete`。
+4. 运维命令：`cert ca-cutover status` 查看阶段、时间与 CA SHA-256；`promote`/`complete` 可提前推进；`rollback` 仅在 `dual_trust` 阶段允许，撤销 rollover 并保留原 active CA。`rollout.admin_listen` 的 TLS 随配置热加载刷新。
 5. 多实例部署必须共享同一数据目录/状态文件，或由运维把一个实例生成的 rollover CA 文件分发到各实例后再执行 `begin`，确保所有实例使用同一对 rollover CA；当前自动化端到端测试覆盖单实例与真实节点，多实例仍需预生产演练。
 
 ## 9. 灰度升级、排水与回滚

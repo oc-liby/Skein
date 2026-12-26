@@ -15,12 +15,14 @@ use tokio_rustls::TlsConnector;
 use vela_network::crypto::parse_certificates_pem;
 use vela_network::protocol::ALPN_AGENT;
 use vela_network::transport::build_client_tls_config;
+use vela_network::vip::VirtualIpPool;
+use vela_server::store::NodeRegistration;
 use vela_server::{
     AdminClient, CaCutoverPhase, CertRotateOptions, CertRotationKind, ServerConfig,
     ServerInitOptions, ServerPaths, ServerRuntime, begin_ca_cutover, init_server,
     load_ca_cutover_state, load_config, node_trust_bundle, rollback_ca_cutover, rotate_certificate,
 };
-use vela_types::ServerRole;
+use vela_types::{NodeId, ServerRole};
 
 static ALLOCATED_PORTS: LazyLock<Mutex<HashSet<u16>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -416,6 +418,63 @@ async fn ca_cutover_rollback_in_dual_trust_preserves_active_ca() {
         .await
         .expect("coordination TLS handshake timed out after rollback")
         .expect("coordination TLS handshake failed under the restored CA");
+    server.runtime.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ca_cutover_waits_for_offline_nodes_until_revoked() {
+    let server = start_server().await;
+    let data_dir = Path::new(&server.config_path).parent().unwrap();
+    let paths = ServerPaths::new(data_dir);
+    let old_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+    let node_id = NodeId::new();
+    let pool = VirtualIpPool::parse(&server.config.network.cidr).unwrap();
+    server
+        .runtime
+        .store
+        .register_node(
+            NodeRegistration {
+                node_id: node_id.clone(),
+                network_id: server.config.network.network_id.clone(),
+                tenant_id: "tenant-a".to_owned(),
+                node_name: "offline-node".to_owned(),
+                public_key: "AAAA".to_owned(),
+                node_cert_pem: "CERT".to_owned(),
+                cert_serial: "1".to_owned(),
+                cert_not_after: chrono::Utc::now() + chrono::Duration::hours(1),
+                capabilities: vec!["quic".to_owned()],
+                preferred_virtual_ip: None,
+            },
+            &pool,
+        )
+        .unwrap();
+
+    begin_ca_cutover(&paths, 1).unwrap();
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
+    let blocked = load_ca_cutover_state(&paths).unwrap().unwrap();
+    assert_eq!(blocked.phase, CaCutoverPhase::DualTrust);
+    assert_eq!(std::fs::read_to_string(&paths.ca_cert).unwrap(), old_ca);
+    assert!(!paths.ca_previous_cert.exists());
+    assert!(paths.ca_rollover_cert.is_file());
+
+    server.runtime.coordination.revoke_node(&node_id).unwrap();
+    let mut promoted = false;
+    for _ in 0..120 {
+        if load_ca_cutover_state(&paths)
+            .unwrap()
+            .is_some_and(|state| state.phase == CaCutoverPhase::Promoted)
+        {
+            promoted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        promoted,
+        "revoking the offline node should release the cutover gate"
+    );
+    assert!(paths.ca_previous_cert.is_file());
+    assert_ne!(std::fs::read_to_string(&paths.ca_cert).unwrap(), old_ca);
     server.runtime.shutdown().await;
 }
 

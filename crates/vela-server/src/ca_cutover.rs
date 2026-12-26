@@ -346,10 +346,13 @@ pub fn server_client_ca_bundle(
     configured_previous: Option<&str>,
     fallback_active: &str,
 ) -> VelaResult<String> {
-    let mut parts = vec![match configured {
-        Some(path) => read_required(Path::new(path))?,
-        None => fallback_active.to_owned(),
-    }];
+    let mut parts = vec![read_required(&paths.ca_cert)?];
+    if !fallback_active.trim().is_empty() {
+        parts.push(fallback_active.to_owned());
+    }
+    if let Some(path) = configured {
+        parts.push(read_required(Path::new(path))?);
+    }
     if let Some(path) = configured_previous {
         parts.push(read_required(Path::new(path))?);
     }
@@ -575,4 +578,75 @@ fn atomic_write_private(path: &Path, contents: &[u8]) -> VelaResult<()> {
         ))
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bootstrap::{ServerInitOptions, init_server};
+    use crate::config::load_config;
+    use std::net::SocketAddr;
+    use vela_network::crypto::parse_certificates_pem;
+    use vela_types::ServerRole;
+
+    fn init_test_server(data_dir: &Path) -> ServerPaths {
+        let coordination: SocketAddr = "127.0.0.1:17443".parse().unwrap();
+        init_server(ServerInitOptions {
+            data_dir: data_dir.to_path_buf(),
+            config_path: Some(data_dir.join("server.json")),
+            region: "cutover-test".to_owned(),
+            role: ServerRole::SignalingOnly,
+            coordination_listen: coordination,
+            relay_listen: None,
+            relay_advertise_url: None,
+            admin_listen: None,
+            metrics_listen: None,
+            health_listen: None,
+            server_names: vec!["localhost".to_owned()],
+            network_id: None,
+            network_name: "cutover-test".to_owned(),
+            cidr: "10.90.0.0/24".to_owned(),
+            mtu: 1380,
+            interface_metric: 5300,
+            cert_ttl_s: 3600,
+            relay_ticket_ttl_s: 30,
+            node_offline_timeout_s: 5,
+            force: false,
+        })
+        .unwrap();
+        ServerPaths::new(data_dir)
+    }
+
+    #[test]
+    fn external_client_ca_bundle_keeps_active_ca_after_promotion() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("server-data");
+        let paths = init_test_server(&data_dir);
+        let old_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+        let external_ca = dir.path().join("external-node-ca.crt");
+        std::fs::write(&external_ca, &old_ca).unwrap();
+        let external = external_ca.display().to_string();
+        let mut config = load_config(&paths.config, false).unwrap();
+        config.coordination.tls.client_ca_file = Some(external.clone());
+
+        begin_ca_cutover(&paths, 60).unwrap();
+        let promoted = promote_ca_cutover(&paths, Some(&config)).unwrap();
+        assert_eq!(promoted.phase, CaCutoverPhase::Promoted);
+        let new_ca = std::fs::read_to_string(&paths.ca_cert).unwrap();
+        assert_ne!(new_ca, old_ca);
+
+        let coordination_bundle =
+            server_client_ca_bundle(&paths, Some(&external), None, &new_ca).unwrap();
+        assert_eq!(
+            parse_certificates_pem(&coordination_bundle).unwrap().len(),
+            2
+        );
+        assert!(coordination_bundle.contains(old_ca.trim()));
+        assert!(coordination_bundle.contains(new_ca.trim()));
+
+        let relay_bundle = relay_client_ca_bundle(&paths, &external, None).unwrap();
+        assert_eq!(parse_certificates_pem(&relay_bundle).unwrap().len(), 2);
+        assert!(relay_bundle.contains(old_ca.trim()));
+        assert!(relay_bundle.contains(new_ca.trim()));
+    }
 }

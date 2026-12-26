@@ -786,18 +786,17 @@ fn spawn_ca_cutover_monitor(
                         match state.phase {
                             crate::ca_cutover::CaCutoverPhase::DualTrust => {
                                 if Utc::now() >= state.promote_at {
-                                    match (
+                                    let pending_result = match (
                                         node_trust_bundle_sha256(&paths),
                                         active_node_ca_sha256(&paths),
                                     ) {
-                                        (Ok(target_sha), Ok(target_ca_sha)) => {
-                                            let pending = control
-                                                .coordination()
-                                                .unacknowledged_online_nodes(
-                                                    &target_sha,
-                                                    &target_ca_sha,
-                                                );
-                                            if pending.is_empty() {
+                                        (Ok(target_sha), Ok(target_ca_sha)) => control
+                                            .coordination()
+                                            .unacknowledged_nodes(&target_sha, &target_ca_sha),
+                                        (Err(error), _) | (_, Err(error)) => Err(error),
+                                    };
+                                    match pending_result {
+                                        Ok(pending) if pending.is_empty() => {
                                                 match promote_ca_cutover(
                                                     &paths,
                                                     Some(&control.current_config()),
@@ -816,18 +815,20 @@ fn spawn_ca_cutover_monitor(
                                                         );
                                                     }
                                                 }
-                                            } else if last_wait_log.elapsed() >= Duration::from_secs(10) {
+                                        }
+                                        Ok(pending) => {
+                                            if last_wait_log.elapsed() >= Duration::from_secs(10) {
                                                 last_wait_log = std::time::Instant::now();
                                                 tracing::info!(
                                                     pending_nodes = pending.len(),
-                                                    "CA cutover waiting for online nodes to acknowledge dual trust"
+                                                    "CA cutover waiting for nodes to acknowledge dual trust"
                                                 );
                                             }
                                         }
-                                        (Err(error), _) | (_, Err(error)) => {
+                                        Err(error) => {
                                             tracing::warn!(
                                                 code = %error.code,
-                                                "cannot compute CA trust bundle during cutover"
+                                                "cannot verify node acknowledgements during CA cutover"
                                             );
                                         }
                                     }
@@ -835,38 +836,47 @@ fn spawn_ca_cutover_monitor(
                             }
                             crate::ca_cutover::CaCutoverPhase::Promoted => {
                                 if state.cleanup_at.is_some_and(|at| Utc::now() >= at) {
-                                    let pending = match (
+                                    let pending_result = match (
                                         node_trust_bundle_sha256(&paths),
                                         active_node_ca_sha256(&paths),
                                     ) {
                                         (Ok(trust_sha), Ok(ca_sha)) => control
                                             .coordination()
-                                            .unacknowledged_online_nodes(&trust_sha, &ca_sha),
-                                        _ => Vec::new(),
+                                            .unacknowledged_nodes(&trust_sha, &ca_sha),
+                                        (Err(error), _) | (_, Err(error)) => Err(error),
                                     };
-                                    if !pending.is_empty() {
-                                        if last_wait_log.elapsed() >= Duration::from_secs(10) {
-                                            last_wait_log = std::time::Instant::now();
-                                            tracing::info!(
-                                                pending_nodes = pending.len(),
-                                                "CA cutover waiting for online nodes to renew under the new CA"
-                                            );
-                                        }
-                                    } else {
-                                        match complete_ca_cutover(&paths) {
-                                            Ok(completed) => {
-                                                reload = true;
+                                    match pending_result {
+                                        Ok(pending) if !pending.is_empty() => {
+                                            if last_wait_log.elapsed() >= Duration::from_secs(10) {
+                                                last_wait_log = std::time::Instant::now();
                                                 tracing::info!(
-                                                    revision = completed.revision,
-                                                    "CA cutover completed; previous CA removed"
+                                                    pending_nodes = pending.len(),
+                                                    "CA cutover waiting for nodes to renew under the new CA"
                                                 );
                                             }
-                                            Err(error) => {
-                                                tracing::warn!(
-                                                    code = %error.code,
-                                                    "automatic CA cutover cleanup failed"
-                                                );
+                                        }
+                                        Ok(_) => {
+                                            match complete_ca_cutover(&paths) {
+                                                Ok(completed) => {
+                                                    reload = true;
+                                                    tracing::info!(
+                                                        revision = completed.revision,
+                                                        "CA cutover completed; previous CA removed"
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    tracing::warn!(
+                                                        code = %error.code,
+                                                        "automatic CA cutover cleanup failed"
+                                                    );
+                                                }
                                             }
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(
+                                                code = %error.code,
+                                                "cannot verify node acknowledgements before CA cleanup"
+                                            );
                                         }
                                     }
                                 }

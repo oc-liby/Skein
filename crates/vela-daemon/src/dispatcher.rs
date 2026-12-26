@@ -23,16 +23,17 @@ use vela_core::{
 };
 use vela_store::{CURRENT_SCHEMA_VERSION, SqliteStore};
 use vela_types::{
-    AuditId, AuditList, AuditQuery, BatchItemResult, BatchRequest, BatchResult, CredentialIdParams,
-    CredentialList, CredentialMetadata, CredentialRotateResult, CredentialUpdateParams,
-    DeleteResult, ErrorCode, EventReplayParams, EventSubscribe, EventSubscribeResult,
-    ExecStartParams, GroupCreate, GroupDeleteParams, GroupIdParams, GroupList, GroupUpdate, Health,
-    HostCreate, HostDeleteParams, HostExportParams, HostIdParams, HostImportParams,
-    HostImportResult, HostListQuery, HostUpdate, Operation, OperationId, OperationIdParams,
-    OperationListQuery, OperationWaitParams, Request, RequestId, Response, ResponseMeta, Session,
-    SessionIdParams, SessionOpenParams, SessionReadParams, SessionResizeParams, SessionSendParams,
-    SettingItem, SettingsGetParams, SettingsSetParams, SftpGetParams, SftpListParams,
-    SftpPutParams, TransferDirection, VelaError, VelaResult, VersionInfo,
+    AuditId, AuditList, AuditQuery, BatchItemResult, BatchRequest, BatchResult,
+    CredentialBundleImportResult, CredentialIdParams, CredentialList, CredentialMetadata,
+    CredentialRotateResult, CredentialUpdateParams, DeleteResult, ErrorCode, EventReplayParams,
+    EventSubscribe, EventSubscribeResult, ExecStartParams, GroupCreate, GroupDeleteParams,
+    GroupIdParams, GroupList, GroupUpdate, Health, HostCreate, HostDeleteParams, HostExportParams,
+    HostIdParams, HostImportParams, HostImportResult, HostListQuery, HostUpdate, Operation,
+    OperationId, OperationIdParams, OperationListQuery, OperationWaitParams, Request, RequestId,
+    Response, ResponseMeta, Session, SessionIdParams, SessionOpenParams, SessionReadParams,
+    SessionResizeParams, SessionSendParams, SettingItem, SettingsGetParams, SettingsSetParams,
+    SftpGetParams, SftpListParams, SftpPutParams, TransferDirection, VelaError, VelaResult,
+    VersionInfo,
     rpc::{StorageHealth, methods},
     version::{
         AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, API_VERSION, IPC_PROTOCOL_MAX, IPC_PROTOCOL_MIN,
@@ -1259,7 +1260,26 @@ impl Dispatcher {
         ctx: &RequestContext,
     ) -> VelaResult<DispatchOutcome> {
         let params: CredentialBundleImportParams = parse_params(&request.method, &request.params)?;
+        let cached: Option<CredentialBundleImportResult> = self.lookup_cached(request)?;
+        if let Some(cached) = cached {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("vault"),
+                Some("vault"),
+                AuditOutcome::Replayed,
+                None,
+            );
+            return Ok(DispatchOutcome {
+                result: to_value("credential bundle import", &cached)?,
+                operation_id: None,
+                replayed: true,
+            });
+        }
         let result = self.vault.import_bundle(params, request.dry_run)?;
+        if !request.dry_run {
+            self.save_cached(request, &result)?;
+        }
         self.audit_simple(
             request,
             ctx,
@@ -2783,6 +2803,7 @@ fn allows_idempotency(method: &str) -> bool {
             | methods::CREDENTIAL_UPDATE
             | methods::CREDENTIAL_DELETE
             | methods::CREDENTIAL_ROTATE
+            | methods::CREDENTIAL_IMPORT_BUNDLE
             | methods::SESSION_OPEN
             | methods::SESSION_RESIZE
             | methods::SESSION_CLOSE

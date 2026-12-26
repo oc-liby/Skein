@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { errorMessage } from "../api/client";
 import {
@@ -33,16 +33,15 @@ const EMPTY_CONFIG: UpdateConfig = {
 
 export function UpdatesPanel() {
   const { t, locale } = useI18n();
-  const { showToast } = useAppStore();
-  const autoChecked = useRef(false);
+  const { showToast, updateStartupResult, updateStartupError } = useAppStore();
   const [config, setConfig] = useState<UpdateConfig>(EMPTY_CONFIG);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<
     "save" | "check" | "download" | "install" | null
   >(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(updateStartupError);
   const [checkResult, setCheckResult] = useState<UpdateCheckResponse | null>(
-    null,
+    updateStartupResult,
   );
   const [downloadResult, setDownloadResult] =
     useState<UpdateDownloadResponse | null>(null);
@@ -58,16 +57,6 @@ export function UpdatesPanel() {
         const loaded = await updateApi.getConfig();
         if (cancelled) return;
         setConfig(loaded);
-        if (
-          loaded.enabled &&
-          loaded.check_on_startup &&
-          !autoChecked.current
-        ) {
-          autoChecked.current = true;
-          setBusy("check");
-          const checked = await updateApi.check();
-          if (!cancelled) setCheckResult(checked);
-        }
       } catch (caught) {
         if (!cancelled) setError(errorMessage(caught));
       } finally {
@@ -81,6 +70,18 @@ export function UpdatesPanel() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (updateStartupResult) {
+      setCheckResult(updateStartupResult);
+    }
+  }, [updateStartupResult]);
+
+  useEffect(() => {
+    if (updateStartupError) {
+      setError(updateStartupError);
+    }
+  }, [updateStartupError]);
 
   const validate = (): boolean => {
     const code = validateUpdateConfigDraft(config);

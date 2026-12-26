@@ -302,9 +302,9 @@ host.import
 - 跳板与代理：ProxyJump 多跳链（递归/环检测/删除引用保护）、认证 SOCKS5 与 HTTP CONNECT；代理密码只经 `proxy_credential_ref`（或敏感设置 `proxy.default_credential_ref`）引用保险库。
 - 运维面：主机导入/导出（无秘密、dry-run、冲突策略、原子事务）、设置管理、审计查询/NDJSON 脱敏导出、事件游标重放/保留策略、`system.diagnose` 脱敏诊断。
 
-尚未实现（后续增强）：
+能力状态与后续增强：
 
-- 凭据轮换/DEK 轮换/跨机加密迁移；
+- 凭据轮换/DEK/KEK 自动轮换与跨机加密迁移已实现：支持单条/全部 DEK 与 KEK 轮换、版本化 KEK、后台周期轮换、Argon2id + XChaCha20-Poly1305 迁移包及 CLI/GUI/审计（详见 `credential-model.md`）；限制为真实 OS Keychain 桌面端轮换验收、在线钥匙托管与按租户策略编排尚未实现。
 - SSH 主机证书 CA 信任校验已在 M6 交付：支持 known_hosts `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验；未配置可信 CA 时返回 `host_key_unknown`。
 
 ### 6.2 虚拟局域网（M3 已实现）

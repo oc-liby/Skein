@@ -5,7 +5,7 @@
 //! subsequent RPC. Coordination never forwards application data; it exchanges
 //! candidates, tracks liveness, and issues short-lived relay tickets.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
@@ -542,13 +542,13 @@ impl CoordinationRuntime {
         self.inner.rollout_state()
     }
 
-    pub fn unacknowledged_online_nodes(
+    pub fn unacknowledged_nodes(
         &self,
         target_trust_sha256: &str,
         target_ca_sha256: &str,
-    ) -> Vec<NodeId> {
+    ) -> VelaResult<Vec<NodeId>> {
         self.inner
-            .unacknowledged_online_nodes(target_trust_sha256, target_ca_sha256)
+            .unacknowledged_nodes(target_trust_sha256, target_ca_sha256)
     }
 
     pub fn relay_directory(&self) -> Vec<RelayServerInfo> {
@@ -1173,28 +1173,38 @@ impl CoordinationInner {
             .unwrap_or(0)
     }
 
-    fn unacknowledged_online_nodes(
+    fn unacknowledged_nodes(
         &self,
         target_trust_sha256: &str,
         target_ca_sha256: &str,
-    ) -> Vec<NodeId> {
+    ) -> VelaResult<Vec<NodeId>> {
+        let persisted = self.store.list_nodes(Some(&self.network.network_id))?;
+        let known_ids: HashSet<NodeId> = persisted
+            .iter()
+            .map(|record| record.node_id.clone())
+            .collect();
+        let mut pending: BTreeSet<NodeId> = persisted
+            .into_iter()
+            .filter(|record| !record.revoked)
+            .map(|record| record.node_id)
+            .collect();
         let state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state
-            .live
-            .iter()
-            .filter(|(_, live)| {
-                let trust_ok = live.trust_anchor_sha256.as_deref() == Some(target_trust_sha256);
-                let cert_ok = live.issued_cert_sha256.is_some()
-                    && live.client_cert_sha256.is_some()
-                    && live.client_cert_sha256 == live.issued_cert_sha256
-                    && live.issued_ca_sha256.as_deref() == Some(target_ca_sha256);
-                !(trust_ok && cert_ok)
-            })
-            .map(|(node_id, _)| node_id.clone())
-            .collect()
+        for (node_id, live) in &state.live {
+            let trust_ok = live.trust_anchor_sha256.as_deref() == Some(target_trust_sha256);
+            let cert_ok = live.issued_cert_sha256.is_some()
+                && live.client_cert_sha256.is_some()
+                && live.client_cert_sha256 == live.issued_cert_sha256
+                && live.issued_ca_sha256.as_deref() == Some(target_ca_sha256);
+            if trust_ok && cert_ok {
+                pending.remove(node_id);
+            } else if !known_ids.contains(node_id) {
+                pending.insert(node_id.clone());
+            }
+        }
+        Ok(pending.into_iter().collect())
     }
 
     fn send_event_to_node(&self, node_id: &NodeId, event: ServerEvent) {

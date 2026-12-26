@@ -312,6 +312,34 @@ async fn credential_rotation_and_encrypted_migration_bundle_round_trip() {
     let bundle_path = source_dir.path().join("credentials.vela-bundle.json");
     let bundle_arg = bundle_path.to_string_lossy().into_owned();
     let passphrase = "migration-passphrase-strong-481";
+    let dry_bundle_path = source_dir.path().join("dry-run-bundle.json");
+    let dry_bundle_arg = dry_bundle_path.to_string_lossy().into_owned();
+    let dry_export = run_cli(
+        &source_dir,
+        &[
+            "--json",
+            "--dry-run",
+            "credential",
+            "export",
+            "--id",
+            &credential_id,
+            "--output",
+            &dry_bundle_arg,
+        ],
+        Some(passphrase),
+    )
+    .await;
+    let dry_value = dry_export.expect_ok();
+    assert_eq!(dry_value["meta"]["dry_run"], true);
+    assert_eq!(dry_value["result"]["dry_run"], true);
+    assert_eq!(dry_value["result"]["count"], 1);
+    assert_eq!(
+        dry_value["result"]["credential_ids"][0],
+        credential_id.as_str()
+    );
+    assert!(!dry_bundle_path.exists());
+    assert!(!dry_export.stdout.contains(secret));
+
     let exported = run_cli(
         &source_dir,
         &[
@@ -344,12 +372,19 @@ async fn credential_rotation_and_encrypted_migration_bundle_round_trip() {
 
     let target_dir = TempDir::new().unwrap();
     let target = start_daemon(&target_dir, None).await;
-    let imported_bundle = run_cli(
-        &target_dir,
-        &["--json", "credential", "import-bundle", &bundle_arg],
-        Some(passphrase),
-    )
-    .await;
+    let import_args = [
+        "--json",
+        "--idempotency-key",
+        "import-bundle-once",
+        "credential",
+        "import-bundle",
+        &bundle_arg,
+    ];
+    let imported_bundle = run_cli(&target_dir, &import_args, Some(passphrase)).await;
+    assert_eq!(
+        imported_bundle.expect_ok()["meta"]["idempotent_replay"],
+        false
+    );
     let import_result = imported_bundle.result();
     assert_eq!(import_result["dry_run"], false);
     assert_eq!(import_result["imported"].as_array().unwrap().len(), 1);
@@ -361,6 +396,10 @@ async fn credential_rotation_and_encrypted_migration_bundle_round_trip() {
         import_result["mappings"][0]["imported_ref"],
         credential_id.as_str()
     );
+    let replayed_bundle = run_cli(&target_dir, &import_args, Some(passphrase)).await;
+    let replay_value = replayed_bundle.expect_ok();
+    assert_eq!(replay_value["meta"]["idempotent_replay"], true);
+    assert_eq!(replay_value["result"], *import_result);
     let target_list = run_cli(&target_dir, &["--json", "credential", "list"], None).await;
     assert_eq!(
         target_list.result()["items"][0]["id"],

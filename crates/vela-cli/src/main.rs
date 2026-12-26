@@ -184,12 +184,12 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: VelaResult<Prepar
                 Ok(response) => response,
                 Err(error) => return emit_local_error(cli, error),
             };
+            if !response.ok || response.meta.dry_run || cli.dry_run {
+                return render_response(&response, OutputShape::Pretty, cli.json);
+            }
             let Some(output) = output else {
                 return render_response(&response, OutputShape::Pretty, cli.json);
             };
-            if !response.ok {
-                return render_response(&response, OutputShape::Pretty, cli.json);
-            }
             let Some(result) = response.result else {
                 return emit_local_error(
                     cli,
@@ -225,12 +225,12 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: VelaResult<Prepar
                 Ok(response) => response,
                 Err(error) => return emit_local_error(cli, error),
             };
+            if !response.ok || response.meta.dry_run || cli.dry_run {
+                return render_response(&response, OutputShape::Pretty, cli.json);
+            }
             let Some(output) = output else {
                 return render_response(&response, OutputShape::Pretty, cli.json);
             };
-            if !response.ok {
-                return render_response(&response, OutputShape::Pretty, cli.json);
-            }
             let Some(result) = response.result else {
                 return emit_local_error(
                     cli,

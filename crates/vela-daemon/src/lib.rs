@@ -20,13 +20,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use fs2::FileExt;
+use serde_json::json;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use vela_core::ssh::SshEngine;
 use vela_core::{
-    EventPublisher, GroupService, HealthRepository, HostRepository, HostService,
-    OperationRepository, SettingsRepository,
+    AuditEntry, AuditOutcome, AuditRepository, EventPublisher, GroupService, HealthRepository,
+    HostRepository, HostService, OperationRepository, SettingsRepository,
 };
 use vela_ipc::{
     AppPaths, Endpoint, InstanceInfo, LocalListener, load_or_create_token, prepare_endpoint,
@@ -271,22 +273,58 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
                         .unwrap_or(u64::from(
                             vela_types::version::DEFAULT_VAULT_KEK_ROTATE_INTERVAL_DAYS,
                         ));
-                    match maintenance_vault.rotate_due(chrono::Utc::now(), dek_days, kek_days) {
+                    match maintenance_vault.rotate_due(Utc::now(), dek_days, kek_days) {
                         Ok(results) if !results.is_empty() => {
                             let deks: u32 = results.iter().map(|item| item.rotated_deks).sum();
                             let kek = results.iter().any(|item| item.rotated_kek);
+                            let credential_ids: Vec<_> = results
+                                .iter()
+                                .flat_map(|item| item.rotated_ids.clone())
+                                .collect();
                             tracing::info!(
                                 rotated_deks = deks,
                                 rotated_kek = kek,
                                 "completed scheduled credential vault rotation"
                             );
+                            let mut entry = AuditEntry::new("daemon", "credential.rotate");
+                            entry.resource_type = Some("vault".to_owned());
+                            entry.resource_id = Some("vault".to_owned());
+                            entry.outcome = AuditOutcome::Success;
+                            entry.details = Some(json!({
+                                "trigger": "scheduled",
+                                "rotated_deks": deks,
+                                "rotated_kek": kek,
+                                "credential_ids": credential_ids,
+                            }));
+                            if let Err(error) = maintenance_store.record_audit(entry) {
+                                tracing::warn!(
+                                    code = %error.code,
+                                    "failed to audit scheduled credential vault rotation"
+                                );
+                            }
                         }
                         Ok(_) => {}
                         Err(error) => {
+                            let code = error.code;
                             tracing::warn!(
-                                code = %error.code,
+                                code = %code,
                                 "scheduled credential vault rotation failed"
                             );
+                            let mut entry = AuditEntry::new("daemon", "credential.rotate");
+                            entry.resource_type = Some("vault".to_owned());
+                            entry.resource_id = Some("vault".to_owned());
+                            entry.outcome = AuditOutcome::Failure;
+                            entry.error_code = Some(code);
+                            entry.details = Some(json!({
+                                "trigger": "scheduled",
+                                "retryable": error.retryable,
+                            }));
+                            if let Err(audit_error) = maintenance_store.record_audit(entry) {
+                                tracing::warn!(
+                                    code = %audit_error.code,
+                                    "failed to audit scheduled credential vault rotation failure"
+                                );
+                            }
                         }
                     }
                 }

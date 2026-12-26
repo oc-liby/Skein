@@ -87,9 +87,9 @@ SQLite `credentials` 表只保存：
 
 - **DEK 轮换**：`credential rotate [CRED_ID]` 轮换单条或全部凭据 DEK；解密后以新随机 DEK 重新加密，`credential_ref` 不变。支持 `--dry-run` 与幂等键。
 - **KEK 轮换**：`credential rotate --kek` 生成新 KEK，逐个解封旧 DEK 后用新 KEK 重新封装（秘密密文不变，但会验证可用性并更新密码类 HMAC 指纹）。通过 `master.key.<kek_id>` 或版本化 Keychain account 实现“先写新密钥、再切密文文件、最后删旧密钥”；SQLite 指纹提交失败会回滚密文文件。
-- **自动轮换**：设置 `vault.dek_rotate_interval_days`（默认 30 天）与 `vault.kek_rotate_interval_days`（默认 90 天）；设 `0` 关闭对应自动轮换。daemon 后台维护循环按周期执行到期轮换，并写结构化日志。
+- **自动轮换**：设置 `vault.dek_rotate_interval_days`（默认 30 天）与 `vault.kek_rotate_interval_days`（默认 90 天）；设 `0` 关闭对应自动轮换。daemon 后台维护循环按周期执行到期轮换，写结构化日志，并以 actor=`daemon`、method=`credential.rotate`、`details.trigger=scheduled` 写入成功/失败审计记录（仅数量、引用与错误码，不含秘密）。
 - **跨机加密迁移**：`credential export` 生成 `vela.credentials.v1` 加密包，使用用户口令 + Argon2id（64 MiB、t=3、p=1）派生 256 位密钥，再以 XChaCha20-Poly1305 加密；包内包含 KDF 参数、随机 salt/nonce、`item_count`、密文与 SHA-256 校验值，包外仅出现 `source_ref` 于密文中。口令至少 12 字符，仅从 stdin 或 `--passphrase-file` 读取，不进入 argv。默认拒绝空导出且明文超 12 MiB 限制。
-- **导入语义**：`credential import-bundle` 校验 schema/KDF 上限/SHA-256/AEAD；`preserve_refs=true`（默认）保留原 `credential_ref`，目标已存在同引用返回 `conflict`；`--no-preserve-refs` 生成新引用并在结果中返回 `source_ref -> imported_ref` 映射。支持 `--dry-run` 校验与预览；写入使用一次 vault 文件替换 + SQLite 批量事务，失败回滚 vault 文件。
+- **导入语义**：`credential import-bundle` 校验 schema/KDF 上限/SHA-256/AEAD；`preserve_refs=true`（默认）保留原 `credential_ref`，目标已存在同引用返回 `conflict`；`--no-preserve-refs` 生成新引用并在结果中返回 `source_ref -> imported_ref` 映射。支持 `--dry-run` 校验与预览、幂等键重放（重放返回首次元数据/映射，不重复导入）；写入使用一次 vault 文件替换 + SQLite 批量事务，失败回滚 vault 文件；仍禁止进入 batch。
 - 所有轮换/迁移操作写入审计（仅元数据、引用与数量，不写秘密或迁移口令）；`credential.export` / `credential.import_bundle` 禁止进入 batch。
 
 ## 4. 与 AI/CLI 的交互边界

@@ -301,7 +301,7 @@ selected_protocol_version_be16
 | `credential.delete` | `{id}` | `DeleteResult` | 支持 | 支持 | 仍被主机引用时返回 `conflict` + `details.references` |
 | `credential.rotate` | `{id?, rotate_kek?}` | `CredentialRotateResult { rotated_deks, rotated_kek, rotated_ids, dry_run }` | 支持 | 支持 | 指定 `id` 轮换单条 DEK；省略 `id` 轮换全部 DEK；`rotate_kek=true` 轮换 KEK 并重封装 DEK（不可与 `id` 同用）；支持幂等键 |
 | `credential.export` | `{ids?, passphrase}` | `CredentialBundle`（`vela.credentials.v1`） | 不支持 | 支持（只返回数量/ID 预览） | 口令至少 12 字符；响应仅为密文包；禁止出现在 batch；成功/失败写审计且不记录口令 |
-| `credential.import_bundle` | `{bundle, passphrase, preserve_refs?}` | `CredentialBundleImportResult { imported, mappings, dry_run }` | 不支持 | 支持（AEAD 校验并返回预览） | 校验 Argon2id 参数、SHA-256 与 AEAD；保留引用冲突返回 `conflict`；写入前可演练；禁止出现在 batch |
+| `credential.import_bundle` | `{bundle, passphrase, preserve_refs?}` | `CredentialBundleImportResult { imported, mappings, dry_run }` | 支持 | 支持（AEAD 校验并返回预览） | 校验 Argon2id 参数、SHA-256 与 AEAD；保留引用冲突返回 `conflict`；写入前可演练；同幂等键重放返回首次导入结果；禁止出现在 batch |
 | `session.open` | `SessionOpenParams { kind?, host_id?, shell?, args?, cwd?, cols, rows, term, encoding?, output_buffer_bytes, pixel_width?, pixel_height? }` | `Session` | 支持 | 支持（返回 `created` 预览，不建连/不启动进程） | `kind=ssh`（默认）需 `host_id` 并同步连接打开远程 PTY；`kind=local` 由 daemon 启动本机 PTY shell（`host_id` 必须省略，`shell/args/cwd` 仅本地允许）；本机会话不写 `sessions` 检查点 |
 | `session.list` | `{}` | `SessionList` | 不支持 | 忽略 | 活动/重连/失败会话快照 |
 | `session.get` | `{id}` | `Session` | 不支持 | 忽略 | 不存在返回 `not_found` |
