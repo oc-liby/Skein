@@ -287,6 +287,45 @@ export interface CredentialStatus {
   backend: "os_keychain" | "encrypted_file" | string;
   available: boolean;
   description: string;
+  kek_rotated_at?: string | null;
+}
+
+export interface CredentialRotateResult {
+  rotated_deks: number;
+  rotated_kek: boolean;
+  rotated_ids: string[];
+  dry_run: boolean;
+}
+
+export interface CredentialBundleKdf {
+  algorithm: string;
+  salt: string;
+  memory_kib: number;
+  iterations: number;
+  parallelism: number;
+}
+
+export interface CredentialBundle {
+  schema: string;
+  kdf: CredentialBundleKdf;
+  cipher: string;
+  nonce: string;
+  ciphertext: string;
+  ciphertext_sha256: string;
+  item_count: number;
+}
+
+export interface CredentialRefMapping {
+  source_ref: string;
+  imported_ref: string;
+  kind: CredentialKind;
+  label: string;
+}
+
+export interface CredentialBundleImportResult {
+  imported: CredentialMetadata[];
+  mappings: CredentialRefMapping[];
+  dry_run: boolean;
 }
 
 export type SessionStatus =

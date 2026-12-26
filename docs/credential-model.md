@@ -55,7 +55,7 @@ SQLite `credentials` 表只保存：
   - Windows Credential Manager / DPAPI（用户作用域）
   - macOS Keychain
   - Linux Secret Service（zbus/Secret Service；无会话总线或不可用时走明确后备）
-- 后备：`<data_dir>/vault/master.key` 保存 256 位 `KEK`（Unix 强制 `0600`，目录 `0700`；读取时拒绝组/其他权限）。`VELA_VAULT_BACKEND=file|os_keychain|auto` 可显式选择（`auto` 默认）。
+- 后备：`<data_dir>/vault/master.key` 保存 256 位 `KEK`（Unix 强制 `0600`，目录 `0700`；读取时拒绝组/其他权限）。轮换后改为版本化文件 `<data_dir>/vault/master.key.<16 hex kek_id>`，`credentials.json` 记录当前 `kek_id`；新密钥文件先落盘、再原子替换密文文件，最后清理旧密钥，崩溃时可确定恢复点。`VELA_VAULT_BACKEND=file|os_keychain|auto` 可显式选择（`auto` 默认）。
 - 密文文件记录 `key_backend`。已有 vault 的 `auto` 模式沿用原后端；显式切换到另一后端会返回 `conflict` 而不是静默重加密/生成新密钥，防止既有凭据不可解密。
 - 每个凭据生成随机 256 位数据密钥 `DEK`；秘密用 **XChaCha20-Poly1305**（192 位随机 nonce）加密：
   - 秘密 AAD：`"vela-credential-v1\0" + credential_ref + "\0" + kind`；
@@ -78,17 +78,19 @@ SQLite `credentials` 表只保存：
 
 - 秘密写入入口为 `vela credential import` 的 stdin 单向读取（或未来 GUI 原生输入）；不带 `--password`/`--private-key` 参数，不把秘密放入 argv/环境变量，也不提供秘密读取 RPC。该入口面向用户本机注册，AI 不应调用。
 - 写入时先校验格式与长度，生成 `credential_ref` 与公开指纹，再写保险库与元数据；任何一步失败必须回滚，不得留下“元数据存在但秘密缺失”或相反状态（语义上以保险库写入成功后再提交元数据；失败时清理临时项）。
-- 删除凭据前检查引用：任意主机的 `credential_ref` 或 `proxy_credential_ref` 引用都会阻止删除（返回 `conflict`，`details.references` 列出主机 ID）；设置 `proxy.default_credential_ref` 引用也会阻止删除（`details.settings` 列出设置键）。当前仅支持 `credential update --label`，秘密轮换接口尚未实现。
+- 删除凭据前检查引用：任意主机的 `credential_ref` 或 `proxy_credential_ref` 引用都会阻止删除（返回 `conflict`，`details.references` 列出主机 ID）；设置 `proxy.default_credential_ref` 引用也会阻止删除（`details.settings` 列出设置键）。秘密内容仍无读取接口；轮换使用 `credential.rotate`（不改变 `credential_ref`），标签修改仍使用 `credential.update`。
 - 启动时清理“保险库有秘密但 SQLite 无元数据”的孤儿项；当前若元数据存在但密文缺失，读取秘密返回明确 `internal` 错误，不做静默降级。
 
 ### 3.5 轮换与迁移
 
-以下能力尚未实现，属于 M2 后续阶段：
+以下能力已实现：
 
-- 主密钥轮换（`KEK`）：解封每个 `DEK` 后用新 `KEK` 重新封装；秘密本身无需重加密。
-- 数据密钥轮换（`DEK`）：解密后用新 `DEK` 重新加密秘密，原子替换密文与封装。
-- 跨机迁移：默认不导出；可选“加密凭据包”流程使用用户口令 + Argon2id 派生密钥 + AEAD，导出文件含 KDF 参数、nonce、密文与校验，不含明文；导入时生成新的 `credential_ref` 或映射到目标引用并在日志中记录元数据事件。
-- 所有轮换/迁移操作写入审计（仅元数据与结果，不写秘密）。
+- **DEK 轮换**：`credential rotate [CRED_ID]` 轮换单条或全部凭据 DEK；解密后以新随机 DEK 重新加密，`credential_ref` 不变。支持 `--dry-run` 与幂等键。
+- **KEK 轮换**：`credential rotate --kek` 生成新 KEK，逐个解封旧 DEK 后用新 KEK 重新封装（秘密密文不变，但会验证可用性并更新密码类 HMAC 指纹）。通过 `master.key.<kek_id>` 或版本化 Keychain account 实现“先写新密钥、再切密文文件、最后删旧密钥”；SQLite 指纹提交失败会回滚密文文件。
+- **自动轮换**：设置 `vault.dek_rotate_interval_days`（默认 30 天）与 `vault.kek_rotate_interval_days`（默认 90 天）；设 `0` 关闭对应自动轮换。daemon 后台维护循环按周期执行到期轮换，并写结构化日志。
+- **跨机加密迁移**：`credential export` 生成 `vela.credentials.v1` 加密包，使用用户口令 + Argon2id（64 MiB、t=3、p=1）派生 256 位密钥，再以 XChaCha20-Poly1305 加密；包内包含 KDF 参数、随机 salt/nonce、`item_count`、密文与 SHA-256 校验值，包外仅出现 `source_ref` 于密文中。口令至少 12 字符，仅从 stdin 或 `--passphrase-file` 读取，不进入 argv。默认拒绝空导出且明文超 12 MiB 限制。
+- **导入语义**：`credential import-bundle` 校验 schema/KDF 上限/SHA-256/AEAD；`preserve_refs=true`（默认）保留原 `credential_ref`，目标已存在同引用返回 `conflict`；`--no-preserve-refs` 生成新引用并在结果中返回 `source_ref -> imported_ref` 映射。支持 `--dry-run` 校验与预览；写入使用一次 vault 文件替换 + SQLite 批量事务，失败回滚 vault 文件。
+- 所有轮换/迁移操作写入审计（仅元数据、引用与数量，不写秘密或迁移口令）；`credential.export` / `credential.import_bundle` 禁止进入 batch。
 
 ## 4. 与 AI/CLI 的交互边界
 
@@ -132,14 +134,14 @@ SQLite `credentials` 表只保存：
 | `vela-types::ids::CredentialRef` | 严格格式与序列化 | 保持兼容 |
 | `vela-types::model::{HostCreate,HostPatch,Host}` | 仅 `credential_ref` 字段；拒绝未知秘密字段 | 无秘密字段 |
 | `vela-store::credentials` | `credentials` 元数据表 CRUD、主机引用查询 | 保留 |
-| `vela-daemon::vault::Vault` | OS Keychain 优先 + 信封加密文件后备、AAD 绑定、原子写入、0600 校验 | 轮换/迁移 |
+| `vela-daemon::vault::Vault` | OS Keychain 优先 + 信封加密文件后备、AAD 绑定、原子写入、0600 校验、DEK/KEK 轮换、自动到期轮换、Argon2id 加密迁移包 | 真实 OS Keychain 轮换桌面实测 |
 | `vela-core::HostService` | 校验 `credential_ref` 存在与 `ssh_password`/`ssh_private_key` 类型兼容 | 代理凭据类型在代理功能落地时启用 |
-| `vela-cli` | `credential status/list/get/import/update/delete`；秘密只从 stdin 写入，输出仅元数据 | 保持无秘密读取 |
-| `vela-gui` | 凭据管理页：掩码单向导入、元数据列表、引用检查、标签修改、冲突保护删除（阶段四已交付） | 不提供秘密读取；轮换/迁移后续接入 |
+| `vela-cli` | `credential status/list/get/import/update/delete/rotate/export/import-bundle`；秘密与迁移口令只从 stdin 或文件写入，输出仅元数据/密文包 | 保持无秘密读取 |
+| `vela-gui` | 凭据管理页：掩码单向导入、元数据列表、引用检查、标签修改、冲突保护删除、DEK/KEK 轮换、加密迁移包导出/演练/导入 | 不提供秘密读取 |
 
 ## 7. 当前已知限制
 
 1. OS Keychain 路径已实现并在 Linux 无 D-Bus 环境下走加密文件后备；真实桌面 Keychain/Secret Service 尚未在 CI 桌面环境端到端验证。
-2. 秘密轮换、DEK/KEK 轮换、跨机加密迁移与版本回退窗口尚未实现；当前 `credential update` 仅修改标签。
+2. DEK/KEK 手工与自动轮换、跨机加密迁移已在加密文件后端通过单测与 CLI 端到端测试；真实 OS Keychain 后端的版本化账号轮换尚未在桌面环境实测。迁移包是一次性口令文件，不提供在线钥匙托管或自动合并同引用冲突。
 3. 加密文件后备的主密钥位于同一数据目录的 0600 文件；它抵御数据库/单文件泄露与普通权限隔离，但不抵御已完全控制同用户文件系统的攻击者。
 4. 私有内存清零覆盖 daemon 的明文缓冲与认证对象；IPC 请求 `Value` 的临时副本由常规分配器回收，生产强化可进一步引入受限分配器/`mlock`。

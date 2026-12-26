@@ -23,8 +23,11 @@ pub mod version;
 
 pub use audit::{AuditList, AuditOutcome, AuditQuery, AuditRecord};
 pub use credential::{
-    CredentialIdParams, CredentialImportParams, CredentialKind, CredentialList, CredentialMetadata,
-    CredentialStatus, CredentialUpdateParams, VaultBackend,
+    CredentialBundle, CredentialBundleImportParams, CredentialBundleImportResult,
+    CredentialBundleKdf, CredentialExportParams, CredentialIdParams, CredentialImportParams,
+    CredentialKind, CredentialList, CredentialMetadata, CredentialRefMapping,
+    CredentialRotateParams, CredentialRotateResult, CredentialStatus, CredentialUpdateParams,
+    VaultBackend,
 };
 pub use diagnostics::{
     DaemonDiagnostics, DatabaseDiagnostics, Diagnosis, EventDiagnostics, LogEntry, LogSummary,

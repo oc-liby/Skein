@@ -258,3 +258,116 @@ async fn credential_crud_is_metadata_only_and_reference_checked() {
 
     daemon.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credential_rotation_and_encrypted_migration_bundle_round_trip() {
+    let source_dir = TempDir::new().unwrap();
+    let source = start_daemon(&source_dir, None).await;
+    let secret = "migration-secret-marker-5521";
+    let imported = run_cli(
+        &source_dir,
+        &[
+            "--json",
+            "credential",
+            "import",
+            "--kind",
+            "ssh-password",
+            "--label",
+            "Migrating credential",
+        ],
+        Some(secret),
+    )
+    .await;
+    let credential_id = imported.result()["id"].as_str().unwrap().to_owned();
+
+    let rotated_dek = run_cli(
+        &source_dir,
+        &["--json", "credential", "rotate", &credential_id],
+        None,
+    )
+    .await;
+    assert_eq!(rotated_dek.result()["rotated_deks"], 1);
+    assert_eq!(rotated_dek.result()["rotated_kek"], false);
+    assert_eq!(
+        rotated_dek.result()["rotated_ids"][0],
+        credential_id.as_str()
+    );
+
+    let rotate_args = [
+        "--json",
+        "--idempotency-key",
+        "rotate-kek-once",
+        "credential",
+        "rotate",
+        "--kek",
+    ];
+    let rotated_kek = run_cli(&source_dir, &rotate_args, None).await;
+    assert_eq!(rotated_kek.result()["rotated_kek"], true);
+    assert_eq!(rotated_kek.expect_ok()["meta"]["idempotent_replay"], false);
+    let replay = run_cli(&source_dir, &rotate_args, None).await;
+    assert_eq!(replay.expect_ok()["meta"]["idempotent_replay"], true);
+    let status = run_cli(&source_dir, &["--json", "credential", "status"], None).await;
+    assert!(status.result()["kek_rotated_at"].as_str().is_some());
+
+    let bundle_path = source_dir.path().join("credentials.vela-bundle.json");
+    let bundle_arg = bundle_path.to_string_lossy().into_owned();
+    let passphrase = "migration-passphrase-strong-481";
+    let exported = run_cli(
+        &source_dir,
+        &[
+            "--json",
+            "credential",
+            "export",
+            "--id",
+            &credential_id,
+            "--output",
+            &bundle_arg,
+        ],
+        Some(passphrase),
+    )
+    .await;
+    assert_eq!(
+        exported.code,
+        Some(0),
+        "export failed\nstdout:\n{}\nstderr:\n{}",
+        exported.stdout,
+        exported.stderr
+    );
+    let bundle_text = std::fs::read_to_string(&bundle_path).unwrap();
+    assert!(!bundle_text.contains(secret));
+    let bundle_json: serde_json::Value = serde_json::from_str(&bundle_text).unwrap();
+    assert_eq!(bundle_json["schema"], "vela.credentials.v1");
+    assert_eq!(bundle_json["cipher"], "xchacha20poly1305");
+    assert_eq!(bundle_json["kdf"]["algorithm"], "argon2id");
+    assert_eq!(bundle_json["item_count"], 1);
+    assert_secret_absent_in_tree(source_dir.path(), secret.as_bytes());
+
+    let target_dir = TempDir::new().unwrap();
+    let target = start_daemon(&target_dir, None).await;
+    let imported_bundle = run_cli(
+        &target_dir,
+        &["--json", "credential", "import-bundle", &bundle_arg],
+        Some(passphrase),
+    )
+    .await;
+    let import_result = imported_bundle.result();
+    assert_eq!(import_result["dry_run"], false);
+    assert_eq!(import_result["imported"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        import_result["mappings"][0]["source_ref"],
+        credential_id.as_str()
+    );
+    assert_eq!(
+        import_result["mappings"][0]["imported_ref"],
+        credential_id.as_str()
+    );
+    let target_list = run_cli(&target_dir, &["--json", "credential", "list"], None).await;
+    assert_eq!(
+        target_list.result()["items"][0]["id"],
+        credential_id.as_str()
+    );
+    assert_secret_absent_in_tree(target_dir.path(), secret.as_bytes());
+
+    target.shutdown().await.unwrap();
+    source.shutdown().await.unwrap();
+}

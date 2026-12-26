@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 use tokio::sync::broadcast;
 use vela_ipc::{AppPaths, IpcClient};
 use vela_types::{
-    AuditList, BatchResult, ErrorCode, EventEnvelope, EventReplayParams, EventReplayResult,
-    ForwardView, Group, Host, HostExportDocument, LoopbackServiceProxy, Request, ServiceSpec,
-    VelaError, VelaResult, rpc::methods, validate_service_proxies, version::VERSION,
+    AuditList, BatchResult, CredentialBundle, ErrorCode, EventEnvelope, EventReplayParams,
+    EventReplayResult, ForwardView, Group, Host, HostExportDocument, LoopbackServiceProxy, Request,
+    ServiceSpec, VelaError, VelaResult, rpc::methods, validate_service_proxies, version::VERSION,
 };
 
 use crate::cli::{
@@ -46,6 +46,10 @@ enum Prepared {
         wait_timeout_ms: u64,
     },
     HostExport {
+        request: Request,
+        output: Option<String>,
+    },
+    CredentialExport {
         request: Request,
         output: Option<String>,
     },
@@ -207,6 +211,47 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: VelaResult<Prepar
                     return emit_local_error(
                         cli,
                         VelaError::internal(format!("serialize host export: {error}")),
+                    );
+                }
+            };
+            match write_output(Some(output.as_str()), &format!("{text}\n")) {
+                Ok(()) => 0,
+                Err(error) => emit_local_error(cli, error),
+            }
+        }
+        Prepared::CredentialExport { request, output } => {
+            let timeout = Duration::from_millis(cli.timeout_ms);
+            let response = match client.call_raw(request, timeout).await {
+                Ok(response) => response,
+                Err(error) => return emit_local_error(cli, error),
+            };
+            let Some(output) = output else {
+                return render_response(&response, OutputShape::Pretty, cli.json);
+            };
+            if !response.ok {
+                return render_response(&response, OutputShape::Pretty, cli.json);
+            }
+            let Some(result) = response.result else {
+                return emit_local_error(
+                    cli,
+                    VelaError::internal("credential.export returned no result"),
+                );
+            };
+            let bundle: CredentialBundle = match serde_json::from_value(result) {
+                Ok(bundle) => bundle,
+                Err(error) => {
+                    return emit_local_error(
+                        cli,
+                        VelaError::internal(format!("invalid credential.export result: {error}")),
+                    );
+                }
+            };
+            let text = match serde_json::to_string_pretty(&bundle) {
+                Ok(text) => text,
+                Err(error) => {
+                    return emit_local_error(
+                        cli,
+                        VelaError::internal(format!("serialize credential bundle: {error}")),
                     );
                 }
             };
@@ -496,6 +541,61 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
                 request_with_flags(cli, methods::CREDENTIAL_DELETE, json!({ "id": id })),
                 OutputShape::Delete,
             )),
+            CredentialCommand::Rotate { id, kek } => Ok(single(
+                request_with_flags(
+                    cli,
+                    methods::CREDENTIAL_ROTATE,
+                    json!({
+                        "id": id,
+                        "rotate_kek": kek,
+                    }),
+                ),
+                OutputShape::Pretty,
+            )),
+            CredentialCommand::Export {
+                ids,
+                output,
+                passphrase_file,
+            } => {
+                let passphrase = read_passphrase(passphrase_file.as_deref())?;
+                let request = request_with_flags(
+                    cli,
+                    methods::CREDENTIAL_EXPORT,
+                    json!({
+                        "ids": ids,
+                        "passphrase": passphrase,
+                    }),
+                );
+                Ok(Prepared::CredentialExport {
+                    request,
+                    output: output.clone(),
+                })
+            }
+            CredentialCommand::ImportBundle {
+                file,
+                passphrase_file,
+                no_preserve_refs,
+            } => {
+                if file == "-" && passphrase_file.is_none() {
+                    return Err(VelaError::validation(
+                        "import-bundle with `-` requires --passphrase-file so bundle and passphrase do not share stdin",
+                    ));
+                }
+                let bundle = read_json_input(file)?;
+                let passphrase = read_passphrase(passphrase_file.as_deref())?;
+                Ok(single(
+                    request_with_flags(
+                        cli,
+                        methods::CREDENTIAL_IMPORT_BUNDLE,
+                        json!({
+                            "bundle": bundle,
+                            "passphrase": passphrase,
+                            "preserve_refs": !no_preserve_refs,
+                        }),
+                    ),
+                    OutputShape::Pretty,
+                ))
+            }
         },
         Command::Session(args) => match &args.command {
             SessionCommand::Open(args) => Ok(single(
@@ -1562,6 +1662,27 @@ fn read_stdin_bytes() -> VelaResult<Vec<u8>> {
 fn read_stdin_utf8() -> VelaResult<String> {
     String::from_utf8(read_stdin_bytes()?)
         .map_err(|_| VelaError::invalid_request("stdin must be valid UTF-8"))
+}
+
+fn read_passphrase(passphrase_file: Option<&str>) -> VelaResult<String> {
+    let mut passphrase = match passphrase_file {
+        Some(path) => std::fs::read_to_string(path).map_err(|error| {
+            VelaError::invalid_request(format!("cannot read passphrase file `{path}`: {error}"))
+        })?,
+        None => read_stdin_utf8()?,
+    };
+    if passphrase.ends_with('\n') {
+        passphrase.pop();
+        if passphrase.ends_with('\r') {
+            passphrase.pop();
+        }
+    }
+    if passphrase.is_empty() {
+        return Err(VelaError::validation(
+            "credential bundle passphrase must not be empty",
+        ));
+    }
+    Ok(passphrase)
 }
 
 fn read_text_input(file: &str) -> VelaResult<String> {

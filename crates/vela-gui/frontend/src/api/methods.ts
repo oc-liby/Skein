@@ -22,6 +22,9 @@ export const RPC = {
   CREDENTIAL_IMPORT: "credential.import",
   CREDENTIAL_UPDATE: "credential.update",
   CREDENTIAL_DELETE: "credential.delete",
+  CREDENTIAL_ROTATE: "credential.rotate",
+  CREDENTIAL_EXPORT: "credential.export",
+  CREDENTIAL_IMPORT_BUNDLE: "credential.import_bundle",
 
   SESSION_OPEN: "session.open",
   SESSION_LIST: "session.list",

@@ -143,7 +143,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 启动顺序：创建私有目录 → 获取 `daemon.lock` 单实例锁 → 读取/创建 IPC 令牌 → 打开数据库并迁移 → 标记中断操作 → 清理陈旧 Socket → 绑定监听 → 启动接受循环。
 - 连接生命周期：同 UID 校验 → 握手 → 每连接写任务、事件泵、请求任务集合（允许管道化/并发请求）→ 断连清理 → 关闭时 1 秒优雅排空后中止；每连接 32 在途请求信号量、10 秒获取超时（超限 `rate_limited`）、150 秒/等待宽限硬超时与出站队列背压。
 - 事件总线：`tokio::sync::broadcast`；每连接维护独立主题过滤器，事件帧使用连接协商后的协议版本。
-- `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文。
+- `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文；支持单条/全部 DEK 与版本化 KEK 轮换、后台按周期自动轮换，以及 Argon2id + XChaCha20-Poly1305 跨机加密迁移包。
 - `SessionManager`：每会话 actor 管理 SSH 连接/远程 PTY（断线检测与指数退避重连）或本机 PTY（`portable-pty`/ConPTY，含 `ESC[6n]` 自动应答、子进程退出检测与终止）；两者共用有界环形输出缓冲、流式解码、20ms/16KiB 分块事件、resize、关闭与 daemon 关闭清理；仅 SSH 会话写 `sessions` 崩溃恢复检查点。
 - 操作管理：持久化状态机、取消信号 `oneshot`、等待轮询（50 ms）、终态事件、重启中断标记；支持 `host.test_connection`（直连 TCP 或代理/跳板真实 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`；`sftp.list` 为同步只读 RPC（`OperationManager::list_sftp`），复用主机/会话目标解析与总超时，不创建 operation。
 - `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `vela-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed`/`service.proxy.state` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。

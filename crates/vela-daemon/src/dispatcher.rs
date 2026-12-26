@@ -14,22 +14,25 @@ use serde_json::{Value, json};
 use vela_core::{
     AuditEntry, AuditOutcome, AuditRepository, GroupService, HealthRepository, HostService,
     MutationContext, MutationOutcome,
-    credentials::{CredentialImportParams, CredentialVault, normalize_credential_label},
+    credentials::{
+        CredentialBundleImportParams, CredentialExportParams, CredentialImportParams,
+        CredentialRotateParams, CredentialVault, normalize_credential_label,
+    },
     request_hash,
     settings::{build_item, definition, keys as setting_keys, validate_setting_value},
 };
 use vela_store::{CURRENT_SCHEMA_VERSION, SqliteStore};
 use vela_types::{
     AuditId, AuditList, AuditQuery, BatchItemResult, BatchRequest, BatchResult, CredentialIdParams,
-    CredentialList, CredentialMetadata, CredentialUpdateParams, DeleteResult, ErrorCode,
-    EventReplayParams, EventSubscribe, EventSubscribeResult, ExecStartParams, GroupCreate,
-    GroupDeleteParams, GroupIdParams, GroupList, GroupUpdate, Health, HostCreate, HostDeleteParams,
-    HostExportParams, HostIdParams, HostImportParams, HostImportResult, HostListQuery, HostUpdate,
-    Operation, OperationId, OperationIdParams, OperationListQuery, OperationWaitParams, Request,
-    RequestId, Response, ResponseMeta, Session, SessionIdParams, SessionOpenParams,
-    SessionReadParams, SessionResizeParams, SessionSendParams, SettingItem, SettingsGetParams,
-    SettingsSetParams, SftpGetParams, SftpListParams, SftpPutParams, TransferDirection, VelaError,
-    VelaResult, VersionInfo,
+    CredentialList, CredentialMetadata, CredentialRotateResult, CredentialUpdateParams,
+    DeleteResult, ErrorCode, EventReplayParams, EventSubscribe, EventSubscribeResult,
+    ExecStartParams, GroupCreate, GroupDeleteParams, GroupIdParams, GroupList, GroupUpdate, Health,
+    HostCreate, HostDeleteParams, HostExportParams, HostIdParams, HostImportParams,
+    HostImportResult, HostListQuery, HostUpdate, Operation, OperationId, OperationIdParams,
+    OperationListQuery, OperationWaitParams, Request, RequestId, Response, ResponseMeta, Session,
+    SessionIdParams, SessionOpenParams, SessionReadParams, SessionResizeParams, SessionSendParams,
+    SettingItem, SettingsGetParams, SettingsSetParams, SftpGetParams, SftpListParams,
+    SftpPutParams, TransferDirection, VelaError, VelaResult, VersionInfo,
     rpc::{StorageHealth, methods},
     version::{
         AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, API_VERSION, IPC_PROTOCOL_MAX, IPC_PROTOCOL_MIN,
@@ -65,6 +68,8 @@ pub const CAPABILITIES: &[&str] = &[
     "idempotency",
     "batch",
     "credentials",
+    "credential.rotate",
+    "credential.migrate",
     "sessions",
     "session.recovery",
     "pty",
@@ -507,6 +512,9 @@ impl Dispatcher {
                 methods::CREDENTIAL_IMPORT => self.credential_import(request, ctx),
                 methods::CREDENTIAL_UPDATE => self.credential_update(request, ctx),
                 methods::CREDENTIAL_DELETE => self.credential_delete(request, ctx),
+                methods::CREDENTIAL_ROTATE => self.credential_rotate(request, ctx),
+                methods::CREDENTIAL_EXPORT => self.credential_export(request, ctx),
+                methods::CREDENTIAL_IMPORT_BUNDLE => self.credential_import_bundle(request, ctx),
                 methods::SESSION_OPEN => self.session_open(request, ctx).await,
                 methods::SESSION_LIST => {
                     ensure_empty_params(&request.method, &request.params)?;
@@ -1108,6 +1116,168 @@ impl Dispatcher {
         }
         Ok(DispatchOutcome {
             result: to_value("credential delete", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn credential_rotate(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> VelaResult<DispatchOutcome> {
+        let params: CredentialRotateParams = parse_params(&request.method, &request.params)?;
+        if params.rotate_kek && params.id.is_some() {
+            return Err(VelaError::validation(
+                "credential.rotate cannot combine rotate_kek with a single credential id",
+            ));
+        }
+        let cached: Option<CredentialRotateResult> = self.lookup_cached(request)?;
+        if let Some(cached) = cached {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("vault"),
+                Some("vault"),
+                AuditOutcome::Replayed,
+                None,
+            );
+            return Ok(DispatchOutcome {
+                result: to_value("credential rotation", &cached)?,
+                operation_id: None,
+                replayed: true,
+            });
+        }
+        let result = if params.rotate_kek {
+            self.vault.rotate_kek(request.dry_run)?
+        } else {
+            self.vault
+                .rotate_deks(params.id.as_ref(), request.dry_run)?
+        };
+        if !request.dry_run {
+            self.save_cached(request, &result)?;
+        }
+        let resource_id = params
+            .id
+            .as_ref()
+            .map(|id| id.to_string())
+            .unwrap_or_else(|| "vault".to_owned());
+        self.audit_simple(
+            request,
+            ctx,
+            Some("vault"),
+            Some(&resource_id),
+            if request.dry_run {
+                AuditOutcome::DryRun
+            } else {
+                AuditOutcome::Success
+            },
+            Some(json!({
+                "rotated_deks": result.rotated_deks,
+                "rotated_kek": result.rotated_kek,
+                "credential_ids": result.rotated_ids,
+                "dry_run": result.dry_run,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("credential rotation", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn credential_export(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> VelaResult<DispatchOutcome> {
+        let params: CredentialExportParams = parse_params(&request.method, &request.params)?;
+        crate::vault::validate_passphrase(&params.passphrase)?;
+        if request.dry_run {
+            let mut ids = std::collections::BTreeSet::new();
+            if params.ids.is_empty() {
+                for item in self.vault.list_metadata()? {
+                    ids.insert(item.id);
+                }
+            } else {
+                for id in &params.ids {
+                    self.vault.metadata(id)?;
+                    ids.insert(id.clone());
+                }
+            }
+            if ids.is_empty() {
+                return Err(VelaError::validation(
+                    "credential export requires at least one credential",
+                ));
+            }
+            let ids: Vec<_> = ids.into_iter().collect();
+            let count = ids.len();
+            self.audit_simple(
+                request,
+                ctx,
+                Some("vault"),
+                Some("vault"),
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "count": count,
+                    "credential_ids": &ids,
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "credential.export",
+                    "count": count,
+                    "credential_ids": ids,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let bundle = self.vault.export_bundle(&params)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("vault"),
+            Some("vault"),
+            AuditOutcome::Success,
+            Some(json!({
+                "item_count": bundle.item_count,
+                "schema": bundle.schema,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("credential bundle", &bundle)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn credential_import_bundle(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> VelaResult<DispatchOutcome> {
+        let params: CredentialBundleImportParams = parse_params(&request.method, &request.params)?;
+        let result = self.vault.import_bundle(params, request.dry_run)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("vault"),
+            Some("vault"),
+            if request.dry_run {
+                AuditOutcome::DryRun
+            } else {
+                AuditOutcome::Success
+            },
+            Some(json!({
+                "imported": result.imported.len(),
+                "dry_run": result.dry_run,
+                "mappings": result.mappings,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("credential bundle import", &result)?,
             operation_id: None,
             replayed: false,
         })
@@ -2283,6 +2453,8 @@ impl Dispatcher {
                     | methods::EVENT_UNSUBSCRIBE
                     | methods::BATCH_EXECUTE
                     | methods::CREDENTIAL_IMPORT
+                    | methods::CREDENTIAL_EXPORT
+                    | methods::CREDENTIAL_IMPORT_BUNDLE
                     | methods::NETWORK_TOKEN_CREATE
             ) {
                 return Err(VelaError::validation(format!(
@@ -2549,7 +2721,7 @@ fn is_known_method(method: &str) -> bool {
 }
 
 fn is_audited_failure_method(method: &str) -> bool {
-    is_mutating_method(method) || method == methods::SFTP_LIST
+    is_mutating_method(method) || matches!(method, methods::SFTP_LIST | methods::CREDENTIAL_EXPORT)
 }
 
 fn is_mutating_method(method: &str) -> bool {
@@ -2567,6 +2739,8 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::CREDENTIAL_IMPORT
             | methods::CREDENTIAL_UPDATE
             | methods::CREDENTIAL_DELETE
+            | methods::CREDENTIAL_ROTATE
+            | methods::CREDENTIAL_IMPORT_BUNDLE
             | methods::SESSION_OPEN
             | methods::SESSION_SEND
             | methods::SESSION_RESIZE
@@ -2608,6 +2782,7 @@ fn allows_idempotency(method: &str) -> bool {
             | methods::OPERATION_CANCEL
             | methods::CREDENTIAL_UPDATE
             | methods::CREDENTIAL_DELETE
+            | methods::CREDENTIAL_ROTATE
             | methods::SESSION_OPEN
             | methods::SESSION_RESIZE
             | methods::SESSION_CLOSE

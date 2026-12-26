@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Download,
   Eye,
   EyeOff,
   FileKey2,
@@ -7,6 +8,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -15,6 +17,8 @@ import {
 import { errorMessage, normalizeVelaError } from "../api/client";
 import { daemonApi } from "../api/daemon";
 import type {
+  CredentialBundle,
+  CredentialBundleImportResult,
   CredentialKind,
   CredentialMetadata,
 } from "../api/types";
@@ -30,6 +34,7 @@ import {
 import { useI18n } from "../i18n";
 import { useAppStore } from "../state/store";
 import {
+  downloadTextFile,
   formatDateTime,
   shortId,
 } from "../utils/format";
@@ -70,6 +75,11 @@ export function CredentialsPage() {
   const [deleteTarget, setDeleteTarget] = useState<CredentialMetadata | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [rotateTarget, setRotateTarget] = useState<CredentialMetadata | "vault" | null>(null);
+  const [rotateBusy, setRotateBusy] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [bundleImportOpen, setBundleImportOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -175,6 +185,32 @@ export function CredentialsPage() {
     }
   };
 
+  const handleRotate = async () => {
+    if (!rotateTarget) return;
+    setRotateBusy(true);
+    setRotateError(null);
+    try {
+      const rotateKek = rotateTarget === "vault";
+      await daemonApi.credentialRotate(
+        rotateKek ? null : rotateTarget.id,
+        rotateKek,
+        { idempotency_key: newIdempotencyKey("gui-credential-rotate") },
+      );
+      setRotateTarget(null);
+      await refreshCredentials();
+      showToast({
+        tone: "success",
+        title: rotateKek
+          ? t("credentials.rotateKekSuccess")
+          : t("credentials.rotateDekSuccess"),
+      });
+    } catch (error) {
+      setRotateError(errorMessage(error));
+    } finally {
+      setRotateBusy(false);
+    }
+  };
+
   const recheckReferences = async () => {
     try {
       await Promise.all([refreshHosts(), refreshSettings()]);
@@ -199,6 +235,34 @@ export function CredentialsPage() {
           <button type="button" className="btn secondary" onClick={() => void refresh()} disabled={loading}>
             <RefreshCw size={14} className={loading ? "spin-icon" : undefined} />
             {t("common.refresh")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => {
+              setRotateError(null);
+              setRotateTarget("vault");
+            }}
+          >
+            <RotateCw size={14} />
+            {t("credentials.rotateKek")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={credentials.length === 0}
+            onClick={() => setExportOpen(true)}
+          >
+            <Download size={14} />
+            {t("credentials.exportBundle")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => setBundleImportOpen(true)}
+          >
+            <Upload size={14} />
+            {t("credentials.importBundle")}
           </button>
           <button
             type="button"
@@ -350,6 +414,17 @@ export function CredentialsPage() {
                   <button
                     type="button"
                     className="btn sm ghost"
+                    onClick={() => {
+                      setRotateError(null);
+                      setRotateTarget(selected);
+                    }}
+                  >
+                    <RotateCw size={13} />
+                    {t("credentials.rotateDek")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm ghost"
                     onClick={() => setEditTarget(selected)}
                   >
                     <Pencil size={13} />
@@ -476,6 +551,49 @@ export function CredentialsPage() {
           onConfirm={() => void handleDelete()}
           onClose={() => {
             if (!deleteBusy) setDeleteTarget(null);
+          }}
+        />
+      ) : null}
+
+      {rotateTarget ? (
+        <ConfirmDialog
+          title={
+            rotateTarget === "vault"
+              ? t("credentials.rotateKekTitle")
+              : t("credentials.rotateDekTitle")
+          }
+          message={
+            rotateTarget === "vault"
+              ? t("credentials.rotateKekBody")
+              : t("credentials.rotateDekBody", { label: rotateTarget.label })
+          }
+          confirmLabel={t("credentials.rotateConfirm")}
+          cancelLabel={t("common.cancel")}
+          tone="primary"
+          busy={rotateBusy}
+          error={rotateError}
+          onConfirm={() => void handleRotate()}
+          onClose={() => {
+            if (!rotateBusy) setRotateTarget(null);
+          }}
+        />
+      ) : null}
+
+      {exportOpen ? (
+        <CredentialExportDialog
+          credentials={credentials}
+          selectedId={selectedId}
+          onClose={() => setExportOpen(false)}
+        />
+      ) : null}
+
+      {bundleImportOpen ? (
+        <CredentialBundleImportDialog
+          onClose={() => setBundleImportOpen(false)}
+          onImported={(result) => {
+            setBundleImportOpen(false);
+            if (result.imported[0]) setSelectedId(result.imported[0].id);
+            void refreshCredentials().catch(() => {});
           }}
         />
       ) : null}
@@ -746,6 +864,279 @@ function CredentialLabelDialog({
         <div className="muted mono" style={{ fontSize: 10.5 }}>
           {credential.id}
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+function CredentialExportDialog({
+  credentials,
+  selectedId,
+  onClose,
+}: {
+  credentials: CredentialMetadata[];
+  selectedId: string | null;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const { showToast } = useAppStore();
+  const [selectedOnly, setSelectedOnly] = useState(Boolean(selectedId));
+  const [passphrase, setPassphrase] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleExport = async () => {
+    if ([...passphrase].length < 12) {
+      setError(t("credentials.passphraseTooShort"));
+      return;
+    }
+    if (passphrase !== confirmation) {
+      setError(t("credentials.passphraseMismatch"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const ids = selectedOnly && selectedId ? [selectedId] : [];
+      const bundle = await daemonApi.credentialExport(ids, passphrase);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      downloadTextFile(
+        `vela-credentials-${stamp}.vela-bundle.json`,
+        `${JSON.stringify(bundle, null, 2)}\n`,
+      );
+      showToast({ tone: "success", title: t("credentials.exportSuccess") });
+      onClose();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={t("credentials.exportTitle")}
+      subtitle={t("credentials.exportDesc")}
+      size="sm"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn secondary" onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </button>
+          <button type="button" className="btn primary" onClick={() => void handleExport()} disabled={busy}>
+            {busy ? <span className="spinner small" /> : null}
+            <Download size={14} />
+            {t("credentials.exportBundle")}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        {error ? <InlineError message={error} /> : null}
+        {selectedId ? (
+          <label className="row" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={selectedOnly}
+              onChange={(event) => setSelectedOnly(event.target.checked)}
+            />
+            {t("credentials.exportSelectedOnly")}
+          </label>
+        ) : null}
+        <Field label={t("credentials.passphrase")} required hint={t("credentials.passphraseHint")}>
+          <input
+            className="input"
+            type="password"
+            value={passphrase}
+            onChange={(event) => setPassphrase(event.target.value)}
+            autoComplete="new-password"
+            autoFocus
+          />
+        </Field>
+        <Field label={t("credentials.passphraseConfirm")} required>
+          <input
+            className="input"
+            type="password"
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.target.value)}
+            autoComplete="new-password"
+          />
+        </Field>
+        <div className="muted" style={{ fontSize: 11 }}>
+          {t("credentials.exportCount", { count: selectedOnly && selectedId ? 1 : credentials.length })}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function CredentialBundleImportDialog({
+  onClose,
+  onImported,
+}: {
+  onClose: () => void;
+  onImported: (result: CredentialBundleImportResult) => void;
+}) {
+  const { t } = useI18n();
+  const { showToast } = useAppStore();
+  const [bundleText, setBundleText] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [preserveRefs, setPreserveRefs] = useState(true);
+  const [preview, setPreview] = useState<CredentialBundleImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const parseBundle = (): CredentialBundle => {
+    try {
+      const parsed = JSON.parse(bundleText) as Partial<CredentialBundle>;
+      if (
+        !parsed ||
+        typeof parsed.schema !== "string" ||
+        typeof parsed.ciphertext !== "string" ||
+        typeof parsed.nonce !== "string"
+      ) {
+        throw new Error("invalid bundle");
+      }
+      return parsed as CredentialBundle;
+    } catch {
+      throw new Error(t("credentials.bundleInvalid"));
+    }
+  };
+
+  const handleRequest = async (dryRun: boolean) => {
+    if ([...passphrase].length < 12) {
+      setError(t("credentials.passphraseTooShort"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const bundle = parseBundle();
+      const result = await daemonApi.credentialImportBundle(
+        bundle,
+        passphrase,
+        preserveRefs,
+        dryRun
+          ? { dry_run: true }
+          : { idempotency_key: newIdempotencyKey("gui-credential-import-bundle") },
+      );
+      if (dryRun) {
+        setPreview(result);
+      } else {
+        showToast({ tone: "success", title: t("credentials.importBundleSuccess") });
+        onImported(result);
+      }
+    } catch (caught) {
+      setPreview(null);
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={t("credentials.importBundleTitle")}
+      subtitle={t("credentials.importBundleDesc")}
+      size="lg"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn secondary" onClick={onClose} disabled={busy}>
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => void handleRequest(true)}
+            disabled={busy || !bundleText.trim()}
+          >
+            {t("credentials.previewBundle")}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => void handleRequest(false)}
+            disabled={busy || !bundleText.trim()}
+          >
+            {busy ? <span className="spinner small" /> : null}
+            {t("credentials.importBundleSubmit")}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        {error ? <InlineError message={error} /> : null}
+        <Field
+          label={t("credentials.bundleJson")}
+          required
+          hint={t("credentials.bundleJsonHint")}
+        >
+          <textarea
+            className="textarea mono"
+            rows={8}
+            value={bundleText}
+            onChange={(event) => {
+              setBundleText(event.target.value);
+              setPreview(null);
+            }}
+            placeholder="{ \"schema\": \"vela.credentials.v1\", ... }"
+            spellCheck={false}
+          />
+        </Field>
+        <div className="row wrap">
+          <label className="btn sm secondary" style={{ cursor: "pointer" }}>
+            <Upload size={13} />
+            {t("credentials.chooseBundleFile")}
+            <input
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                void file.text().then((text) => {
+                  setBundleText(text);
+                  setPreview(null);
+                  setError(null);
+                });
+              }}
+            />
+          </label>
+        </div>
+        <Field label={t("credentials.passphrase")} required>
+          <input
+            className="input"
+            type="password"
+            value={passphrase}
+            onChange={(event) => {
+              setPassphrase(event.target.value);
+              setPreview(null);
+            }}
+            autoComplete="off"
+          />
+        </Field>
+        <label className="row" style={{ cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={preserveRefs}
+            onChange={(event) => {
+              setPreserveRefs(event.target.checked);
+              setPreview(null);
+            }}
+          />
+          {t("credentials.preserveRefs")}
+        </label>
+        <div className="muted" style={{ fontSize: 11 }}>
+          {t("credentials.preserveRefsHint")}
+        </div>
+        {preview ? (
+          <div className="inline-success">
+            {t("credentials.bundlePreview", { count: preview.imported.length })}
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

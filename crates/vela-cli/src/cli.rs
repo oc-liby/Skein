@@ -1077,6 +1077,37 @@ pub enum CredentialCommand {
     /// Delete an unreferenced credential.
     #[command(alias = "rm")]
     Delete { id: String },
+    /// Rotate one/all credential DEKs or the vault KEK.
+    Rotate {
+        /// Rotate only this credential's DEK; omit to rotate all DEKs.
+        id: Option<String>,
+        /// Rotate the vault KEK and rewrap all DEKs (cannot combine with an id).
+        #[arg(long)]
+        kek: bool,
+    },
+    /// Export an encrypted, passphrase-protected credential migration bundle.
+    Export {
+        /// Export only this credential ID (repeatable); omit to export all.
+        #[arg(long = "id")]
+        ids: Vec<String>,
+        /// Write the encrypted bundle JSON to a file instead of stdout.
+        #[arg(long)]
+        output: Option<String>,
+        /// Read the bundle passphrase from a file instead of stdin.
+        #[arg(long = "passphrase-file")]
+        passphrase_file: Option<String>,
+    },
+    /// Import an encrypted credential bundle exported from another vault.
+    ImportBundle {
+        /// Encrypted bundle JSON file; use `-` only with --passphrase-file.
+        file: String,
+        /// Read the bundle passphrase from this file instead of stdin.
+        #[arg(long = "passphrase-file")]
+        passphrase_file: Option<String>,
+        /// Generate new credential refs instead of preserving source refs.
+        #[arg(long = "no-preserve-refs")]
+        no_preserve_refs: bool,
+    },
 }
 
 #[derive(Debug, Args)]

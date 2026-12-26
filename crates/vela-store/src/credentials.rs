@@ -112,6 +112,66 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn insert_credential_metadata_batch(&self, items: &[CredentialMetadata]) -> VelaResult<()> {
+        let mut connection = self.lock_connection()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| VelaError::internal(format!("begin credential import: {error}")))?;
+        for metadata in items {
+            transaction
+                .execute(
+                    "INSERT INTO credentials
+                        (id, kind, label, fingerprint, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        metadata.id.as_str(),
+                        metadata.kind.as_str(),
+                        metadata.label,
+                        metadata.fingerprint,
+                        format_timestamp(metadata.created_at),
+                        format_timestamp(metadata.updated_at),
+                    ],
+                )
+                .map_err(|error| {
+                    VelaError::internal(format!("insert imported credential metadata: {error}"))
+                })?;
+        }
+        transaction
+            .commit()
+            .map_err(|error| VelaError::internal(format!("commit credential import: {error}")))?;
+        Ok(())
+    }
+
+    pub fn update_credential_fingerprints(
+        &self,
+        items: &[(CredentialRef, Option<String>, chrono::DateTime<chrono::Utc>)],
+    ) -> VelaResult<()> {
+        let mut connection = self.lock_connection()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| VelaError::internal(format!("begin credential rotation: {error}")))?;
+        for (id, fingerprint, updated_at) in items {
+            let changed = transaction
+                .execute(
+                    "UPDATE credentials SET fingerprint = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![fingerprint, format_timestamp(*updated_at), id.as_str()],
+                )
+                .map_err(|error| {
+                    VelaError::internal(format!("update rotated credential fingerprint: {error}"))
+                })?;
+            if changed == 0 {
+                return Err(VelaError::new(
+                    ErrorCode::CredentialNotFound,
+                    format!("credential {id} not found"),
+                ));
+            }
+        }
+        transaction
+            .commit()
+            .map_err(|error| VelaError::internal(format!("commit credential rotation: {error}")))?;
+        Ok(())
+    }
+
     pub fn update_credential_label(
         &self,
         id: &CredentialRef,

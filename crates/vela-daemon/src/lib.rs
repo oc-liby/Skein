@@ -215,7 +215,7 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
         store.clone(),
         operations,
         sessions.clone(),
-        vault,
+        vault.clone(),
         network.clone(),
         forwards.clone(),
         events.clone(),
@@ -241,6 +241,7 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
 
     let (shutdown, shutdown_rx) = watch::channel(false);
     let maintenance_store = store.clone();
+    let maintenance_vault = vault.clone();
     let mut maintenance_shutdown = shutdown.subscribe();
     let maintenance = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
@@ -253,6 +254,40 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
                     }
                     if let Err(error) = maintenance_store.prune_audit() {
                         tracing::warn!(code = %error.code, "background audit retention failed");
+                    }
+                    let dek_days = maintenance_store
+                        .read_setting(vela_core::settings::keys::VAULT_DEK_ROTATE_INTERVAL_DAYS)
+                        .ok()
+                        .flatten()
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(u64::from(
+                            vela_types::version::DEFAULT_VAULT_DEK_ROTATE_INTERVAL_DAYS,
+                        ));
+                    let kek_days = maintenance_store
+                        .read_setting(vela_core::settings::keys::VAULT_KEK_ROTATE_INTERVAL_DAYS)
+                        .ok()
+                        .flatten()
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(u64::from(
+                            vela_types::version::DEFAULT_VAULT_KEK_ROTATE_INTERVAL_DAYS,
+                        ));
+                    match maintenance_vault.rotate_due(chrono::Utc::now(), dek_days, kek_days) {
+                        Ok(results) if !results.is_empty() => {
+                            let deks: u32 = results.iter().map(|item| item.rotated_deks).sum();
+                            let kek = results.iter().any(|item| item.rotated_kek);
+                            tracing::info!(
+                                rotated_deks = deks,
+                                rotated_kek = kek,
+                                "completed scheduled credential vault rotation"
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            tracing::warn!(
+                                code = %error.code,
+                                "scheduled credential vault rotation failed"
+                            );
+                        }
                     }
                 }
             }

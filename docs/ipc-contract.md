@@ -299,6 +299,9 @@ selected_protocol_version_be16
 | `credential.import` | `CredentialImportParams { kind,label,secret }` | `CredentialMetadata` | 不支持 | 支持（只预览元数据） | 秘密单向写入；响应/事件/日志/SQLite 无明文；禁止出现在 batch |
 | `credential.update` | `{id,label}` | `CredentialMetadata` | 支持 | 支持 | 仅更新标签 |
 | `credential.delete` | `{id}` | `DeleteResult` | 支持 | 支持 | 仍被主机引用时返回 `conflict` + `details.references` |
+| `credential.rotate` | `{id?, rotate_kek?}` | `CredentialRotateResult { rotated_deks, rotated_kek, rotated_ids, dry_run }` | 支持 | 支持 | 指定 `id` 轮换单条 DEK；省略 `id` 轮换全部 DEK；`rotate_kek=true` 轮换 KEK 并重封装 DEK（不可与 `id` 同用）；支持幂等键 |
+| `credential.export` | `{ids?, passphrase}` | `CredentialBundle`（`vela.credentials.v1`） | 不支持 | 支持（只返回数量/ID 预览） | 口令至少 12 字符；响应仅为密文包；禁止出现在 batch；成功/失败写审计且不记录口令 |
+| `credential.import_bundle` | `{bundle, passphrase, preserve_refs?}` | `CredentialBundleImportResult { imported, mappings, dry_run }` | 不支持 | 支持（AEAD 校验并返回预览） | 校验 Argon2id 参数、SHA-256 与 AEAD；保留引用冲突返回 `conflict`；写入前可演练；禁止出现在 batch |
 | `session.open` | `SessionOpenParams { kind?, host_id?, shell?, args?, cwd?, cols, rows, term, encoding?, output_buffer_bytes, pixel_width?, pixel_height? }` | `Session` | 支持 | 支持（返回 `created` 预览，不建连/不启动进程） | `kind=ssh`（默认）需 `host_id` 并同步连接打开远程 PTY；`kind=local` 由 daemon 启动本机 PTY shell（`host_id` 必须省略，`shell/args/cwd` 仅本地允许）；本机会话不写 `sessions` 检查点 |
 | `session.list` | `{}` | `SessionList` | 不支持 | 忽略 | 活动/重连/失败会话快照 |
 | `session.get` | `{id}` | `Session` | 不支持 | 忽略 | 不存在返回 `not_found` |
@@ -384,7 +387,7 @@ selected_protocol_version_be16
 - `credential_ref` 之外的秘密字段会被 `deny_unknown_fields` 拒绝；不要为了绕过模型而在 `params` 中塞入额外字段。
 - `host.import` 的导出行同样使用 `deny_unknown_fields`；包含 `password`/`private_key` 等未知字段的导入文档直接拒绝。代理 URL 中不得带明文密码（`user:pass@`），只允许用户名 + `proxy_credential_ref`。
 - `settings.set` 拒绝任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）；敏感设置（如 `proxy.default_credential_ref`）只能存储 `credential_ref` 或 `null`。`settings.updated` 事件与审计只含该引用，不含秘密。
-- `credential.import` 是唯一接受秘密的本地单向入口：秘密仅在请求内单向传给 daemon 保险库，响应只含元数据；不得记录、回显、写入审计详情或事件。`batch.execute` 明确拒绝该方法。
+- `credential.import` 与迁移包口令是仅有的秘密/口令单向入口：秘密仅在请求内单向传给 daemon 保险库，响应只含元数据或密文包；不得记录、回显、写入审计详情或事件。`batch.execute` 明确拒绝 `credential.import`、`credential.export`、`credential.import_bundle`。
 - 网络注册令牌与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
 - 终端输入（`session.send`）与输出（`session.read`/`session.output`）不进入审计详情；`session.output` 为 ephemeral 事件，不持久化到 SQLite。运维日志只记录 session_id、字节数、offset、seq 与错误码。
 - `audit.list`/`audit.export` 返回的 `details` 在存储层递归脱敏（敏感字段、PEM、URI 密码、`key=value` 敏感片段），且 `vela diagnose` 与内存日志同样经过脱敏；`sftp.progress` 与 `operation.*` 不包含文件内容或凭据。

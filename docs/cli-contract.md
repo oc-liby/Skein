@@ -250,6 +250,9 @@ vela credential import --kind ssh-password|ssh-private-key|ssh-key-passphrase|pr
                        --label <LABEL> [--raw]   # 秘密从 stdin 单向读入
 vela credential update <CRED_ID> --label <LABEL>
 vela credential delete <CRED_ID>
+vela credential rotate [CRED_ID] [--kek] [--dry-run]
+vela credential export [--id <CRED_ID>...] [--output <FILE>] [--passphrase-file <FILE>]
+vela credential import-bundle <BUNDLE_JSON_FILE> [--passphrase-file <FILE>] [--no-preserve-refs] [--dry-run]
 ```
 
 - 秘密**只能**经 `credential import` 的 stdin 单向写入 daemon；不支持 `--password`/`--private-key` 参数，不接受把秘密放入 argv、环境变量或 batch。默认去掉 stdin 末尾一个换行（`\r\n`/`\n`），`--raw` 保留原样。
@@ -257,7 +260,9 @@ vela credential delete <CRED_ID>
 - `ssh_private_key` 输入可以是未加密 OpenSSH/PEM 私钥文本，或 JSON 信封 `{"private_key":"...","passphrase":"..."}`；导入时即校验可解析性，错误信息不回显秘密。
 - 指纹：私钥为公钥 `SHA256:` 指纹；密码类使用保险库主密钥的 `hmac-sha256:` 截断值。
 - `credential delete` 在仍被主机引用时返回 `conflict`（退出码 5，`details.references` 列出主机 ID）；先解除引用或删除主机再删除。
-- `credential.import` 不支持幂等键；`credential.update/delete` 支持。`credential.import --dry-run` 只做校验与指纹预览，不写保险库/元数据、不发事件。
+- `credential.import`、`credential.export`、`credential.import-bundle` 不支持幂等键且禁止进入 batch（避免在幂等表/批处理中扩散秘密或口令）；`credential.update/delete/rotate` 支持幂等键。`credential.import --dry-run` 只做校验与指纹预览；`credential.rotate`/`import-bundle` 的 dry-run 不写保险库/元数据。
+- `credential rotate` 默认轮换全部 DEK，指定 ID 只轮换该条；`--kek` 轮换保险库主密钥并重封装全部 DEK，不能与 ID 同用。
+- `credential export` 从 stdin（或 `--passphrase-file`）读取至少 12 字符的迁移口令，输出 `vela.credentials.v1` Argon2id + XChaCha20-Poly1305 密文包；`--output` 写文件，省略时把密文包作为结果输出。`credential import-bundle` 默认保留原 `credential_ref`，目标冲突返回 `conflict`；`--no-preserve-refs` 生成新引用并返回映射。默认口令输入为 stdin，因此 bundle 使用 `-` 时必须配合 `--passphrase-file`。
 - `vela credential status` 返回当前保险库后端（`os_keychain` 或 `encrypted_file`）、可用性与说明。
 
 ### 2.8 会话、远程 PTY 与本机 PTY
@@ -364,6 +369,8 @@ vela settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 | `audit.retention_max_rows` | `50000` | 100–10000000 |
 | `diagnostics.log_tail_lines` | `200` | 10–5000 |
 | `proxy.default_credential_ref` | `null` | 敏感项：只接受 `null` 或 `cred_<32 hex>`，且必须引用 `proxy_password` 凭据 |
+| `vault.dek_rotate_interval_days` | `30` | 0–3650；0 关闭凭据 DEK 自动轮换 |
+| `vault.kek_rotate_interval_days` | `90` | 0–3650；0 关闭保险库 KEK 自动轮换 |
 
 - 任意设置值中出现 `password`/`secret`/`token`/`private_key`/`passphrase` 等敏感字段时以 `validation_failed` 拒绝；敏感设置只保存 `credential_ref`，秘密必须经 `vela credential import` 写入保险库。
 - 成功写入产生 `settings.updated` 持久事件（payload 含 `key`、`value`、`previous_value`、`item`），并写入审计；`settings.set` 支持 `--dry-run` 与 `--idempotency-key`；重启后保持。
@@ -636,7 +643,7 @@ vela forward status [FORWARD_ID]
 - TTL：24 小时；过期记录在下一次访问时清理。
 - 相同 key + 相同 method + 相同指纹：返回首次结果，`meta.idempotent_replay=true`，不重复写库、不重复发事件。
 - 相同 key + 不同指纹：`idempotency_conflict`（退出码 5）。
-- 支持幂等键的方法：`host.create/update/delete/test_connection`、`group.create/update/delete`、`operation.cancel`、`batch.execute`、`credential.update/delete`、`session.open/resize/close`、`exec.start`、`network.connect`、`network.set_direct_mode`、`service.create/update/delete`、`forward.create/update/delete/start/stop`、`node.deploy`、`node.revoke`。只读方法、`credential.import`（避免保存秘密派生哈希）、`network.token.create`（令牌秘密）、`node.enroll`、`network.disconnect`、`node.install_command` 与 `session.send`（终端输入副作用）会拒绝幂等键（`invalid_request`）。
+- 支持幂等键的方法：`host.create/update/delete/test_connection`、`group.create/update/delete`、`operation.cancel`、`batch.execute`、`credential.update/delete/rotate`、`session.open/resize/close`、`exec.start`、`network.connect`、`network.set_direct_mode`、`service.create/update/delete`、`forward.create/update/delete/start/stop`、`node.deploy`、`node.revoke`。只读方法、`credential.import`（避免保存秘密派生哈希）、`credential.export`/`credential.import_bundle`（迁移口令/密文包）、`network.token.create`（令牌秘密）、`node.enroll`、`network.disconnect`、`node.install_command` 与 `session.send`（终端输入副作用）会拒绝幂等键（`invalid_request`）。
 - 复用 `host.test_connection` / `exec.start` 的幂等键时返回首次创建的 `Operation` 句柄快照（`meta.idempotent_replay=true`），其状态可能仍是 `queued`；调用方应继续 `operation get/wait`。`vela exec --wait` 会把起始请求的重放标记透传到最终响应。
 - 只对**成功完成**的请求保存结果；校验失败不会占用 key（可修正参数后重试，但同一 key 若先成功再改参数即为冲突）。
 
@@ -646,6 +653,7 @@ vela forward status [FORWARD_ID]
 - `host.test_connection --dry-run`：不创建操作，返回预览目标与超时。
 - `exec --dry-run`：校验目标、命令长度、超时与输出上限，返回不含命令正文的 `ExecPreview`（`command_bytes`、编码等）。
 - `credential.import --dry-run`：校验秘密格式并返回预览元数据/指纹，不写 vault/SQLite、不发事件。`session open/send/resize/close --dry-run` 返回对应预览或当前快照，不连接/不发送输入。
+- `credential.rotate --dry-run`：解密/重加密校验但不写 vault/元数据；`credential.export --dry-run` 返回将导出的数量/ID 而不读取秘密；`credential.import-bundle --dry-run` 校验并解密包、返回映射/元数据预览但不写库。
 - 网络/节点：`network connect`、`network disconnect`、`network token create`、`node enroll`、`node deploy`、`node install-command`、`node revoke` 均支持 `--dry-run`，只做参数/本地文件校验并返回预览（`network connect` 含 `requires_enrollment`，`node deploy` 含二进制大小与 SHA-256），不启动运行时、不请求服务器、不写操作/审计成功记录。
 - 转发：`service create/update/delete`、`forward create/update/delete/start/stop` 与 `network direct-mode` 支持 `--dry-run`；返回将持久化的 `ServiceSpec` / `ForwardView` 预览（含生成 ID 与 revision）或当前 `NetworkStatus` 附加 `dry_run=true`，不写库、不绑定本地端口、不改变监听、不发事件/幂等记录。
 - 读取方法：`dry_run` 只体现在 `meta.dry_run=true`，不改变行为。

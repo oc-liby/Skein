@@ -3,8 +3,11 @@ import { RPC } from "./methods";
 import type {
   AuditList,
   AuditQuery,
+  CredentialBundle,
+  CredentialBundleImportResult,
   CredentialList,
   CredentialMetadata,
+  CredentialRotateResult,
   CredentialStatus,
   Diagnosis,
   DirectMode,
@@ -172,6 +175,35 @@ export const daemonApi = {
     invokeBridgeRpc<{ id: string; deleted: boolean }>(
       RPC.CREDENTIAL_DELETE,
       { id },
+      options,
+    ).then((r) => r.result),
+  credentialRotate: (
+    id: string | null,
+    rotateKek: boolean,
+    options?: RpcCallOptions,
+  ): Promise<CredentialRotateResult> =>
+    invokeBridgeRpc<CredentialRotateResult>(
+      RPC.CREDENTIAL_ROTATE,
+      { id, rotate_kek: rotateKek },
+      options,
+    ).then((r) => r.result),
+  credentialExport: (
+    ids: string[],
+    passphrase: string,
+  ): Promise<CredentialBundle> =>
+    invokeBridgeRpc<CredentialBundle>(RPC.CREDENTIAL_EXPORT, {
+      ids,
+      passphrase,
+    }).then((r) => r.result),
+  credentialImportBundle: (
+    bundle: CredentialBundle,
+    passphrase: string,
+    preserveRefs: boolean,
+    options?: RpcCallOptions,
+  ): Promise<CredentialBundleImportResult> =>
+    invokeBridgeRpc<CredentialBundleImportResult>(
+      RPC.CREDENTIAL_IMPORT_BUNDLE,
+      { bundle, passphrase, preserve_refs: preserveRefs },
       options,
     ).then((r) => r.result),
 

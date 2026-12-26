@@ -34,6 +34,7 @@
 
 - OS Keychain 优先；不可用时使用 0600 主密钥文件后备（无头环境已实测）；
 - 每条凭据随机 DEK，使用 XChaCha20-Poly1305 信封加密；AAD 绑定 `credential_ref` 与类型，防止密文跨条目重放；
+- KEK/DEK 支持手工与周期自动轮换；KEK 版本化落盘并先写新密钥后切密文文件；迁移包使用 Argon2id（64 MiB、t=3）+ XChaCha20-Poly1305，含 SHA-256 校验，口令只走 stdin/文件且不进入 argv、日志或审计；
 - CLI 秘密只从 stdin 单向写入，`CredentialMetadata` 不含秘密；`Debug` 输出脱敏；
 - 主机/设置只保存 `credential_ref`，引用存在性与类型校验；被引用凭据删除返回 `conflict`；
 - 内存/磁盘/日志/IPC 无明文测试覆盖（`vault.rs`、`m2_credentials.rs`、`m2_ssh.rs`）。
@@ -96,14 +97,15 @@
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
 | 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
+| 原实现无凭据/DEK 轮换与跨机迁移 | 新增 `credential.rotate`（单条/全部 DEK、KEK 重封装）、周期自动轮换设置与后台维护、`vela.credentials.v1` Argon2id/XChaCha20-Poly1305 加密迁移包、引用保留/重新映射与演练/审计；加密文件后端单测及 CLI 跨数据目录端到端测试通过 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
 
 1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导安装（本机已预装）、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
-3. 真实 OS Keychain 桌面环境端到端验证（无头环境使用加密文件后备）；
-4. 凭据/DEK 轮换、跨机加密迁移；
+3. 真实 OS Keychain 桌面环境端到端验证与版本化账号 KEK 轮换（无头环境使用加密文件后备）；
+4. DEK/KEK 轮换与跨机加密迁移已完成代码、文档与加密文件后端端到端测试；未声称在真实 OS Keychain 桌面环境完成轮换验收；
 5. 外部共享状态适配器（Redis/etcd）、跨主机高并发多实例；
 6. Docker/K8s 实际拉起与滚动升级；
 7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；

@@ -4,8 +4,10 @@
 use serde::Deserialize;
 
 pub use vela_types::{
-    CredentialImportParams, CredentialKind, CredentialList, CredentialMetadata, CredentialStatus,
-    CredentialUpdateParams, VaultBackend,
+    CredentialBundle, CredentialBundleImportParams, CredentialBundleImportResult,
+    CredentialBundleKdf, CredentialExportParams, CredentialImportParams, CredentialKind,
+    CredentialList, CredentialMetadata, CredentialRefMapping, CredentialRotateParams,
+    CredentialRotateResult, CredentialStatus, CredentialUpdateParams, VaultBackend,
 };
 use vela_types::{CredentialRef, VelaError, VelaResult};
 

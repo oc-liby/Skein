@@ -42,6 +42,9 @@ pub mod methods {
     pub const CREDENTIAL_IMPORT: &str = "credential.import";
     pub const CREDENTIAL_UPDATE: &str = "credential.update";
     pub const CREDENTIAL_DELETE: &str = "credential.delete";
+    pub const CREDENTIAL_ROTATE: &str = "credential.rotate";
+    pub const CREDENTIAL_EXPORT: &str = "credential.export";
+    pub const CREDENTIAL_IMPORT_BUNDLE: &str = "credential.import_bundle";
 
     pub const SESSION_OPEN: &str = "session.open";
     pub const SESSION_LIST: &str = "session.list";
@@ -123,6 +126,9 @@ pub mod methods {
         CREDENTIAL_IMPORT,
         CREDENTIAL_UPDATE,
         CREDENTIAL_DELETE,
+        CREDENTIAL_ROTATE,
+        CREDENTIAL_EXPORT,
+        CREDENTIAL_IMPORT_BUNDLE,
         SESSION_OPEN,
         SESSION_LIST,
         SESSION_GET,

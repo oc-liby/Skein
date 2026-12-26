@@ -7,11 +7,12 @@ use vela_types::{
     version::{
         DEFAULT_AUDIT_RETENTION_MAX_ROWS, DEFAULT_DIAGNOSTICS_LOG_TAIL_LINES,
         DEFAULT_EVENT_RETENTION_MAX_AGE_HOURS, DEFAULT_EVENT_RETENTION_MAX_ROWS,
-        DEFAULT_TRANSFER_CHUNK_BYTES, DEFAULT_TRANSFER_MAX_BYTES, MAX_AUDIT_RETENTION_MAX_ROWS,
-        MAX_DIAGNOSTICS_LOG_TAIL_LINES, MAX_EVENT_RETENTION_MAX_AGE_HOURS,
-        MAX_EVENT_RETENTION_MAX_ROWS, MAX_TRANSFER_CHUNK_BYTES, MAX_TRANSFER_MAX_BYTES,
-        MIN_AUDIT_RETENTION_MAX_ROWS, MIN_DIAGNOSTICS_LOG_TAIL_LINES, MIN_EVENT_RETENTION_MAX_ROWS,
-        MIN_TRANSFER_CHUNK_BYTES,
+        DEFAULT_TRANSFER_CHUNK_BYTES, DEFAULT_TRANSFER_MAX_BYTES,
+        DEFAULT_VAULT_DEK_ROTATE_INTERVAL_DAYS, DEFAULT_VAULT_KEK_ROTATE_INTERVAL_DAYS,
+        MAX_AUDIT_RETENTION_MAX_ROWS, MAX_DIAGNOSTICS_LOG_TAIL_LINES,
+        MAX_EVENT_RETENTION_MAX_AGE_HOURS, MAX_EVENT_RETENTION_MAX_ROWS, MAX_TRANSFER_CHUNK_BYTES,
+        MAX_TRANSFER_MAX_BYTES, MAX_VAULT_ROTATE_INTERVAL_DAYS, MIN_AUDIT_RETENTION_MAX_ROWS,
+        MIN_DIAGNOSTICS_LOG_TAIL_LINES, MIN_EVENT_RETENTION_MAX_ROWS, MIN_TRANSFER_CHUNK_BYTES,
     },
 };
 
@@ -24,6 +25,8 @@ pub mod keys {
     pub const AUDIT_RETENTION_MAX_ROWS: &str = "audit.retention_max_rows";
     pub const DIAGNOSTICS_LOG_TAIL_LINES: &str = "diagnostics.log_tail_lines";
     pub const PROXY_DEFAULT_CREDENTIAL_REF: &str = "proxy.default_credential_ref";
+    pub const VAULT_DEK_ROTATE_INTERVAL_DAYS: &str = "vault.dek_rotate_interval_days";
+    pub const VAULT_KEK_ROTATE_INTERVAL_DAYS: &str = "vault.kek_rotate_interval_days";
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +86,18 @@ pub fn definitions() -> Vec<SettingDefinition> {
             description: "Optional default proxy_password credential reference",
             sensitive: true,
             default_value: Value::Null,
+        },
+        SettingDefinition {
+            key: keys::VAULT_DEK_ROTATE_INTERVAL_DAYS,
+            description: "Automatic credential DEK rotation interval in days (0 disables)",
+            sensitive: false,
+            default_value: json!(DEFAULT_VAULT_DEK_ROTATE_INTERVAL_DAYS),
+        },
+        SettingDefinition {
+            key: keys::VAULT_KEK_ROTATE_INTERVAL_DAYS,
+            description: "Automatic vault KEK rotation interval in days (0 disables)",
+            sensitive: false,
+            default_value: json!(DEFAULT_VAULT_KEK_ROTATE_INTERVAL_DAYS),
         },
     ]
 }
@@ -144,6 +159,9 @@ pub fn validate_setting_value(key: &str, value: &Value) -> VelaResult<Value> {
             u64::from(MIN_DIAGNOSTICS_LOG_TAIL_LINES),
             u64::from(MAX_DIAGNOSTICS_LOG_TAIL_LINES),
         )?,
+        keys::VAULT_DEK_ROTATE_INTERVAL_DAYS | keys::VAULT_KEK_ROTATE_INTERVAL_DAYS => {
+            integer_in_range(value, key, 0, u64::from(MAX_VAULT_ROTATE_INTERVAL_DAYS))?
+        }
         _ => {
             return Err(VelaError::internal(format!(
                 "setting `{key}` has no validator"

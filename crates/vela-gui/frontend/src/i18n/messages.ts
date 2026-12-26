@@ -440,6 +440,45 @@ export const zh = {
   "credentials.available": "可用",
   "credentials.unavailable": "不可用",
   "credentials.secretCleared": "秘密输入已清除",
+  "credentials.rotateKek": "轮换保险库 KEK",
+  "credentials.rotateKekTitle": "轮换保险库 KEK",
+  "credentials.rotateKekBody":
+    "将生成新的主密钥并重新封装所有凭据 DEK。秘密内容不会改变，轮换过程已写入审计。",
+  "credentials.rotateDek": "轮换 DEK",
+  "credentials.rotateDekTitle": "轮换凭据 DEK",
+  "credentials.rotateDekBody":
+    "将用新的数据密钥重新加密“{label}”。credential_ref 与秘密内容保持不变。",
+  "credentials.rotateConfirm": "确认轮换",
+  "credentials.rotateKekSuccess": "保险库 KEK 已轮换",
+  "credentials.rotateDekSuccess": "凭据 DEK 已轮换",
+  "credentials.exportBundle": "导出加密迁移包",
+  "credentials.exportTitle": "导出加密凭据包",
+  "credentials.exportDesc":
+    "使用口令 + Argon2id 派生密钥并以 XChaCha20-Poly1305 加密；导出文件不含明文秘密。",
+  "credentials.exportSelectedOnly": "仅导出当前选中的凭据",
+  "credentials.exportCount": "将导出 {count} 项凭据（不含任何明文）",
+  "credentials.passphrase": "迁移口令",
+  "credentials.passphraseConfirm": "确认迁移口令",
+  "credentials.passphraseHint": "至少 12 个字符；请通过独立可信渠道传递口令。",
+  "credentials.passphraseTooShort": "迁移口令至少需要 12 个字符",
+  "credentials.passphraseMismatch": "两次输入的迁移口令不一致",
+  "credentials.exportSuccess": "加密迁移包已生成并下载",
+  "credentials.importBundle": "导入迁移包",
+  "credentials.importBundleTitle": "导入加密凭据包",
+  "credentials.importBundleDesc":
+    "先演练预览，再确认导入；导入后可在主机配置中继续使用保留或重新映射的 credential_ref。",
+  "credentials.importBundleSubmit": "确认导入",
+  "credentials.importBundleSuccess": "加密凭据包已导入",
+  "credentials.bundleJson": "加密凭据包 JSON",
+  "credentials.bundleJsonHint":
+    "粘贴导出的 vela.credentials.v1 文件内容；GUI 只把密文包发送给 daemon。",
+  "credentials.bundleInvalid": "凭据包 JSON 格式无效",
+  "credentials.chooseBundleFile": "从文件读取",
+  "credentials.previewBundle": "演练预览",
+  "credentials.bundlePreview": "演练通过：可导入 {count} 项凭据，尚未写入。",
+  "credentials.preserveRefs": "保留原 credential_ref",
+  "credentials.preserveRefsHint":
+    "保留后可直接复用主机导出里的 credential_ref；若目标已存在同引用会返回冲突。关闭则生成新引用并返回映射。",
 
   "sessions.open": "打开会话",
   "sessions.openTitle": "打开会话",
@@ -708,6 +747,10 @@ export const zh = {
   "settings.desc.audit.retention_max_rows": "审计日志最多保留的行数。",
   "settings.desc.diagnostics.log_tail_lines": "诊断快照附带的内存日志条数。",
   "settings.desc.proxy.default_credential_ref": "未显式配置代理凭据时使用的 proxy_password credential_ref。",
+  "settings.desc.vault.dek_rotate_interval_days":
+    "凭据 DEK 自动轮换周期（天）；0 表示关闭自动轮换。",
+  "settings.desc.vault.kek_rotate_interval_days":
+    "保险库 KEK 自动轮换周期（天）；0 表示关闭自动轮换。",
   "settings.desktopTitle": "桌面生命周期",
   "settings.desktopDesc": "守护进程发现与一键启动、系统服务检测和登录自启。",
   "settings.desktopDaemon": "守护进程状态",
