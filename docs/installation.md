@@ -132,7 +132,7 @@ $XDG_CONFIG_HOME/autostart/vela.desktop（默认 ~/.config/autostart/vela.deskto
 .\scripts\package-windows.ps1 -SkipWintun
 ```
 
-已在 Windows 10 x64 原生（非管理员）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）；`vela-agent`/`vela-server`/daemon `--no-tun` 原生运行通过。MSI 为 `perMachine`，实际安装需管理员权限（当前仅验证 `msiexec /a` 载荷提取）；真实 Wintun 网卡/路由清理与 WinSW 服务生命周期仍需管理员权限验证；Authenticode 签名需配置证书。三项管理员阻塞项已纳入 `scripts\verify-windows-admin.ps1`，当前尚未执行、保持未验证；详见 `docs/operations/windows-acceptance.md`。
+已在 Windows 10 x64 原生（非管理员 + 2026-12-27 管理员提权）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）；`vela-agent`/`vela-server`/daemon `--no-tun` 原生运行通过；2026-12-27 管理员验收通过 MSI `perMachine` 安装/卸载、WinSW 服务生命周期与真实 Wintun 单机网卡/IP/路由/MTU/metric/清理（28 PASS / 0 FAIL / 0 SKIP，见 `docs/operations/windows-acceptance.md` 第 15 节）。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Vela\Vela` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Vela`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。
 
 ### 3.2 启动与自启
 
@@ -156,13 +156,13 @@ $env:WINSW_EXE = "C:\tools\WinSW-x64.exe"  # 验证过哈希的 WinSW v2
 
 模板 `deploy/windows/vela-daemon-service.xml` 配置自动启动、失败重启、日志轮转和 `LocalSystem` 账户。服务数据目录与当前桌面用户默认数据目录不同；客户端需要显式设置同一 `VELA_DATA_DIR` 和端点，或优先使用用户级自启。
 
-WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通过；实际服务安装、启动、停止与卸载需要管理员权限，尚未在本次非管理员会话中执行。提权后请运行 `.\scripts\verify-windows-admin.ps1` 完成 WinSW、MSI `perMachine` 与 Wintun 三项验收，并把日志结论回填到 `docs/operations/windows-acceptance.md`。
+WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通过；2026-12-27 管理员验收已实际验证 `install/start/status/uninstall`，配置文件名修正为 `vela-daemon-service.xml`，服务、进程与 exe/xml 卸载后无残留；详见 `docs/operations/windows-acceptance.md` 第 15 节。需要复跑时，请以管理员身份运行 `.\scripts\verify-windows-admin.ps1`。
 
 > `LocalSystem` 服务拥有高权限：若以该服务运行 daemon，GUI/CLI 本机终端也会以 `LocalSystem` 执行；同时服务数据目录/命名管道位于 `SYSTEM` 身份下，普通用户客户端需显式配置可访问的同一数据目录/端点或优先使用用户级启动。
 
 ### 3.4 卸载
 
-通过“设置 → 应用”卸载 NSIS/MSI；卸载保留 `%APPDATA%\Vela\Vela\data` 与用户保险库。NSIS 静默卸载已在 Windows 实测（安装目录、注册表项与快捷方式清理，数据目录保留）；MSI 为 `perMachine`，实际卸载需管理员权限（`scripts\verify-windows-admin.ps1` 会执行安装、卸载与残留检查，当前未验证）。需要彻底清理时，在确认备份后删除该目录及 `C:\ProgramData\Vela\Daemon`。
+通过“设置 → 应用”卸载 NSIS/MSI；卸载保留 `%APPDATA%\Vela\Vela\data` 与用户保险库。NSIS 静默卸载已在 Windows 实测（安装目录、注册表项与快捷方式清理，数据目录保留）；MSI 为 `perMachine`，2026-12-27 管理员验收已实际执行安装、卸载与残留检查，`C:\Program Files\Vela` 与机器级卸载项均清理且无残留。需要彻底清理时，在确认备份后删除该目录及 `C:\ProgramData\Vela\Daemon`。
 
 ## 4. macOS
 
@@ -234,4 +234,4 @@ rm -rf "$HOME/Library/Application Support/dev.Vela.Vela"
 
 ## 7. 验证记录
 
-本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围的构建/测试（本轮 150 项可运行 Rust 测试 + 40 项前端测试）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 网卡/路由清理、WinSW 服务生命周期与 MSI `perMachine` 仍受当前非管理员会话限制，需以管理员身份运行 `scripts\verify-windows-admin.ps1` 后回填；Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（当前基线 161 项可运行 Rust 测试 + 14 个文件 / 45 项前端测试）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。

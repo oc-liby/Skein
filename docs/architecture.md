@@ -312,7 +312,7 @@ host.import
 - 节点主动出站连接用户自部署协调服务器；候选地址交换后尝试 UDP 打洞/QUIC 直连，失败自动回退中继；中继路径内再建立节点间 E2E TLS 1.3 mTLS，中继仅转发密文。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
 - 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`vela network`/`vela node`/`vela vip` 提供 AI CLI；`vela node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），真实网卡/IP/路由/清理因当前无管理员权限未实机（已提供 `scripts/verify-windows-admin.ps1`，待管理员运行后回填）；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），2026-12-27 管理员验收通过单机 `Vela` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理（28 PASS / 0 FAIL）；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
 
 ### 6.3 P2P 服务转发（M4 已实现）
 
@@ -367,6 +367,6 @@ host.import
 | 网络层 | 虚拟局域网统一数据面，转发层复用 | 避免双 TUN/双路由/双打洞与中继冲突 |
 | 节点身份 | Ed25519 + Node CA 签发 X.509 + 一次性短期令牌 | 长期身份为本机私钥，短期令牌只用于准入；Admin CA 独立隔离管理面 |
 | 端到端加密 | 外层 mTLS/QUIC + 中继路径内层 TLS 1.3 mTLS | 复用 rustls/quinn 成熟实现；中继只做透明字节转发，测试断言不可见明文 |
-| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查已实测，真实网卡需管理员（`scripts/verify-windows-admin.ps1`）；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
+| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
 | 服务器状态（M3/M5） | SQLite 持久状态 + `WeakState` 共享弱状态（默认共享 SQLite，可替换外部后端）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；M5 已实现多实例弱状态共享、热加载、灰度与区域调度；外部后端适配器待后续 |
 | 参考项目 | 只借鉴架构，不复制 GPL/AGPL 源码 | 许可兼容与 Rust 统一技术栈 |

@@ -21,6 +21,7 @@ use super::{VirtualInterface, VirtualInterfaceOptions};
 type Handle = *mut c_void;
 const WAIT_OBJECT_0: u32 = 0;
 const WINTUN_SESSION_CAPACITY: u32 = 0x10_0000;
+const POWERSHELL_UTF8_PREAMBLE: &str = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; ";
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -211,36 +212,60 @@ async fn ensure_no_conflicting_route(name: &str, cidr: &Ipv4Net) -> VelaResult<(
 }
 
 async fn configure_interface(options: &VirtualInterfaceOptions) -> VelaResult<()> {
-    let name = &options.interface_name;
-    let script = format!(
-        "$ErrorActionPreference='Stop'; \
-         New-NetIPAddress -InterfaceAlias '{name}' -IPAddress '{}' -PrefixLength 32 | Out-Null; \
-         Set-NetIPInterface -InterfaceAlias '{name}' -InterfaceMetric {} -AddressFamily IPv4; \
-         Set-NetAdapter -Name '{name}' -MtuSize {} -Confirm:$false; \
-         New-NetRoute -DestinationPrefix '{}' -InterfaceAlias '{name}' -RouteMetric {} -PolicyStore ActiveStore | Out-Null",
-        options.local_virtual_ip, options.metric, options.mtu, options.cidr, options.metric
-    );
+    let script = configure_interface_script(options);
     run_powershell(&script).await.map(|_| ())
 }
 
+fn configure_interface_script(options: &VirtualInterfaceOptions) -> String {
+    let name = &options.interface_name;
+    format!(
+        "$ErrorActionPreference='Stop'; \
+         New-NetIPAddress -InterfaceAlias '{name}' -IPAddress '{}' -PrefixLength 32 | Out-Null; \
+         Set-NetIPInterface -InterfaceAlias '{name}' -InterfaceMetric {} -AddressFamily IPv4; \
+         Set-NetIPInterface -InterfaceAlias '{name}' -AddressFamily IPv4 -NlMtuBytes {}; \
+         New-NetRoute -DestinationPrefix '{}' -InterfaceAlias '{name}' -RouteMetric {} -PolicyStore ActiveStore | Out-Null",
+        options.local_virtual_ip, options.metric, options.mtu, options.cidr, options.metric
+    )
+}
+
+fn powershell_script(script: &str) -> String {
+    format!("{POWERSHELL_UTF8_PREAMBLE}{script}")
+}
+
+fn decode_powershell_output(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (text, _) = encoding_rs::UTF_16LE.decode_without_bom_handling(&bytes[2..]);
+        return text.into_owned();
+    }
+    let (text, _, _) = encoding_rs::GBK.decode(bytes);
+    text.into_owned()
+}
+
 async fn run_powershell(script: &str) -> VelaResult<String> {
+    let script = powershell_script(script);
     let output = tokio::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .env_remove("PSModulePath")
         .output()
         .await
         .map_err(|error| VelaError::unavailable(format!("run powershell: {error}")))?;
     if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        return Ok(decode_powershell_output(&output.stdout));
     }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stderr = decode_powershell_output(&output.stderr).trim().to_owned();
     if stderr.contains("VELA_ROUTE_CONFLICT") || output.status.code() == Some(3) {
         return Err(VelaError::conflict(format!(
             "virtual subnet route conflicts with an existing interface: {stderr}"
         )));
     }
-    if stderr.to_ascii_lowercase().contains("access is denied")
-        || stderr.to_ascii_lowercase().contains("administrator")
+    let stderr_lower = stderr.to_ascii_lowercase();
+    if stderr_lower.contains("access is denied")
+        || stderr_lower.contains("administrator")
+        || stderr_lower.contains("拒绝访问")
+        || stderr_lower.contains("管理员")
     {
         return Err(VelaError::new(
             ErrorCode::PermissionDenied,
@@ -431,6 +456,62 @@ impl VirtualInterface for WindowsTun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_options() -> VirtualInterfaceOptions {
+        VirtualInterfaceOptions {
+            interface_name: "Vela".to_owned(),
+            local_virtual_ip: "10.233.0.2".parse().expect("test local ip"),
+            cidr: "10.233.0.0/24".parse().expect("test cidr"),
+            mtu: 1380,
+            metric: 5300,
+        }
+    }
+
+    #[test]
+    fn configure_interface_uses_set_netipinterface_mtu_for_windows_10() {
+        let script = configure_interface_script(&test_options());
+        assert!(script.contains(
+            "Set-NetIPInterface -InterfaceAlias 'Vela' -AddressFamily IPv4 -NlMtuBytes 1380"
+        ));
+        assert!(script.contains(
+            "Set-NetIPInterface -InterfaceAlias 'Vela' -InterfaceMetric 5300 -AddressFamily IPv4"
+        ));
+        assert!(script.contains(
+            "New-NetIPAddress -InterfaceAlias 'Vela' -IPAddress '10.233.0.2' -PrefixLength 32"
+        ));
+        assert!(script.contains(
+            "New-NetRoute -DestinationPrefix '10.233.0.0/24' -InterfaceAlias 'Vela' -RouteMetric 5300 -PolicyStore ActiveStore"
+        ));
+        assert!(!script.contains("Set-NetAdapter"));
+        assert!(!script.contains("-MtuSize"));
+    }
+
+    #[test]
+    fn powershell_script_enables_utf8_output_encoding() {
+        let script = powershell_script("Write-Output 'ok'");
+        assert!(script.starts_with(POWERSHELL_UTF8_PREAMBLE));
+        assert!(script.contains("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8"));
+    }
+
+    #[test]
+    fn powershell_output_decodes_utf8_and_gbk_fallback() {
+        let expected = "Wintun 配置失败：拒绝访问";
+        assert_eq!(decode_powershell_output(expected.as_bytes()), expected);
+        let (gbk, _, had_errors) = encoding_rs::GBK.encode(expected);
+        assert!(!had_errors);
+        assert_eq!(decode_powershell_output(&gbk), expected);
+    }
+
+    #[tokio::test]
+    async fn powershell_error_output_keeps_chinese_text() {
+        let error =
+            run_powershell("$ErrorActionPreference='Stop'; throw 'Wintun 配置失败：拒绝访问'")
+                .await
+                .expect_err("throwing script must fail");
+        let text = error.to_string();
+        assert!(text.contains("Wintun 配置失败：拒绝访问"), "{text}");
+        assert!(!text.contains('\u{FFFD}'), "{text}");
+    }
 
     #[tokio::test]
     async fn route_conflict_check_succeeds_when_no_route_exists() {

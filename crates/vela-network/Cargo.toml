@@ -9,6 +9,7 @@ vela-types.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+encoding_rs.workspace = true
 hex.workspace = true
 ipnet.workspace = true
 rcgen.workspace = true

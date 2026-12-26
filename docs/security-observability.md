@@ -177,7 +177,7 @@
 - [x] `cargo fmt --all -- --check`（M5 Linux 通过）
 - [x] `cargo clippy --workspace --all-targets -- -D warnings`（M5 Linux 通过）
 - [x] `cargo test --workspace`（M6 Linux 全量运行；包含 M6 崩溃恢复、SSH CA 单测、M4 双节点与既有 M2–M5 集成测试；最终计数见 `docs/operations/m6-acceptance.md`）
-- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试（本轮 150 项可运行测试 + 40 项前端）、SFTP 目录列表/代理引擎契约、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell 与 `--no-tun` agent/server/daemon 运行（`docs/operations/windows-acceptance.md`）；WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理；真实 Wintun 网卡/路由、WinSW 服务、MSI `perMachine` 已由 `scripts/verify-windows-admin.ps1` 覆盖但待管理员运行，当前未验证；macOS 原生运行未验证
+- [x] 跨平台检查：CI 配置 Linux 全量测试 + Windows/macOS `cargo check --workspace --all-targets` 与跨平台单测；本机 Linux 已实测；Windows 10 x64 原生已完成构建/测试（当前基线 161 项可运行测试 + 14 个文件 / 45 项前端）、SFTP 目录列表/代理引擎契约、NSIS/便携包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell 与 `--no-tun` agent/server/daemon 运行；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务与 MSI `perMachine`（28 PASS / 0 FAIL，`docs/operations/windows-acceptance.md` 第 15 节）；WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、macOS 原生运行仍未实机验证
 - [x] 许可证与 SBOM：`THIRD_PARTY_LICENSES.md`（622 个跨平台第三方包，零未知）与 `sbom.cdx.json`（CycloneDX 1.5）已生成，CI 执行 `--check` 与 artifact 上传
 - [ ] `cargo audit`：CI 已集成；**本机因 rsproxy 502/504 与 GitHub 下载超时未完成真实审计**，须在 CI/可联网环境确认
 - [x] 发布校验和/更新清单签名验证器：`scripts/release.sh`、`scripts/verify-update.py`、`scripts/verify-release.sh`；Ed25519 签名/篡改拒绝已本地测试；实际证书签名由发布环境 Secret 注入

@@ -91,7 +91,7 @@
 | 原实现直接拒绝所有 SSH 主机证书 | M6 已实现 `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验，并补单测 |
 | 原实现 daemon 重启后会话丢失 | M6 新增 SQLite v7 `sessions` 检查点与启动恢复；修复“启动后新会话被错误二次恢复”竞态，并加真实崩溃测试 |
 | GUI 离线时只能手动重连 | M6 增加 daemon/服务检测、一键启动、自动重连、托盘状态；自启仅写当前用户配置 |
-| 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows NSIS/便携 zip 实际构建并验证安装/覆盖升级/卸载，MSI 实际构建并验证载荷提取（`perMachine` 实际安装、WinSW 服务与 Wintun 实网卡由 `scripts/verify-windows-admin.ps1` 待管理员运行后回填）；macOS 打包脚本/CI 模板 |
+| 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows NSIS/便携 zip 实际构建并验证安装/覆盖升级/卸载；2026-12-27 管理员验收通过 MSI `perMachine` 实际安装/卸载、WinSW 服务生命周期与 Wintun 单机实网卡（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；macOS 打包脚本/CI 模板 |
 | 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
@@ -100,7 +100,7 @@
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
 
-1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell 与 `vela-agent`/`vela-server`/daemon `--no-tun` 运行；仍未验证：真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人提权后回填）、WebView2 引导安装、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
+1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导安装（本机已预装）、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
 3. 真实 OS Keychain 桌面环境端到端验证（无头环境使用加密文件后备）；
 4. 凭据/DEK 轮换、跨机加密迁移；
@@ -108,7 +108,7 @@
 6. Docker/K8s 实际拉起与滚动升级；
 7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；
 8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；
-9. 目标端 `127.0.0.1` 服务代理：Windows 上 TCP/UDP 回环转发引擎、配置校验、持久化与 CLI/GUI 契约已测试；Linux 真实 TUN/netns 双节点场景已在 WSL Kali 通过；真实 Windows Wintun 跨机路径仍受管理员验收限制未实机；
+9. 目标端 `127.0.0.1` 服务代理：Windows 上 TCP/UDP 回环转发引擎、配置校验、持久化与 CLI/GUI 契约已测试；Linux 真实 TUN/netns 双节点场景已在 WSL Kali 通过；Windows 单机 Wintun 已通过 2026-12-27 管理员验收，真实 Windows Wintun 跨机路径仍未实机验证；
 10. 远端 SFTP 目录浏览：Windows 上 `sftp.list` 契约、超时/截断/审计与前端目录导航已测试；真实 OpenSSH 目录列表集成用例已在 WSL Kali Linux 通过。
 
 ## 6. 发布前检查清单

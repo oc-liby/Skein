@@ -144,6 +144,61 @@ function Get-VelaMachineUninstallEntries {
     return Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq "Vela" }
 }
 
+function Get-RegistryDefaultValue {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    return (Get-ItemPropertyValue -LiteralPath $Path -Name "(default)" -ErrorAction SilentlyContinue)
+}
+
+function Invoke-SystemTool {
+    param([string]$FilePath, [string[]]$Arguments)
+    $id = [guid]::NewGuid().ToString("N")
+    $stdout = Join-Path $TempRoot "tool-$id.out"
+    $stderr = Join-Path $TempRoot "tool-$id.err"
+    $process = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -Wait -WindowStyle Hidden `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $parts = @()
+    foreach ($file in @($stdout, $stderr)) {
+        if (Test-Path -LiteralPath $file) {
+            $text = Get-Content -Raw -LiteralPath $file -ErrorAction SilentlyContinue
+            if (-not [string]::IsNullOrWhiteSpace($text)) { $parts += $text.Trim() }
+        }
+    }
+    return [pscustomobject]@{ ExitCode = $process.ExitCode; Output = ($parts -join " | ") }
+}
+
+function Invoke-RegExe {
+    param([string[]]$Arguments)
+    return Invoke-SystemTool -FilePath (Join-Path $env:SystemRoot "System32\reg.exe") -Arguments $Arguments
+}
+
+function Clear-VerifyTempRoot {
+    param([string]$Path)
+    $target = [System.IO.Path]::GetFullPath($Path)
+    $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData "VelaAdminVerify"))
+    if (-not $target.StartsWith($allowedRoot + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+        if (-not (Test-Path -LiteralPath $target)) { return $true }
+        try {
+            Get-ChildItem -LiteralPath $target -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object {
+                try { [System.IO.File]::Delete($_.FullName) } catch {}
+            }
+            Get-ChildItem -LiteralPath $target -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+                Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+                    try { [System.IO.Directory]::Delete($_.FullName, $false) } catch {}
+                }
+            if (Test-Path -LiteralPath $target) {
+                try { [System.IO.Directory]::Delete($target, $false) } catch {}
+            }
+        } catch {}
+        if (-not (Test-Path -LiteralPath $target)) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return (-not (Test-Path -LiteralPath $target))
+}
+
 function Get-ProcessesByPath {
     param([string]$Path)
     $full = [System.IO.Path]::GetFullPath($Path)
@@ -341,10 +396,11 @@ function Invoke-WintunVerification {
         Add-Result "WintunRoute" $(if ($route) { "PASS" } else { "FAIL" }) $(if ($route) { "prefix=$($route.DestinationPrefix) if=$($route.InterfaceAlias) metric=$($route.RouteMetric)" } else { "route 10.233.0.0/24 via Vela not found" })
 
         $iface = Get-NetIPInterface -InterfaceAlias "Vela" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-        $mtuOk = $adapter -and ([int]$adapter.MtuSize -eq 1380)
+        $mtuOk = $iface -and ([int]$iface.NlMtu -eq 1380)
         $metricOk = $iface -and ([int]$iface.InterfaceMetric -eq 5300)
         $routeMetricOk = $route -and ([int]$route.RouteMetric -eq 5300)
-        Add-Result "WintunMtuMetric" $(if ($mtuOk -and $metricOk -and $routeMetricOk) { "PASS" } else { "FAIL" }) ("mtu={0} ifaceMetric={1} routeMetric={2}" -f $adapter.MtuSize, $iface.InterfaceMetric, ($route | Select-Object -First 1).RouteMetric)
+        $adapterMtu = if ($adapter) { $adapter.MtuSize } else { $null }
+        Add-Result "WintunMtuMetric" $(if ($mtuOk -and $metricOk -and $routeMetricOk) { "PASS" } else { "FAIL" }) ("mtu={0} adapterMtu={1} ifaceMetric={2} routeMetric={3}" -f $iface.NlMtu, $adapterMtu, $iface.InterfaceMetric, ($route | Select-Object -First 1).RouteMetric)
 
         $defaultDuring = Get-DefaultRoutesSnapshot
         Add-Result "WintunDefaultRoute" $(if ($defaultDuring -eq $defaultBefore) { "PASS" } else { "FAIL" }) ("before=[{0}] during=[{1}]" -f $defaultBefore, $defaultDuring)
@@ -408,8 +464,31 @@ function Invoke-MsiVerification {
         Add-Result "MsiPrecondition" "FAIL" "C:\Program Files\Vela or a machine-wide Vela MSI is already installed; uninstall it before running"
         return
     }
+    $legacyKey = "HKCU:\Software\Vela\Vela"
+    $legacyKeyNative = "HKCU\Software\Vela\Vela"
+    $legacyBackup = Join-Path $TempRoot "hkcu-software-vela.reg"
+    $legacyExisted = Test-Path -LiteralPath $legacyKey
+    $legacyDefault = if ($legacyExisted) { Get-RegistryDefaultValue -Path $legacyKey } else { $null }
+    $legacyBackedUp = $false
     $installed = $false
     try {
+        if ($legacyExisted) {
+            $export = Invoke-RegExe -Arguments @("export", $legacyKeyNative, ('"{0}"' -f $legacyBackup), "/y")
+            if ($export.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $legacyBackup)) {
+                Add-Result "MsiRegistryIsolation" "FAIL" ("backup {0} failed (exit={1}): {2}" -f $legacyKey, $export.ExitCode, $export.Output)
+                return
+            }
+            Remove-Item -LiteralPath $legacyKey -Recurse -Force
+            if (Test-Path -LiteralPath $legacyKey) {
+                Add-Result "MsiRegistryIsolation" "FAIL" ("could not temporarily remove {0}" -f $legacyKey)
+                return
+            }
+            $legacyBackedUp = $true
+            Write-Log ("backed up and temporarily removed {0} (default={1}); backup={2}" -f $legacyKey, $legacyDefault, $legacyBackup)
+        } else {
+            Write-Log ("{0} not present before MSI verification; testing with clean perMachine defaults" -f $legacyKey)
+        }
+
         $installLog = Join-Path $TempRoot "msi-install.log"
         $install = Start-Process -FilePath "msiexec.exe" -ArgumentList @(
             "/i", ('"{0}"' -f $msi.FullName), "/qn", "/norestart", "/L*v", ('"{0}"' -f $installLog)
@@ -448,6 +527,26 @@ function Invoke-MsiVerification {
             try {
                 [void](Start-Process -FilePath "msiexec.exe" -ArgumentList @("/x", ('"{0}"' -f $msi.FullName), "/qn", "/norestart") -PassThru -Wait)
             } catch {}
+        }
+    } finally {
+        try {
+            if ($legacyBackedUp -and (Test-Path -LiteralPath $legacyBackup)) {
+                if (Test-Path -LiteralPath $legacyKey) {
+                    Remove-Item -LiteralPath $legacyKey -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                $import = Invoke-RegExe -Arguments @("import", ('"{0}"' -f $legacyBackup))
+                $restoredDefault = Get-RegistryDefaultValue -Path $legacyKey
+                $restored = ($import.ExitCode -eq 0) -and (Test-Path -LiteralPath $legacyKey) -and ($restoredDefault -eq $legacyDefault)
+                if ($restored) {
+                    Write-Log ("restored {0} (default={1})" -f $legacyKey, $restoredDefault)
+                } else {
+                    Add-Result "MsiRegistryRestore" "FAIL" ("restore {0} failed (exit={1}, default={2}): {3}" -f $legacyKey, $import.ExitCode, $restoredDefault, $import.Output)
+                }
+            } elseif (-not $legacyExisted -and (Test-Path -LiteralPath $legacyKey)) {
+                Remove-Item -LiteralPath $legacyKey -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        } catch {
+            Add-Result "MsiRegistryRestore" "FAIL" ("restore threw: " + $_.Exception.Message)
         }
     }
 }
@@ -507,6 +606,8 @@ function Invoke-WinswVerification {
     $installDir = Join-Path $TempRoot "winsw\install"
     $dataDir = Join-Path $TempRoot "winsw\data"
     $logDir = Join-Path $TempRoot "winsw\logs"
+    $serviceExe = Join-Path $installDir "vela-daemon-service.exe"
+    $serviceXml = [System.IO.Path]::ChangeExtension($serviceExe, ".xml")
     try {
         $installOutput = & $installScript -Action install -WinswPath $winswExe -VelaDaemonPath $daemonExe `
             -InstallDir $installDir -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
@@ -517,6 +618,9 @@ function Invoke-WinswVerification {
             return
         }
         Add-Result "WinSWInstall" "PASS" ("installed service via {0}" -f $winswExe)
+
+        $configPresent = Test-Path -LiteralPath $serviceXml
+        Add-Result "WinSWConfig" $(if ($configPresent) { "PASS" } else { "FAIL" }) ("config={0}" -f $serviceXml)
 
         $running = Wait-Condition -TimeoutSeconds 20 -Condition {
             $service = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
@@ -531,20 +635,30 @@ function Invoke-WinswVerification {
         $daemonStarted = [bool]$processes -and $dbExists -and $tokenExists
         Add-Result "WinSWDaemonStarted" $(if ($daemonStarted) { "PASS" } else { "FAIL" }) ("processCount={0} db={1} token={2}" -f (Get-ItemCount $processes), $dbExists, $tokenExists)
 
+        $statusOutput = & $installScript -Action status -InstallDir $installDir -VelaDaemonPath $daemonExe `
+            -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
+        $statusExit = $LASTEXITCODE
+        $statusText = ($statusOutput -join " | ").Trim()
+        Write-Log ("WinSW status output: " + $statusText + " (exit=" + $statusExit + ")")
+        $statusOk = ($statusExit -eq 0) -and ($statusText -notmatch "Stopped") -and ($statusText -match "VelaDaemon|Running|running|Started")
+        Add-Result "WinSWStatus" $(if ($statusOk) { "PASS" } else { "FAIL" }) ("exit={0}: {1}" -f $statusExit, $statusText)
+
         $uninstallOutput = & $installScript -Action uninstall -InstallDir $installDir -VelaDaemonPath $daemonExe `
             -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
         $uninstallExit = $LASTEXITCODE
         Write-Log ("WinSW uninstall output: " + ($uninstallOutput -join " | "))
-        Add-Result "WinSWUninstall" $(if ($uninstallExit -eq 0) { "PASS" } else { "FAIL" }) ("exit={0}" -f $uninstallExit)
+        Add-Result "WinSWUninstall" $(if ($uninstallExit -eq 0) { "PASS" } else { "FAIL" }) ("exit={0}: {1}" -f $uninstallExit, ($uninstallOutput -join " | "))
 
         $residualOk = Wait-Condition -TimeoutSeconds 20 -Condition {
             $svc = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
             $procs = Get-ProcessesByPath -Path $daemonExe
-            return (-not $svc) -and (-not $procs)
+            $files = @($serviceExe, $serviceXml) | Where-Object { Test-Path -LiteralPath $_ }
+            return (-not $svc) -and (-not $procs) -and (@($files).Count -eq 0)
         }
         $svcLeft = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
         $procsLeft = Get-ProcessesByPath -Path $daemonExe
-        Add-Result "WinSWResidual" $(if ($residualOk) { "PASS" } else { "FAIL" }) ("serviceExists={0} daemonProcessCount={1}" -f [bool]$svcLeft, (Get-ItemCount $procsLeft))
+        $filesLeft = @(@($serviceExe, $serviceXml) | Where-Object { Test-Path -LiteralPath $_ })
+        Add-Result "WinSWResidual" $(if ($residualOk -and $filesLeft.Count -eq 0) { "PASS" } else { "FAIL" }) ("serviceExists={0} daemonProcessCount={1} leftoverFiles={2}" -f [bool]$svcLeft, (Get-ItemCount $procsLeft), ($filesLeft -join ","))
     } catch {
         Add-Result "WinSWException" "FAIL" $_.Exception.Message
         try {
@@ -577,6 +691,13 @@ try {
 } catch {
     Add-Result "GlobalException" "FAIL" $_.Exception.Message
 } finally {
+    $preFail = @($script:Results | Where-Object { $_.Status -eq "FAIL" }).Count
+    $preSkip = @($script:Results | Where-Object { $_.Status -eq "SKIP" }).Count
+    if ($preFail -eq 0 -and $preSkip -eq 0 -and -not $KeepTemp) {
+        if (-not (Clear-VerifyTempRoot -Path $TempRoot)) {
+            Add-Result "TempCleanup" "FAIL" ("could not remove temporary verification directory {0}" -f $TempRoot)
+        }
+    }
     $failCount = @($script:Results | Where-Object { $_.Status -eq "FAIL" }).Count
     $skipCount = @($script:Results | Where-Object { $_.Status -eq "SKIP" }).Count
     $passCount = @($script:Results | Where-Object { $_.Status -eq "PASS" }).Count
@@ -586,12 +707,7 @@ try {
         if ($line.Trim().Length -gt 0) { Write-Log $line }
     }
     if ($overall -eq "PASS" -and -not $KeepTemp) {
-        $cleanupRoot = [System.IO.Path]::GetFullPath($TempRoot)
-        $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData "VelaAdminVerify"))
-        if ($cleanupRoot.StartsWith($allowedRoot + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
-            Remove-Item -LiteralPath $cleanupRoot -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Log ("temp_root={0} cleaned on PASS (use -KeepTemp to retain)" -f $TempRoot)
-        }
+        Write-Log ("temp_root={0} cleaned on PASS (use -KeepTemp to retain)" -f $TempRoot)
     } else {
         Write-Log ("temp_root={0} retained for inspection" -f $TempRoot)
     }

@@ -83,7 +83,7 @@
 | 终端 | 远程 PTY（`russh` `request_pty`）；本机 `portable-pty` | 远程 PTY 与本机 PTY 均已实现 | 远程 PTY resize/编码/环形缓冲/重连已测试；本机 PTY 使用 `portable-pty 0.9.0`，Windows ConPTY 原生实测（含 `ESC[6n]` 应答），Linux/macOS 共享 Unix 路径未原生实测 |
 | 加密/身份 | 凭据保险库（XChaCha20-Poly1305 + OS Keychain/0600 后备）；节点 Ed25519 + Node CA/Admin CA + TLS 1.3/mTLS；短期 Ed25519 中继票据 | 凭据保险库与节点身份/证书/令牌/票据均已实现（M3 单实例） | 纯 Rust 原语；凭据信封加密、CSR/PoP、X.509、mTLS 与令牌哈希均有测试；OS Keychain/TPM 保护与数据面证书热轮换待后续 |
 | 传输 | `quinn`（QUIC）优先，TLS/TCP 回退 | 已实现（协调、中继外层、节点间直连；同端口 UDP mux 分流打洞与 QUIC） | QUIC 提供多流与拥塞控制；中继节点主动出站；0-RTT/连接迁移未启用 |
-| 虚拟网卡 | Windows Wintun；Linux TUN；macOS utun | Linux TUN 已实现并真实测试；Windows Wintun 0.14.1 打包/加载与路由冲突检查已实测（非管理员下创建网卡返回 error 5，真实网卡需管理员，见 `scripts/verify-windows-admin.ps1`）；macOS utun 代码路径通过交叉检查、未实机 | 参考成熟实现的权限与清理模型，但由 `vela-network` 单一 `VirtualInterface` 抽象持有，不引入第二套控制面 |
+| 虚拟网卡 | Windows Wintun；Linux TUN；macOS utun | Linux TUN 已实现并真实测试；Windows Wintun 0.14.1 打包/加载、路由冲突检查与 2026-12-27 管理员单机网卡/IP/路由/清理验收通过（非管理员下创建网卡返回 error 5）；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径通过交叉检查、未实机 | 参考成熟实现的权限与清理模型，但由 `vela-network` 单一 `VirtualInterface` 抽象持有，不引入第二套控制面 |
 | P2P/中继 | 优先复用成熟库/实现，经 core 统一管理 | `quinn` + rustls + 自研信令/透明中继已实现；M5 增加多实例弱状态共享、区域调度、热加载/灰度/证书轮换 | 复用成熟 QUIC/TLS 库而非重造密码学；中继透明转发 + 内层 E2E；外部共享状态适配器待后续 |
 | 可观测性 | `tracing` + `tracing-subscriber`（JSON/text）+ 脱敏诊断快照 + 服务器 Prometheus/健康端点 + 可选 OTLP | 已实现：daemon 诊断摘要；`vela-server` `/metrics`/`/livez`/`/readyz`/`/status`、延迟直方图/RPC 错误/配额/路径信号指标、OTLP/HTTP JSON（默认关闭、脱敏） | daemon 自身 Prometheus 指标与多节点指标聚合在后续接入 |
 
@@ -101,7 +101,7 @@
 | 本地控制通道与数据协议分离 | Gullix / ligolo-ng | `vela-ipc`（本机） vs `agent-relay-protocol`（远程） |
 | 多身份材料分离 | Gullix | IPC 令牌、主机 `credential_ref`、节点密钥/证书、短期注册/中继票据 |
 | 候选评分与滞回切换 | Gullix 灯塔调度 | M3 已落地：直连↔中继滞回、候选地址更新、中继周期探测升级直连 |
-| 无入站 Agent + 自动路由/恢复 | ligolo-ng | M3 已落地：目标机 `vela-agent` 主动出站；Linux TUN 路由清理与信令重连测试；Windows 原生 `--no-tun` 已实测（TUN 待管理员），macOS 交叉检查 |
+| 无入站 Agent + 自动路由/恢复 | ligolo-ng | M3 已落地：目标机 `vela-agent` 主动出站；Linux TUN 路由清理与信令重连测试；Windows 原生 `--no-tun` 已实测，单机 Wintun 已通过 2026-12-27 管理员验收（跨机 TUN 数据面待实机），macOS 交叉检查 |
 | daemon 模式与远程控制面分离 | ligolo-ng | `vela-daemon` 与 `vela-server` 的运维模式 |
 | 服务级映射/黑名单 | Gullix 转发策略 / ligolo 多隧道 | M4 `forward/service` 目标策略、端口绑定与状态 |
 
@@ -109,5 +109,5 @@
 
 - 保持 Vela 为 Rust 原创统一实现；Gullix 与 ligolo-ng 继续只读参考，不修改、不引入构建依赖。
 - M3 已吸收两者优点并落地单实例协议：多身份材料分离（Node CA/Admin CA/令牌/票据）、无入站主动连接、候选滞回、单活动 TUN/路由自动清理、中继透明转发与内层 E2E 密文。
-- 当前已补齐 M4 服务级转发复用、M5 多实例/弱状态共享/热加载/灰度/OpenTelemetry/部署资产与 M6 桌面生命周期/打包发布方案（Linux deb/tar 已实测；Windows 10 原生非管理员范围已实测构建/测试、NSIS 生命周期、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon，真实 Wintun/WinSW/MSI 实际安装待管理员运行 `scripts/verify-windows-admin.ps1` 后回填；macOS 仅模板/CI 与交叉检查，未原生验证）；仍需后续关注 OS Keychain/TPM 保护、外部共享状态适配器、跨平台实机运行与真实签名/公证。
+- 当前已补齐 M4 服务级转发复用、M5 多实例/弱状态共享/热加载/灰度/OpenTelemetry/部署资产与 M6 桌面生命周期/打包发布方案（Linux deb/tar 已实测；Windows 10 原生已实测构建/测试、NSIS 生命周期、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon，并于 2026-12-27 管理员验收通过真实 Wintun 单机网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`，28 PASS / 0 FAIL；Windows 真实 Wintun 跨机数据面/转发未实机；macOS 仅模板/CI 与交叉检查，未原生验证）；仍需后续关注 OS Keychain/TPM 保护、外部共享状态适配器、跨平台实机运行与真实签名/公证。
 - 后续重新评估开源组件时，以“是否减少自研风险、是否保持单一数据面、许可证是否兼容、是否可观测与可治理”为决策标准，并记录 ADR。

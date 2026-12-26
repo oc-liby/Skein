@@ -41,7 +41,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M1：本地控制面硬化与运维基础
 
-> **当前状态（主体完成）**：控制面硬化（每连接 32 在途请求上限/排队背压/硬超时、Windows Named Pipe 显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`、Unix/Windows 令牌文件权限/ACL 校验）、事件游标重放与保留策略、审计查询/NDJSON 导出（递归脱敏）、设置管理、`vela diagnose --json` 已交付并通过 Linux 实测；Windows 10 原生已实测命名管道仅当前用户 SID DACL 与令牌文件受保护 ACL（跨用户拒绝访问自动化与数据库文件 ACL 仍待补）；三平台 CI 矩阵、`cargo audit` CI 步骤、许可证清单与 CycloneDX SBOM 在 M5 收尾（本地 `cargo audit` 因镜像网络受限未运行，见 M5）。daemon 系统服务安装器已于 M6 交付（Linux 实际验证；Windows/macOS 模板与脚本，Windows WinSW 服务生命周期待管理员，见 M6）。
+> **当前状态（主体完成）**：控制面硬化（每连接 32 在途请求上限/排队背压/硬超时、Windows Named Pipe 显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`、Unix/Windows 令牌文件权限/ACL 校验）、事件游标重放与保留策略、审计查询/NDJSON 导出（递归脱敏）、设置管理、`vela diagnose --json` 已交付并通过 Linux 实测；Windows 10 原生已实测命名管道仅当前用户 SID DACL 与令牌文件受保护 ACL（跨用户拒绝访问自动化与数据库文件 ACL 仍待补）；三平台 CI 矩阵、`cargo audit` CI 步骤、许可证清单与 CycloneDX SBOM 在 M5 收尾（本地 `cargo audit` 因镜像网络受限未运行，见 M5）。daemon 系统服务安装器已于 M6 交付（Linux 实际验证；Windows WinSW 服务生命周期已于 2026-12-27 管理员验收通过，见 M6 与 `docs/operations/windows-acceptance.md` 第 15 节；macOS 为模板/脚本，未实机）。
 
 ### 交付
 
@@ -167,13 +167,13 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - 协调与中继当时为单实例 SQLite 弱状态；共享弱状态/多区域/热加载/灰度/OTel/Docker/K8s 资产已在 M5 交付（外部共享状态适配器未实现，Docker/K8s 未实机）。
 - 当时每节点流量配额按节点累计、无月周期；M5 已增加 UTC 月周期滚动与共享配额（跨主机外部后端待后续）。
 - 证书续期后新信令连接使用新证书；已建立数据面 QUIC 的内层证书轮换需重连，未实现无中断热轮换。
-- M3 当时 Windows/macOS 虚拟网卡与部署路径仅交叉编译通过；后续 Windows Wintun 打包/加载与路由冲突检查已实测（真实网卡/IP/路由/清理需管理员，已纳入 `scripts\verify-windows-admin.ps1`，待运行回填）、Windows `vela-agent`/`vela-server`/daemon `--no-tun` 已原生运行；macOS 仍未实机。`node.deploy` 面向 POSIX SSH 目标（systemd/user_process/files_only），远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）。
+- M3 当时 Windows/macOS 虚拟网卡与部署路径仅交叉编译通过；后续 Windows Wintun 打包/加载、路由冲突检查与单机网卡/IP/路由/MTU/metric/清理已于 2026-12-27 管理员验收通过（Windows 跨机 Wintun 数据面仍待实机验证）、Windows `vela-agent`/`vela-server`/daemon `--no-tun` 已原生运行；macOS 仍未实机。`node.deploy` 面向 POSIX SSH 目标（systemd/user_process/files_only），远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）。
 - M4 已在后续阶段交付端口/服务转发、`vela forward`/`vela service` 与 GUI 虚拟局域网/转发页面；M3 遗留的 M4 项不再阻塞。
 - 真实 Wi-Fi/蜂窝网络切换未在物理网卡上验证；候选地址更新与重协商由集成测试覆盖。
 
 ## M4：P2P 服务级/端口转发（已交付）
 
-> **当前状态（M4）**：已交付 `service`/`forward` CRUD、SQLite v5 持久化、TCP/UDP 回环转发引擎、目标策略、端口冲突检测、并发/空闲超时、`forward.state`/`forward.traffic` 事件、daemon RPC、`vela service`/`vela forward`/`vela network direct-mode`、GUI 虚拟局域网与转发页面，以及真实双节点（独立网络命名空间、双 TUN）端到端验收。M5 生产化、M6 桌面生命周期与打包发布方案已在后续章节交付（Linux 实测；Windows 原生非管理员范围已实测构建/测试、NSIS、GUI、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun`; Wintun 真实网卡/转发、WinSW、MSI 仍需管理员运行 `scripts/verify-windows-admin.ps1` 后回填；macOS 未原生验证）。
+> **当前状态（M4）**：已交付 `service`/`forward` CRUD、SQLite v5 持久化、TCP/UDP 回环转发引擎、目标策略、端口冲突检测、并发/空闲超时、`forward.state`/`forward.traffic` 事件、daemon RPC、`vela service`/`vela forward`/`vela network direct-mode`、GUI 虚拟局域网与转发页面，以及真实双节点（独立网络命名空间、双 TUN）端到端验收。M5 生产化、M6 桌面生命周期与打包发布方案已在后续章节交付（Linux 实测；Windows 原生已实测构建/测试、NSIS、GUI、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` 以及 2026-12-27 管理员验收的 Wintun 单机网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`；Windows Wintun 跨机转发仍待实机验证；macOS 未原生验证）。
 
 ### 交付
 
@@ -193,12 +193,12 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - **资源不变量**：转发启动前后宿主与 netns 的 `ip -o link show`、主机主路由表与默认路由完全一致，证明未新增第二张虚拟网卡或任何路由；删除/停止释放端口；服务被转发引用时删除返回 `conflict`。
 - **事件与可观测性**：`vela events --topic "forward.*" --topic "service.*"` 观察到 `service.created`、`forward.created/updated/deleted` 与 `forward.state` 的 `active/degraded/failed/stopped` 全序列；`forward.status.seq` 与事件日志一致；审计输出不含注册令牌。
 - **工程校验**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过；前端 `npm run typecheck`、`npm test`（25 项）、`npm run build` 通过。
-- **跨平台代码检查（M4 当时）**：`x86_64-pc-windows-gnu` 全 workspace `--all-targets` 检查通过；`x86_64-apple-darwin` 的 `vela-network`/`vela-agent`/`vela-core`/`vela-store`/`vela-daemon`/`vela-cli` 检查通过；Windows/macOS 转发与虚拟网卡当时未实机运行（后续 Windows 非管理员已完成本机 PTY/NSIS/GUI/`--no-tun` 实测，真实 Wintun 转发需管理员，macOS 未实机）。
+- **跨平台代码检查（M4 当时）**：`x86_64-pc-windows-gnu` 全 workspace `--all-targets` 检查通过；`x86_64-apple-darwin` 的 `vela-network`/`vela-agent`/`vela-core`/`vela-store`/`vela-daemon`/`vela-cli` 检查通过；Windows/macOS 转发与虚拟网卡当时未实机运行（后续 Windows 已完成本机 PTY/NSIS/GUI/`--no-tun` 实测与 2026-12-27 管理员 Wintun 单机网卡/IP/路由/清理验收；Windows 真实 Wintun 跨机转发仍待实机，macOS 未实机）。
 
 ### 风险
 
 - 转发依赖本地虚拟网卡存在并安装虚拟网段路由；`--no-tun` 节点不能作为转发监听端或目标端（目标节点须声明 `tun` 能力）。Linux 已实机验证；Windows/macOS 复用同一 Tokio 转发引擎与既有 Wintun/utun 路径，但尚未实机验证。
-- 目标服务默认监听目标虚拟 IP（或 `0.0.0.0` 且由防火墙限制）；后续增强已支持目标节点侧显式 `service_proxies` 白名单代理（`service.target_binding=loopback_proxy`），由目标 Agent 在 VIP 端口转发到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。代理引擎 TCP/UDP 回环转发与 CLI/daemon 契约在 Windows 测试通过；Linux 真实 TUN/netns 场景在 WSL Kali 通过，Windows 真实 Wintun 跨机路径仍待管理员验收。
+- 目标服务默认监听目标虚拟 IP（或 `0.0.0.0` 且由防火墙限制）；后续增强已支持目标节点侧显式 `service_proxies` 白名单代理（`service.target_binding=loopback_proxy`），由目标 Agent 在 VIP 端口转发到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。代理引擎 TCP/UDP 回环转发与 CLI/daemon 契约在 Windows 测试通过；Linux 真实 TUN/netns 场景在 WSL Kali 通过；Windows 单机 Wintun 适配器/IP/路由/清理已通过 2026-12-27 管理员验收，Windows 真实 Wintun 跨机路径仍未实机验证。
 - 路径切换期间已建立 TCP 连接依赖内核重传与同队列续传；若网络中断超过 TCP 超时或切换期间队列溢出，应用连接仍可能断开并需要客户端重连，但转发本身无需重建。
 - UDP 保活/过期采用每客户端会话表与 500ms 回收周期，不提供应用层重传；队列上限与空闲超时需按实际服务调优。
 - 当前为单活动网络，转发配置绑定一个 `network_id`/`node_id`；多网络聚合与按租户配额不在本阶段。
@@ -258,7 +258,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M6：完整桌面产品、打包与发布
 
-> **当前状态（已交付；Windows 原生已验，Wintun 真实网卡/WinSW/MSI 管理员路径与签名待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（140 项可运行 Rust + 32 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行（见 `docs/operations/windows-acceptance.md`）；真实 Wintun 网卡/路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未执行、保持未验证，待主人以管理员身份运行后回填；WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证仍未验证。
+> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（当前基线 161 项可运行 Rust + 45 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
 
 ### 交付
 
@@ -269,7 +269,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - [x] 崩溃/重启恢复：SQLite v7 `sessions` 检查点；daemon 重启后 operation `interrupted`、会话按原 ID 重连、关闭会话不复活、锁/套接字清理；真实 kill 测试 `m6_recovery.rs`；M4 真实双节点测试验证 daemon 重启后网络 auto-connect、虚拟接口/路由与原转发恢复 active；
 - [x] SSH 主机证书 CA 信任：`@cert-authority`/`@revoked`、host 证书主体/有效期/签名/critical options 校验；单测覆盖；
 - [x] Linux 打包：Tauri bundle 配置 + `scripts/package-linux.sh` 产出 `.deb` 与 `.tar.gz`，包含 desktop/icon/systemd/docs/脚本；本机安装与启动冒烟；
-- [x] Windows 打包与原生验证：NSIS/MSI 配置、WebView2 `downloadBootstrapper`、sidecar、Wintun 固定哈希下载与资源安装、NSIS hooks、Authenticode 签名脚本；`scripts/package-windows.ps1` 实际产出 NSIS/MSI/便携 zip；NSIS currentUser 安装/覆盖升级/卸载与便携 zip 原生实测；`scripts/verify-windows-admin.ps1` 覆盖 Wintun 实网卡、MSI `perMachine` 与 WinSW 生命周期（待管理员运行回填）；
+- [x] Windows 打包与原生验证：NSIS/MSI 配置、WebView2 `downloadBootstrapper`、sidecar、Wintun 固定哈希下载与资源安装、NSIS hooks、Authenticode 签名脚本；`scripts/package-windows.ps1` 实际产出 NSIS/MSI/便携 zip；NSIS currentUser 安装/覆盖升级/卸载、便携 zip、Wintun 单机网卡/IP/路由/清理、MSI `perMachine` 与 WinSW 生命周期均已原生实测（管理员三项 2026-12-27 通过，28 PASS / 0 FAIL）；
 - [x] macOS 打包模板：app/dmg/pkg、sidecar、LaunchAgent、Developer ID 签名与 notarytool/stapler 脚本；
 - [x] 更新方案：`vela.update.v1` 签署清单、Ed25519 验证器、SHA-256/大小/版本/min_version 校验、用户确认/回滚、默认关闭、无官方服务器；
 - [x] 发布流水线：`scripts/release.sh`、`scripts/verify-release.sh`、`scripts/generate-supply-chain.py`、`.github/workflows/release.yml`（校验和、SBOM、许可证、签名占位）；
@@ -283,7 +283,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - [x] Windows 10 原生（非管理员）：140 项可运行 Rust 测试 + 32 项前端测试、NSIS 生命周期、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY shell（`m2_local_pty.rs`）与 `--no-tun` agent/server/daemon；
 - [x] 更新清单 Ed25519 签名验证与篡改资产拒绝测试；
 - [x] 用户文档覆盖安装、服务器自部署、节点部署、CLI/AI、备份恢复、故障排查、安全审查、更新与发布；
-- [ ] Windows 管理员阻塞项（真实 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期、MSI `perMachine` 实际安装）——`scripts\verify-windows-admin.ps1` 已提供，待主人以管理员身份运行后回填；
+- [x] Windows 管理员项（真实 Wintun 单机网卡/IP/路由/清理、WinSW 服务生命周期、MSI `perMachine` 实际安装）——2026-12-27 管理员提权验收通过（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows 真实 Wintun 跨机转发路径仍待实机验证；
 - [ ] Windows Authenticode 签名/公证、macOS 原生桌面安装/运行/utun/签名公证（需要在对应 Runner/真机执行后勾选）；
 - [ ] 全新系统完整“安装→托盘→自启→升级→卸载”在三个平台的原生桌面实机验收（Linux 已做安装/启动/卸载路径与脚本幂等，完整桌面登录自启需真实桌面会话）；
 - [ ] `cargo audit` 真实扫描（CI 已配置；本机网络受限未运行）。

@@ -123,7 +123,7 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 ## 9. 未验证/未交付项（诚实声明）
 
-1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证（本轮 140 项可运行 Rust + 32 项前端测试）；仍未验证：真实 Wintun 网卡与路由清理、WinSW 服务生命周期、MSI `perMachine` 实际安装（三项已纳入 `scripts\verify-windows-admin.ps1`，当前 `IsAdmin=False` 未运行，待主人提权运行后回填）、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
+1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证（当前基线 161 项可运行 Rust + 14 个文件 / 45 项前端测试）；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 实际安装/卸载（28 PASS / 0 FAIL / 0 SKIP，见该文档第 15 节）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
 2. macOS 原生 dmg/pkg、LaunchAgent、utun、Developer ID 签名与 notarization 未实机（仅脚本/模板与 YAML 校验）；
 3. `cargo audit` 本机未完成真实扫描（CI 已配置；受镜像/网络限制）；
 4. Docker/K8s 部署资产未在真实运行时拉起；

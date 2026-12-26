@@ -17,6 +17,7 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 $TemplatePath = Join-Path $RootDir "deploy\windows\vela-daemon-service.xml"
 $ServiceExe = Join-Path $InstallDir "vela-daemon-service.exe"
+$ServiceConfig = [System.IO.Path]::ChangeExtension($ServiceExe, ".xml")
 
 if ([string]::IsNullOrWhiteSpace($VelaDaemonPath)) {
     $VelaDaemonPath = Join-Path $InstallDir "vela-daemon.exe"
@@ -49,7 +50,7 @@ switch ($Action) {
         }
         New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir, $LogDir | Out-Null
         Copy-Item -Force -LiteralPath $WinswPath -Destination $ServiceExe
-        Set-Content -Encoding UTF8 -LiteralPath "$ServiceExe.xml" -Value $xml
+        Set-Content -Encoding UTF8 -LiteralPath $ServiceConfig -Value $xml
         & $ServiceExe install
         if ($LASTEXITCODE -ne 0) { throw "WinSW install failed with exit code $LASTEXITCODE" }
         if (-not $NoStart) {
@@ -65,19 +66,31 @@ switch ($Action) {
         }
         if (Test-Path -LiteralPath $ServiceExe) {
             & $ServiceExe stop | Out-Null
-            & $ServiceExe uninstall
+            & $ServiceExe uninstall | Out-Null
         } else {
             sc.exe stop VelaDaemon | Out-Null
             sc.exe delete VelaDaemon | Out-Null
         }
-        Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $ServiceExe, "$ServiceExe.xml"
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $ServiceExe, $ServiceConfig
+            if ((-not (Test-Path -LiteralPath $ServiceExe)) -and (-not (Test-Path -LiteralPath $ServiceConfig))) {
+                break
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        $leftovers = @(@($ServiceExe, $ServiceConfig) | Where-Object { Test-Path -LiteralPath $_ })
+        if ($leftovers.Count -gt 0) {
+            throw ("failed to remove WinSW service files: " + ($leftovers -join ", "))
+        }
         Write-Host "removed VelaDaemon (data and logs are preserved)"
     }
     "status" {
         if (Test-Path -LiteralPath $ServiceExe) {
             & $ServiceExe status
+            exit $LASTEXITCODE
         } else {
             sc.exe query VelaDaemon
+            exit $LASTEXITCODE
         }
     }
 }
