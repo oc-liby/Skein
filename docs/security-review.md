@@ -67,6 +67,7 @@
 - 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；Windows HKCU Run 写入/移除已在原生环境实测；
 - 本机 PTY shell 仅在已认证本地 IPC 下通过 `session.open kind=local` 创建，以 daemon 当前 OS 账户权限运行，不经过 SSH、不读取主机凭据（`credential_ref` 为空）；GUI 对话框与文档明确提示：管理员/`LocalSystem` daemon 会让本机 shell 继承高权限；
 - 更新清单版本化（`vela.update.v1`），要求 Ed25519 签名；资产按 SHA-256/大小校验；默认不启用自动安装、无官方服务器、不静默安装；
+- GUI 更新器默认关闭；只有用户显式配置本地/HTTPS 清单、Ed25519 公钥（HTTPS 还需显式 CA 包）后才可检查；检查先验证清单原始字节签名再解析；下载写 `.part` 并校验大小/SHA-256；安装必须显式确认，从缓存重新验签与校验哈希后只启动白名单安装器，不经过 shell、不静默执行；
 - 发布流水线：`cargo fmt/clippy/test`、前端 typecheck/test/build、SBOM（CycloneDX 1.5）、第三方许可证清单、`cargo audit` CI、校验和与可选签名；
 - 安装包与包内文档不包含签名私钥或明文凭据；Wintun 下载脚本固定官方 ZIP 与 DLL 的 SHA-256。
 
@@ -98,6 +99,7 @@
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
 | 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
+| 原实现缺少更新下载/安装 UI | 新增 `vela-gui::update` 与“设置 → 软件更新”页：默认关闭、无内置服务器，支持本地/HTTPS 清单、用户 Ed25519 公钥与 CA、验签后解析、流式下载缓存、大小/SHA-256 复核、显式确认与平台安装器白名单启动；Rust 单测通过，真实 HTTPS/安装器执行留待目标平台验收 |
 | 原实现无凭据/DEK 轮换与跨机迁移 | 新增 `credential.rotate`（单条/全部 DEK、KEK 重封装）、周期自动轮换设置与后台维护、`vela.credentials.v1` Argon2id/XChaCha20-Poly1305 加密迁移包、引用保留/重新映射与演练/审计；加密文件后端单测及 CLI 跨数据目录端到端测试通过 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
@@ -113,6 +115,7 @@
 8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；
 9. 目标端 `127.0.0.1` 服务代理：Windows 上 TCP/UDP 回环转发引擎、配置校验、持久化与 CLI/GUI 契约已测试；Linux 真实 TUN/netns 双节点场景已在 WSL Kali 通过；Windows 单机 Wintun 已通过 2026-12-27 管理员验收，真实 Windows Wintun 跨机路径仍未实机验证；
 10. 远端 SFTP 目录浏览：Windows 上 `sftp.list` 契约、超时/截断/审计与前端目录导航已测试；真实 OpenSSH 目录列表集成用例已在 WSL Kali Linux 通过。
+11. 自动更新 UI：Rust 验签/本地下载/缓存/确认门禁/安装器命令白名单单测通过；真实 HTTPS 证书链、MSI/NSIS/DEB/RPM/PKG 安装器实际启动、OS 级替换与回滚未在目标平台实机验收。
 
 ## 6. 发布前检查清单
 

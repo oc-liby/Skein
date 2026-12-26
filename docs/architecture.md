@@ -87,7 +87,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 3. `vela-store` 实现仓储端口；所有资源写操作在 SQLite 事务中同时完成业务写入、审计、事件 outbox 与幂等记录。
 4. `vela-ipc` 不理解 SSH、主机业务或数据库，只处理本地传输、帧、握手、认证与 RPC 响应/事件通道。
 5. `vela-daemon` 是唯一同时依赖 `core + store + ipc` 的进程，负责装配与生命周期管理。
-6. `vela-cli`、`vela-gui` 只依赖 `vela-types + vela-ipc`（GUI 额外依赖 Tauri），不依赖 `vela-store`（CLI 的 dev-dependency 仅用于集成测试启动 daemon）。
+6. `vela-cli`、`vela-gui` 只依赖 `vela-types + vela-ipc`（GUI 额外依赖 Tauri 以及桌面自更新所需的 Ed25519/SHA-256/HTTPS 原语），不依赖 `vela-store`（CLI 的 dev-dependency 仅用于集成测试启动 daemon）。
 7. `vela-network` 承载跨 Agent/Server/daemon 共享的网络协议、密码学、传输与虚拟网卡抽象，只依赖 `vela-types` 与网络/加密库，不依赖 store/daemon。
 8. `vela-agent` 与 `vela-server` 不依赖桌面 daemon 或 SQLite，保证目标机二进制轻量、可交叉编译；`vela-network` 统一协议与 TUN 实现，避免两套打洞/中继/网卡。
 
@@ -171,7 +171,8 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - Tauri 2 桌面壳：单窗口、系统托盘、托盘菜单（显示窗口/重新连接守护进程/重置窗口位置/退出）、关闭到托盘、基于私有目录锁与激活信号的单实例激活，以及 `gui-window-state.json` 窗口尺寸/位置/最大化持久化。
 - 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/vela-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
 - 桥接层：`vela-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `vela://event`、`vela://connection`、`vela://resync` 转发给前端。
-- 页面：总览、主机与分组、凭据保险库、多标签终端、SFTP 文件传输与远端目录浏览器、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 端口转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）、操作中心（operations/events/audit）、设置与诊断；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
+- 桌面自更新：`vela-gui::update` 是桌面壳本地能力（不进入 daemon 数据库），默认关闭、无内置服务器；用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA 后，清单原始字节先验签再解析，资产下载到 `<data_dir>/updates/cache/<version>/` 并强制校验大小/SHA-256，安装必须显式确认且只启动白名单安装器（不走 shell）。
+- 页面：总览、主机与分组、凭据保险库、多标签终端、SFTP 文件传输与远端目录浏览器、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 端口转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）、操作中心（operations/events/audit）、设置（系统设置/软件更新/诊断与版本）；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
 - 与 CLI 共享同一 daemon 与事件源；导出 JSON/NDJSON 由后端命令 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免覆盖同名文件并返回实际路径。
 
 ## 5. 关键数据流

@@ -271,7 +271,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - [x] Linux 打包：Tauri bundle 配置 + `scripts/package-linux.sh` 产出 `.deb` 与 `.tar.gz`，包含 desktop/icon/systemd/docs/脚本；本机安装与启动冒烟；
 - [x] Windows 打包与原生验证：NSIS/MSI 配置、WebView2 `downloadBootstrapper`、sidecar、Wintun 固定哈希下载与资源安装、NSIS hooks、Authenticode 签名脚本；`scripts/package-windows.ps1` 实际产出 NSIS/MSI/便携 zip；NSIS currentUser 安装/覆盖升级/卸载、便携 zip、Wintun 单机网卡/IP/路由/清理、MSI `perMachine` 与 WinSW 生命周期均已原生实测（管理员三项 2026-12-27 通过，28 PASS / 0 FAIL）；
 - [x] macOS 打包模板：app/dmg/pkg、sidecar、LaunchAgent、Developer ID 签名与 notarytool/stapler 脚本；
-- [x] 更新方案：`vela.update.v1` 签署清单、Ed25519 验证器、SHA-256/大小/版本/min_version 校验、用户确认/回滚、默认关闭、无官方服务器；
+- [x] 更新方案与 UI：`vela.update.v1` 签署清单、Ed25519 验证器、SHA-256/大小/版本/min_version 校验、本地/HTTPS 用户自选源、流式缓存下载、显式确认安装器白名单启动、默认关闭、无官方服务器；真实安装器执行仍待目标平台验收；
 - [x] 发布流水线：`scripts/release.sh`、`scripts/verify-release.sh`、`scripts/generate-supply-chain.py`、`.github/workflows/release.yml`（校验和、SBOM、许可证、签名占位）；
 - [x] 用户文档：`docs/installation.md`、`cli-ai-guide.md`、`backup-restore.md`、`troubleshooting.md`、`security-review.md`、`updates.md`、`release-process.md`、`requirements-traceability.md`、`operations/m6-acceptance.md`、`releases/v0.1.0.md`。
 

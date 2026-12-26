@@ -36,6 +36,7 @@ import {
   shortId,
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
+import { UpdatesPanel } from "./UpdatesPanel";
 import {
   coerceSettingValue,
   displaySettingValue,
@@ -44,7 +45,7 @@ import {
   settingSchema,
 } from "../utils/settings";
 
-type SettingsTab = "settings" | "diagnostics";
+type SettingsTab = "settings" | "updates" | "diagnostics";
 
 export function SettingsPage() {
   const { t, locale } = useI18n();
@@ -124,18 +125,34 @@ export function SettingsPage() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h2>{tab === "settings" ? t("settings.title") : t("settings.diagnosticTitle")}</h2>
-          <p>{tab === "settings" ? t("settings.desc") : t("settings.diagnosticDesc")}</p>
+          <h2>
+            {tab === "settings"
+              ? t("settings.title")
+              : tab === "updates"
+                ? t("settings.updateTitle")
+                : t("settings.diagnosticTitle")}
+          </h2>
+          <p>
+            {tab === "settings"
+              ? t("settings.desc")
+              : tab === "updates"
+                ? t("settings.updateDesc")
+                : t("settings.diagnosticDesc")}
+          </p>
         </div>
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => void refresh()}
-          disabled={loading || !bridgeStatus.daemon_connected}
-        >
-          <RefreshCw size={14} className={loading ? "spin-icon" : undefined} />
-          {tab === "settings" ? t("common.refresh") : t("settings.refreshDiagnostics")}
-        </button>
+        {tab !== "updates" ? (
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => void refresh()}
+            disabled={loading || !bridgeStatus.daemon_connected}
+          >
+            <RefreshCw size={14} className={loading ? "spin-icon" : undefined} />
+            {tab === "settings"
+              ? t("common.refresh")
+              : t("settings.refreshDiagnostics")}
+          </button>
+        ) : null}
       </div>
 
       <Tabs
@@ -144,6 +161,7 @@ export function SettingsPage() {
         onChange={(next) => setTab(next as SettingsTab)}
         items={[
           { id: "settings", label: t("settings.tabSettings"), count: settings.length },
+          { id: "updates", label: t("settings.tabUpdates") },
           { id: "diagnostics", label: t("settings.tabDiagnostics") },
         ]}
       />
@@ -637,6 +655,8 @@ export function SettingsPage() {
           )}
         </div>
       ) : null}
+
+      {tab === "updates" ? <UpdatesPanel /> : null}
     </div>
   );
 }

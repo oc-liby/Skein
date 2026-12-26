@@ -211,9 +211,10 @@
 10. **目标节点侧 `127.0.0.1` 服务代理**：补齐 Agent 显式 `service_proxies` 白名单与 TCP/UDP VIP 监听代理、`service-proxy` 能力声明、`service.target_binding`（schema v8）、Forward 快照/就绪校验、`service.proxy.state`（监听/错误/停止，高频事件 100ms 合并）、CLI/GUI 配置与状态展示、审计及跨平台单测/契约测试；schema v9 补齐内嵌节点白名单持久化、`auto_connect` 恢复与 `NetworkStatus.service_proxies` 快照，GUI 以快照初始化并合并实时事件；Linux 真实 TUN/netns 双节点场景在 WSL Kali 通过；Windows 真实 Wintun 跨机路径仍未实机验证。
 11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`vela.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`vela-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
 12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待在线节点 ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；管理面 TLS 支持热替换。`m5_operations` 2 项（自动提升/清理、双信任回滚）及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
+13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
 
 仍未补齐或明确受限：
 
 - **外部共享状态适配器**：多实例共享基于共享 SQLite；Redis/etcd 等跨主机适配器未实现。
 - **Docker/K8s 实机验证、macOS 原生桌面/TUN/服务、Windows 真实 Wintun 跨机数据面/转发、Authenticode 签名、`cargo audit` 本机扫描**：资产/配置/CI 已交付；Windows 原生已完成项（含 2026-12-27 管理员验收的单机 Wintun、WinSW 与 MSI `perMachine`）见 `docs/operations/windows-acceptance.md`；跨机 Wintun 转发、Authenticode、macOS、Docker/K8s 与本机 `cargo audit` 等仍保持未验证，不能声称已全部实机通过。
-- **自动安装更新器**：已交付签名清单、验证器与策略；默认不启用自动下载/安装，也不内置官方更新服务器，用户通过所选渠道分发安装包。
+- **更新器实机验收**：签名清单、验证器、可选 GUI 下载/确认安装 UI 已交付，默认关闭且不内置官方服务器；真实 HTTPS 证书链、各平台安装器执行与 OS 级回滚尚未在目标平台实机验收。

@@ -23,6 +23,7 @@ export const zh = {
   "common.refresh": "刷新",
   "common.retry": "重试",
   "common.save": "保存",
+  "common.saved": "已保存",
   "common.saving": "保存中…",
   "common.cancel": "取消",
   "common.close": "关闭",
@@ -687,7 +688,11 @@ export const zh = {
   "audit.searchFailed": "审计查询失败",
 
   "settings.tabSettings": "系统设置",
+  "settings.tabUpdates": "软件更新",
   "settings.tabDiagnostics": "诊断与版本",
+  "settings.updateTitle": "软件更新",
+  "settings.updateDesc":
+    "默认关闭、无内置官方服务器；仅在你显式配置来源与信任公钥后检查、下载并经确认启动安装器。",
   "settings.title": "设置",
   "settings.desc": "强 schema 校验的持久设置；敏感项只接受 credential_ref，拒绝明文秘密。",
   "settings.key": "设置项",
@@ -1069,6 +1074,60 @@ export const zh = {
   "forward.serviceCreatedToast": "服务定义已创建",
   "forward.serviceUpdatedToast": "服务定义已更新",
   "forward.serviceDeletedToast": "服务定义已删除",
+  "updates.title": "更新源与策略",
+  "updates.desc":
+    "更新默认关闭。你可以指定本地介质或 HTTPS 清单，并显式配置 Ed25519 公钥与 CA。",
+  "updates.securityBoundary":
+    "安全边界：清单原始字节先做 Ed25519 验签，再校验 schema/版本/平台；安装包下载后强制校验大小与 SHA-256；任何时候都不会静默下载或静默安装。",
+  "updates.enabled": "启用更新检查与下载",
+  "updates.enabledDesc":
+    "开启后仍只在你点击“检查更新/下载/安装”时执行，不会后台自动安装。",
+  "updates.manifestSource": "更新清单来源",
+  "updates.manifestSourceHint":
+    "本地文件路径、file:// 或 https://；禁止明文 HTTP。HTTPS 必须提供显式 CA 证书包。",
+  "updates.manifestSourcePlaceholder": "/path/update-manifest.json 或 https://…/update-manifest.json",
+  "updates.signatureSource": "签名文件来源（可选）",
+  "updates.signatureSourceHint":
+    "留空时默认读取 <清单>.sig；格式为 OpenSSL 生成的 64 字节 Ed25519 原始签名。",
+  "updates.signatureSourcePlaceholder": "默认：<manifest_source>.sig",
+  "updates.publicKey": "Ed25519 公钥文件",
+  "updates.caCert": "HTTPS CA 证书包",
+  "updates.caCertHint": "HTTPS 来源必填；只信任此 PEM 中的根证书，不内置任何根或服务器。",
+  "updates.checkOnStartup": "启动时仅检查一次更新（不自动下载/安装）",
+  "updates.check": "检查更新",
+  "updates.resultTitle": "更新结果",
+  "updates.resultDesc": "展示已验签的版本、资产、指纹与下载/安装状态。",
+  "updates.available": "发现新版本",
+  "updates.upToDate": "已是最新",
+  "updates.notChecked": "尚未检查",
+  "updates.currentVersion": "当前版本",
+  "updates.manifestVersion": "清单版本",
+  "updates.signature": "清单签名",
+  "updates.signatureVerified": "Ed25519 已通过",
+  "updates.publicKeyFingerprint": "公钥指纹",
+  "updates.asset": "匹配资产",
+  "updates.assetKind": "类型与平台",
+  "updates.assetSize": "大小",
+  "updates.assetSource": "资产来源",
+  "updates.cachedArtifact": "已校验缓存文件",
+  "updates.notesUrl": "发布说明地址",
+  "updates.checkedAt": "检查时间",
+  "updates.download": "下载并校验",
+  "updates.install": "安装更新…",
+  "updates.downloaded": "更新包已下载并通过校验",
+  "updates.installerLaunched": "安装程序已启动",
+  "updates.manualInstall": "需要手动安装",
+  "updates.confirmTitle": "确认启动更新安装程序",
+  "updates.confirmDesc":
+    "安装将替换当前应用文件；daemon 可能在安装过程中被要求关闭。",
+  "updates.confirmBackup":
+    "请先保存工作并按“备份与恢复”文档备份数据目录；安装失败时可使用保留的上一版本安装包恢复。",
+  "updates.confirmCheckbox": "我已确认目标版本并了解将运行安装程序",
+  "updates.confirmInstall": "确认运行安装程序",
+  "updates.error.sourceRequired": "启用更新前必须填写清单来源",
+  "updates.error.publicKeyRequired": "启用更新前必须填写 Ed25519 公钥文件",
+  "updates.error.caRequired": "HTTPS 来源必须填写 CA 证书包",
+  "updates.error.httpNotAllowed": "禁止使用明文 http:// 更新源，请改用 HTTPS 或本地文件",
 } as const;
 
 export type MessageKey = keyof typeof zh;
@@ -1098,6 +1157,7 @@ export const en: Record<MessageKey, string> = {
   "common.refresh": "Refresh",
   "common.retry": "Retry",
   "common.save": "Save",
+  "common.saved": "Saved",
   "common.saving": "Saving…",
   "common.cancel": "Cancel",
   "common.close": "Close",
@@ -1534,6 +1594,46 @@ export const en: Record<MessageKey, string> = {
   "credentials.available": "Available",
   "credentials.unavailable": "Unavailable",
   "credentials.secretCleared": "Secret input cleared",
+  "credentials.rotateKek": "Rotate vault KEK",
+  "credentials.rotateKekTitle": "Rotate vault KEK",
+  "credentials.rotateKekBody":
+    "Generates a new master key and rewraps every credential DEK. Secrets stay unchanged and the rotation is audited.",
+  "credentials.rotateDek": "Rotate DEK",
+  "credentials.rotateDekTitle": "Rotate credential DEK",
+  "credentials.rotateDekBody":
+    "Re-encrypts “{label}” with a new data key while keeping the credential_ref and secret unchanged.",
+  "credentials.rotateConfirm": "Confirm rotation",
+  "credentials.rotateKekSuccess": "Vault KEK rotated",
+  "credentials.rotateDekSuccess": "Credential DEK rotated",
+  "credentials.exportBundle": "Export encrypted bundle",
+  "credentials.exportTitle": "Export encrypted credential bundle",
+  "credentials.exportDesc":
+    "Encrypted with Argon2id-derived key material and XChaCha20-Poly1305; the exported file contains no plaintext secret.",
+  "credentials.exportSelectedOnly": "Export only the selected credential",
+  "credentials.exportCount": "{count} credential(s) will be exported (no plaintext)",
+  "credentials.passphrase": "Migration passphrase",
+  "credentials.passphraseConfirm": "Confirm passphrase",
+  "credentials.passphraseHint":
+    "At least 12 characters; share it through an independent trusted channel.",
+  "credentials.passphraseTooShort": "Migration passphrase must be at least 12 characters",
+  "credentials.passphraseMismatch": "The passphrases do not match",
+  "credentials.exportSuccess": "Encrypted migration bundle generated",
+  "credentials.importBundle": "Import bundle",
+  "credentials.importBundleTitle": "Import encrypted credential bundle",
+  "credentials.importBundleDesc":
+    "Preview first, then confirm import; host exports can keep or remap credential_ref values.",
+  "credentials.importBundleSubmit": "Confirm import",
+  "credentials.importBundleSuccess": "Encrypted credential bundle imported",
+  "credentials.bundleJson": "Encrypted bundle JSON",
+  "credentials.bundleJsonHint":
+    "Paste a vela.credentials.v1 file; the GUI sends only ciphertext to the daemon.",
+  "credentials.bundleInvalid": "Invalid credential bundle JSON",
+  "credentials.chooseBundleFile": "Read from file",
+  "credentials.previewBundle": "Dry-run preview",
+  "credentials.bundlePreview": "Preview passed: {count} credential(s) ready; nothing written yet.",
+  "credentials.preserveRefs": "Preserve credential_ref values",
+  "credentials.preserveRefsHint":
+    "Keep host export references usable; existing refs return a conflict. Disable to generate new refs and mappings.",
 
   "sessions.open": "Open session",
   "sessions.openTitle": "Open session",
@@ -1764,7 +1864,11 @@ export const en: Record<MessageKey, string> = {
   "audit.searchFailed": "Audit query failed",
 
   "settings.tabSettings": "Settings",
+  "settings.tabUpdates": "Software Updates",
   "settings.tabDiagnostics": "Diagnostics & Version",
+  "settings.updateTitle": "Software Updates",
+  "settings.updateDesc":
+    "Disabled by default with no built-in official server; configure a source and trusted public key explicitly before checking, downloading, and confirming an installer.",
   "settings.title": "Settings",
   "settings.desc":
     "Schema-validated persistent settings. Sensitive items accept credential_ref only and reject plaintext secrets.",
@@ -1829,6 +1933,10 @@ export const en: Record<MessageKey, string> = {
     "Number of in-memory log lines included in diagnostics.",
   "settings.desc.proxy.default_credential_ref":
     "Fallback proxy_password credential_ref when a host has no explicit proxy credential.",
+  "settings.desc.vault.dek_rotate_interval_days":
+    "Automatic credential DEK rotation interval in days; 0 disables rotation.",
+  "settings.desc.vault.kek_rotate_interval_days":
+    "Automatic vault KEK rotation interval in days; 0 disables rotation.",
   "settings.desktopTitle": "Desktop lifecycle",
   "settings.desktopDesc":
     "Daemon discovery and one-click start, managed service detection, and login autostart.",
@@ -2164,4 +2272,60 @@ export const en: Record<MessageKey, string> = {
   "forward.serviceCreatedToast": "Service created",
   "forward.serviceUpdatedToast": "Service updated",
   "forward.serviceDeletedToast": "Service deleted",
+  "updates.title": "Update Source & Policy",
+  "updates.desc":
+    "Updates are disabled by default. Choose a local medium or HTTPS manifest and supply an explicit Ed25519 public key and CA.",
+  "updates.securityBoundary":
+    "Security boundary: raw manifest bytes are verified with Ed25519 before schema/version/platform checks; downloaded artifacts require exact size and SHA-256 matches; nothing is downloaded or installed silently.",
+  "updates.enabled": "Enable update checks and downloads",
+  "updates.enabledDesc":
+    "Even when enabled, actions run only after you click Check, Download, or Install; no background install occurs.",
+  "updates.manifestSource": "Manifest source",
+  "updates.manifestSourceHint":
+    "Local path, file://, or https://. Plain HTTP is rejected; HTTPS requires an explicit CA bundle.",
+  "updates.manifestSourcePlaceholder": "/path/update-manifest.json or https://…/update-manifest.json",
+  "updates.signatureSource": "Signature source (optional)",
+  "updates.signatureSourceHint":
+    "Defaults to <manifest>.sig; expected format is a raw 64-byte Ed25519 signature generated by OpenSSL.",
+  "updates.signatureSourcePlaceholder": "Default: <manifest_source>.sig",
+  "updates.publicKey": "Ed25519 public key file",
+  "updates.caCert": "HTTPS CA bundle",
+  "updates.caCertHint":
+    "Required for HTTPS; only roots in this PEM are trusted. No roots or servers are built in.",
+  "updates.checkOnStartup": "Check once on startup (never auto-download or auto-install)",
+  "updates.check": "Check for updates",
+  "updates.resultTitle": "Update Result",
+  "updates.resultDesc":
+    "Verified version, asset, fingerprint, and download/install status.",
+  "updates.available": "Update available",
+  "updates.upToDate": "Up to date",
+  "updates.notChecked": "Not checked",
+  "updates.currentVersion": "Current version",
+  "updates.manifestVersion": "Manifest version",
+  "updates.signature": "Manifest signature",
+  "updates.signatureVerified": "Ed25519 verified",
+  "updates.publicKeyFingerprint": "Public key fingerprint",
+  "updates.asset": "Selected asset",
+  "updates.assetKind": "Kind and platform",
+  "updates.assetSize": "Size",
+  "updates.assetSource": "Asset source",
+  "updates.cachedArtifact": "Verified cached artifact",
+  "updates.notesUrl": "Release notes URL",
+  "updates.checkedAt": "Checked at",
+  "updates.download": "Download and verify",
+  "updates.install": "Install update…",
+  "updates.downloaded": "Update downloaded and verified",
+  "updates.installerLaunched": "Installer launched",
+  "updates.manualInstall": "Manual installation required",
+  "updates.confirmTitle": "Confirm update installer launch",
+  "updates.confirmDesc":
+    "Installation will replace application files and may ask you to close the daemon.",
+  "updates.confirmBackup":
+    "Save your work and back up the data directory per the backup guide; the previous installer remains cached for rollback.",
+  "updates.confirmCheckbox": "I confirm the target version and understand that an installer will run",
+  "updates.confirmInstall": "Run installer",
+  "updates.error.sourceRequired": "A manifest source is required before enabling updates",
+  "updates.error.publicKeyRequired": "An Ed25519 public key file is required before enabling updates",
+  "updates.error.caRequired": "HTTPS sources require a CA certificate bundle",
+  "updates.error.httpNotAllowed": "Plain http:// sources are rejected; use HTTPS or a local file",
 };

@@ -5,6 +5,7 @@
 
 mod bridge;
 mod daemon_control;
+mod update;
 mod window_state;
 
 use std::fs::{self, File, OpenOptions};
@@ -38,6 +39,7 @@ pub struct AppState {
     window_state: WindowStateStore,
     activation_path: PathBuf,
     tray: Mutex<Option<TrayHandles>>,
+    update_lock: tokio::sync::Mutex<()>,
     _instance_lock: Option<File>,
 }
 
@@ -344,6 +346,7 @@ fn main() {
         window_state: window_state.clone(),
         activation_path,
         tray: Mutex::new(None),
+        update_lock: tokio::sync::Mutex::new(()),
         _instance_lock: instance_lock,
     };
     let start_minimized = std::env::args_os().any(|argument| argument == "--minimized");
@@ -358,7 +361,12 @@ fn main() {
             daemon_control_status,
             daemon_start,
             autostart_get,
-            autostart_set
+            autostart_set,
+            update::update_config_get,
+            update::update_config_set,
+            update::update_check,
+            update::update_download,
+            update::update_install
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
