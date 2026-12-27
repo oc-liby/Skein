@@ -462,6 +462,50 @@ impl PeerMachine {
         )
     }
 
+    async fn accept_swap_connection(&self, connection: quinn::Connection) -> Option<DirectAttempt> {
+        let accept = tokio::time::timeout(Duration::from_secs(1), connection.accept_bi()).await;
+        if let Ok(Ok((send, recv))) = accept {
+            let addr = connection.remote_address().to_string();
+            Some(DirectAttempt {
+                half: HalfStream {
+                    reader: Box::new(recv),
+                    writer: Box::new(send),
+                },
+                connection,
+                addr,
+            })
+        } else {
+            connection.close(quinn::VarInt::from_u32(0), b"unexpected direct connection");
+            None
+        }
+    }
+
+    async fn try_accept_incoming_swap(&mut self, wait: Duration) -> Option<DirectAttempt> {
+        if self.mode != DirectMode::Auto || self.cfg.own_node_id <= self.cfg.peer.node_id {
+            return None;
+        }
+        let deadline = Instant::now() + wait;
+        loop {
+            let connection = match self.incoming_rx.try_recv() {
+                Ok(connection) => connection,
+                Err(mpsc::error::TryRecvError::Disconnected) => return None,
+                Err(mpsc::error::TryRecvError::Empty) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return None;
+                    }
+                    match tokio::time::timeout(remaining, self.incoming_rx.recv()).await {
+                        Ok(Some(connection)) => connection,
+                        _ => return None,
+                    }
+                }
+            };
+            if let Some(attempt) = self.accept_swap_connection(connection).await {
+                return Some(attempt);
+            }
+        }
+    }
+
     async fn try_direct_establish(&mut self) -> Option<DirectAttempt> {
         if self.mode == DirectMode::RelayOnly {
             return None;
@@ -675,6 +719,7 @@ impl PeerMachine {
         let mut next_upgrade_at = Instant::now() + self.cfg.runtime.direct_retry_interval;
         let (bg_tx, mut bg_rx) = mpsc::unbounded_channel::<BackgroundResult>();
         let mut bg_in_flight = false;
+        let mut bg_direct = false;
         let mut last_tick = Instant::now();
         loop {
             let event = tokio::select! {
@@ -773,22 +818,16 @@ impl PeerMachine {
                     let accept_swap = self.mode == DirectMode::Auto
                         && self.cfg.own_node_id > self.cfg.peer.node_id;
                     if accept_swap {
-                        let accept =
-                            tokio::time::timeout(Duration::from_secs(1), connection.accept_bi())
-                                .await;
-                        if let Ok(Ok((send, recv))) = accept {
-                            let addr = connection.remote_address().to_string();
-                            return LinkEnd::UpgradedDirect(DirectAttempt {
-                                half: HalfStream {
-                                    reader: Box::new(recv),
-                                    writer: Box::new(send),
-                                },
-                                connection,
-                                addr,
-                            });
+                        if let Some(attempt) = self.accept_swap_connection(connection).await {
+                            return LinkEnd::UpgradedDirect(attempt);
                         }
+                        if let Some(attempt) = self.try_accept_incoming_swap(Duration::ZERO).await {
+                            return LinkEnd::UpgradedDirect(attempt);
+                        }
+                    } else {
+                        connection
+                            .close(quinn::VarInt::from_u32(0), b"unexpected direct connection");
                     }
-                    connection.close(quinn::VarInt::from_u32(0), b"unexpected direct connection");
                 }
                 MaintainEvent::Incoming(None) => {}
                 MaintainEvent::Relay(Some(allocation)) => {
@@ -812,6 +851,27 @@ impl PeerMachine {
                 MaintainEvent::Signal(Some(LinkSignal::Closed))
                 | MaintainEvent::Signal(None)
                 | MaintainEvent::Closed => {
+                    // Make-before-break: the peer may switch to the replacement
+                    // path and close this link before we poll our in-flight
+                    // direct dial. Wait for that result instead of discarding a
+                    // freshly established connection.
+                    if bg_in_flight
+                        && bg_direct
+                        && let Ok(Some(BackgroundResult::Direct(result))) =
+                            tokio::time::timeout(self.cfg.runtime.direct_timeout, bg_rx.recv())
+                                .await
+                        && let Some(attempt) = result
+                    {
+                        return LinkEnd::UpgradedDirect(attempt);
+                    }
+                    let swap_wait = if self.renegotiate_pending {
+                        self.cfg.runtime.direct_timeout.min(Duration::from_secs(2))
+                    } else {
+                        Duration::ZERO
+                    };
+                    if let Some(attempt) = self.try_accept_incoming_swap(swap_wait).await {
+                        return LinkEnd::UpgradedDirect(attempt);
+                    }
                     return LinkEnd::Closed;
                 }
                 MaintainEvent::Tick => {
@@ -856,6 +916,7 @@ impl PeerMachine {
                             let tx = bg_tx.clone();
                             let deadline = self.cfg.runtime.direct_timeout;
                             bg_in_flight = true;
+                            bg_direct = false;
                             tokio::spawn(async move {
                                 let targets = net.usable_candidate_addrs(&candidates);
                                 let mut success = false;
@@ -892,6 +953,7 @@ impl PeerMachine {
                         let timeout = self.cfg.runtime.direct_timeout;
                         let requested = self.cfg.stop_rx.clone();
                         bg_in_flight = true;
+                        bg_direct = true;
                         tokio::spawn(async move {
                             let result = connect_direct_once(
                                 &net,
@@ -907,6 +969,7 @@ impl PeerMachine {
                 }
                 MaintainEvent::Background(Some(BackgroundResult::Probe(success))) => {
                     bg_in_flight = false;
+                    bg_direct = false;
                     if success {
                         self.direct_streak = self.direct_streak.saturating_add(1);
                         if self.direct_streak >= self.cfg.runtime.direct_upgrade_threshold
@@ -920,6 +983,7 @@ impl PeerMachine {
                             let timeout = self.cfg.runtime.direct_timeout;
                             let requested = self.cfg.stop_rx.clone();
                             bg_in_flight = true;
+                            bg_direct = true;
                             tokio::spawn(async move {
                                 let result = connect_direct_once(
                                     &net,
@@ -938,6 +1002,7 @@ impl PeerMachine {
                 }
                 MaintainEvent::Background(Some(BackgroundResult::Direct(result))) => {
                     bg_in_flight = false;
+                    bg_direct = false;
                     if let Some(attempt) = result {
                         return LinkEnd::UpgradedDirect(attempt);
                     }
@@ -945,6 +1010,7 @@ impl PeerMachine {
                 }
                 MaintainEvent::Background(None) => {
                     bg_in_flight = false;
+                    bg_direct = false;
                 }
             }
         }
