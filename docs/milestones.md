@@ -169,7 +169,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - 证书续期后新信令连接使用新证书；已建立数据面 QUIC 的内层证书轮换需重连，未实现无中断热轮换。
 - M3 当时 Windows/macOS 虚拟网卡与部署路径仅交叉编译通过；后续 Windows Wintun 打包/加载、路由冲突检查与单机网卡/IP/路由/MTU/metric/清理已于 2026-12-27 管理员验收通过（Windows 跨机 Wintun 数据面仍待实机验证）、Windows `vela-agent`/`vela-server`/daemon `--no-tun` 已原生运行；macOS 仍未实机。`node.deploy` 面向 POSIX SSH 目标（systemd/user_process/files_only），远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）。
 - M4 已在后续阶段交付端口/服务转发、`vela forward`/`vela service` 与 GUI 虚拟局域网/转发页面；M3 遗留的 M4 项不再阻塞。
-- 真实 Wi-Fi/蜂窝网络切换未在物理网卡上验证；候选地址更新与重协商由集成测试覆盖。
+- 真实 Wi-Fi/蜂窝网络切换未在物理网卡上验证；候选地址更新与重协商由 `m3_tun` 集成测试覆盖（通过运行时候选提供者测试钩子仅替换发起侧候选，对端保持宿主接口枚举基线，不依赖修改真实网卡）。
 
 ## M4：P2P 服务级/端口转发（已交付）
 
