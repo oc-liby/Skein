@@ -148,12 +148,12 @@
 | 节点主动出站连接中继 | 已实现并验证 | `relay_client` 主动连接；节点无需入站端口；测试 `m3_runtime.rs` | 仍需出站网络可达 |
 | 端到端加密，中继不可见明文 | 已实现并验证 | `vela-node-e2e/1` 内层 TLS 1.3 mTLS，证书绑定 `node_id`；测试断言中继抓包不含明文 | 密钥/证书轮换需重连，未实现无中断数据面热轮换 |
 | 节点身份证书/密钥/mTLS，非简单共享令牌 | 已实现并验证 | Ed25519 节点身份、Node CA/Admin CA 分离、CSR/PoP、证书签发/续期/吊销；匿名注册后认证 RPC 强制 mTLS；`cert ca-cutover` 自动双信任、节点 ACK 门禁、提升/清理及 TLS 热加载（`coordination.rs`、`ca_cutover.rs`、`admin.rs`、`runtime.rs`）；服务器 2 项 CA 切换测试与 agent 双信任重连测试通过 | 多实例不共享数据目录时需分发同一 rollover CA 文件并预生产演练 |
-| 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现并验证（有限范围） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享实现；`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` | 外部 Redis/etcd 适配器未实现；跨主机共享 SQLite 仅限同机/共享卷，未在高延迟多区域验证 |
+| 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现（真实外部实例待验证） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享/内存/Redis/etcd 实现；`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods`；Redis/etcd 由 `vela-server` 单测与进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、认证、熔断与 `fail`/`memory` 回退 | 跨主机共享 SQLite 仅限同机/共享卷；Redis/etcd 尚未连接真实实例（本机/WSL 无对应服务，Docker/K8s 未实机），未在高延迟多区域验证 |
 | 每节点/每租户带宽、并发、时长、流量配额 | 已实现并验证 | 带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、租户维度；测试 `m3_limits.rs`、`m5_operations.rs` | 租户配额边界需按部署配置；无跨主机外部状态时仅局部一致 |
 | 限流、防滥用、黑白名单、异常连接检测 | 已实现并验证 | 连接速率限制、认证失败封禁、allow/deny 名单、待配对会话上限、异常拒绝指标；测试 `m3_limits.rs` | 无 GeoIP/威胁情报；异常检测基于速率/失败/配额 |
 | 完整可观测性：指标、日志、追踪、审计 | 已实现并验证（除实机外部栈） | Prometheus `/metrics`（延迟直方图/错误/配额/路径）、`/livez`/`/readyz`/`/status`、JSON/文本日志、OTLP/HTTP JSON 追踪（默认关闭、采样、脱敏）、审计与配置热加载记录；测试 `m5_operations.rs` | Docker/K8s 实际拉起未验证；OTLP 本机测试通过 mock collector，未验证真实后端 |
 | 配置热加载、健康检查、灰度、优雅下线 | 已实现并验证 | 文件哈希+SIGHUP+mTLS admin `reload`；先绑新监听再停旧；`/readyz` 503 排水；`server.draining` 迁移；`rollout set-canary`；`drain`/`resume`；证书/票据轮换；测试 `m5_operations.rs` | 生产真实负载均衡/K8s 长时间稳定性未验证 |
-| 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；Compose/K8s 多副本清单；M5 测试 | 跨主机外部共享状态未实现；K8s 未实机 |
+| 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；`WeakState` 支持 Redis/etcd 外部共享弱状态与不可用回退；Compose/K8s 多副本清单与 `--profile shared-state` 示例；M5 与适配器单测 | 真实 Redis/etcd 与 K8s 未实机；跨主机持久状态（`server.db`）仍需共享数据层方案 |
 | 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/vela-server` 独立 bin、`vela-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
 | 协议版本化/能力协商/QUIC 优先 TCP 回退/连接恢复/地址重协商/断线重连/优雅关闭/幂等/异步 operation/统一错误/事件流 | 已实现并验证 | Agent/Server `[1,1]` 版本/能力协商，QUIC 优先 + TCP/TLS 回退，QUIC 同端口 UDP mux，心跳/重连/故障端点，优雅排水，幂等分配/操作状态与统一错误；测试 `m3_*`/`m5_*` | QUIC 连接迁移（Wi-Fi/蜂窝切换）未在物理网卡验证 |
 
@@ -212,9 +212,10 @@
 11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`vela.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`vela-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
 12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待所有已注册未吊销节点（含离线节点）ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；离线未确认节点阻塞自动推进并保留旧 CA，直到上线确认、吊销或人工强制；管理面 TLS 支持热替换。`m5_operations` 3 项（自动提升/清理、双信任回滚、离线节点门禁）、`ca_cutover` 外部 CA 包单测及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
 13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
+14. **外部共享状态适配器（Redis/etcd）**：`SharedStateConfig` 扩展 `url`/`key_prefix`/`username`/`password_file`/`ca_file`/连接与请求超时/`on_unavailable`；新增 Redis RESP2 与 etcd v3 HTTP/JSON 最小客户端，复用 `WeakState` 语义共享实例目录、节点在场、待配对中继与中继负载；`on_unavailable=fail` 返回 `unavailable` + `details.reason=shared_state_unavailable` 并熔断，`memory` 降级到实例内存并在 2 秒后重试外部后端；新增 `/metrics` 共享状态指标与 `/status.shared_state`，配置变更按重启项处理。`vela-server` 7 项定向单测以进程内假服务覆盖共享读写、TTL/prune、AUTH/Basic 认证、熔断与回退；真实 Redis/etcd 实例、Docker/K8s 未实机验证。
 
 仍未补齐或明确受限：
 
-- **外部共享状态适配器**：多实例共享基于共享 SQLite；Redis/etcd 等跨主机适配器未实现。
+- **外部共享状态适配器实机验证**：Redis/etcd 适配器与 `fail`/`memory` 回退已由进程内假服务覆盖；真实 Redis/etcd、TLS 认证链路、多区域网络延迟与 Docker/K8s 实机尚未验证。
 - **Docker/K8s 实机验证、macOS 原生桌面/TUN/服务、Windows 真实 Wintun 跨机数据面/转发、Authenticode 签名、`cargo audit` 本机扫描**：资产/配置/CI 已交付；Windows 原生已完成项（含 2026-12-27 管理员验收的单机 Wintun、WinSW 与 MSI `perMachine`）见 `docs/operations/windows-acceptance.md`；跨机 Wintun 转发、Authenticode、macOS、Docker/K8s 与本机 `cargo audit` 等仍保持未验证，不能声称已全部实机通过。
 - **更新器实机验收**：签名清单、验证器、可选 GUI 下载/确认安装 UI 已交付，默认关闭且不内置官方服务器；真实 HTTPS 证书链、各平台安装器执行与 OS 级回滚尚未在目标平台实机验收。

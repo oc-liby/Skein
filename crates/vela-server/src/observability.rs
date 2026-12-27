@@ -24,6 +24,7 @@ struct RenderMeta {
     role: String,
     instance_id: String,
     per_node_labels: bool,
+    shared_state_backend: String,
 }
 
 struct ListenerSlot {
@@ -224,6 +225,7 @@ fn render_meta(config: &ServerConfig, instance_id: &str) -> RenderMeta {
         .to_owned(),
         instance_id: instance_id.to_owned(),
         per_node_labels: config.observability.metrics_per_node_labels,
+        shared_state_backend: config.shared_state.backend.clone(),
     }
 }
 
@@ -345,6 +347,12 @@ fn status_json(metrics: &ServerMetrics, meta: &Arc<RwLock<RenderMeta>>) -> Strin
         "uptime_seconds": metrics.started_at.elapsed().as_secs(),
         "online_nodes": metrics.online_nodes.load(Ordering::Relaxed),
         "active_relay_sessions": metrics.relay_active_sessions.load(Ordering::Relaxed),
+        "shared_state": {
+            "backend": guard.shared_state_backend,
+            "up": metrics.shared_state_up.load(Ordering::Relaxed),
+            "degraded": metrics.shared_state_degraded.load(Ordering::Relaxed),
+            "errors_total": metrics.shared_state_errors.load(Ordering::Relaxed),
+        },
     })
     .to_string()
 }

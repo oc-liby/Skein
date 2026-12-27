@@ -28,6 +28,7 @@ use vela_types::{
 };
 
 use crate::config::{RemoteRelayConfig, ServerConfig};
+use crate::metrics::ServerMetrics;
 use crate::store::ServerStore;
 
 const STALE_INSTANCE_LIMIT: usize = 256;
@@ -52,7 +53,7 @@ pub struct InstanceRecord {
     pub last_heartbeat: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresenceRecord {
     pub node_id: NodeId,
     pub network_id: NetworkId,
@@ -61,7 +62,7 @@ pub struct PresenceRecord {
     pub last_seen: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingRelayRecord {
     pub claims: RelayTicketClaims,
     pub ticket: String,
@@ -81,6 +82,18 @@ pub struct RelayLoadRecord {
     pub active_sessions: u32,
     pub status: String,
     pub last_heartbeat: DateTime<Utc>,
+}
+
+/// Runtime status reported by a weak-state backend for health and metrics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeakStateStatus {
+    pub backend: String,
+    /// One of `external`, `memory_fallback`, `sqlite`, or `memory`.
+    pub mode: String,
+    pub healthy: bool,
+    pub degraded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 /// Pluggable weak-state contract shared by coordination and relay runtimes.
@@ -121,13 +134,27 @@ pub trait WeakState: Send + Sync {
     ) -> VelaResult<Vec<RelayLoadRecord>>;
 
     fn prune(&self, now: DateTime<Utc>, presence_ttl: Duration) -> VelaResult<()>;
+
+    fn status(&self) -> WeakStateStatus {
+        WeakStateStatus {
+            backend: "unknown".to_owned(),
+            mode: "unknown".to_owned(),
+            healthy: true,
+            degraded: false,
+            last_error: None,
+        }
+    }
 }
 
-pub fn open_weak_state(config: &ServerConfig, store: Arc<ServerStore>) -> Arc<dyn WeakState> {
-    if config.shared_state.backend == "memory" {
-        Arc::new(MemoryWeakState::default())
-    } else {
-        Arc::new(SqliteWeakState { store })
+pub fn open_weak_state(
+    config: &ServerConfig,
+    store: Arc<ServerStore>,
+    metrics: Arc<ServerMetrics>,
+) -> VelaResult<Arc<dyn WeakState>> {
+    match config.shared_state.backend.as_str() {
+        "memory" => Ok(Arc::new(MemoryWeakState::default())),
+        "redis" | "etcd" => crate::shared_state::open_external_weak_state(config, metrics),
+        _ => Ok(Arc::new(SqliteWeakState { store })),
     }
 }
 
@@ -136,6 +163,16 @@ pub struct SqliteWeakState {
 }
 
 impl WeakState for SqliteWeakState {
+    fn status(&self) -> WeakStateStatus {
+        WeakStateStatus {
+            backend: "sqlite".to_owned(),
+            mode: "sqlite".to_owned(),
+            healthy: true,
+            degraded: false,
+            last_error: None,
+        }
+    }
+
     fn upsert_instance(&self, record: &InstanceRecord) -> VelaResult<()> {
         let connection = self.store.lock()?;
         connection
@@ -616,6 +653,16 @@ impl MemoryWeakState {
 }
 
 impl WeakState for MemoryWeakState {
+    fn status(&self) -> WeakStateStatus {
+        WeakStateStatus {
+            backend: "memory".to_owned(),
+            mode: "memory".to_owned(),
+            healthy: true,
+            degraded: false,
+            last_error: None,
+        }
+    }
+
     fn upsert_instance(&self, record: &InstanceRecord) -> VelaResult<()> {
         self.lock()?
             .instances

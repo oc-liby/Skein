@@ -70,6 +70,9 @@ pub struct ServerMetrics {
     pub address_updates_total: AtomicU64,
     pub goodbye_total: AtomicU64,
     pub trace_dropped_spans: AtomicU64,
+    pub shared_state_up: AtomicBool,
+    pub shared_state_degraded: AtomicBool,
+    pub shared_state_errors: AtomicU64,
     pub started_at: Instant,
     pub bytes_by_node: Mutex<BTreeMap<NodeId, u64>>,
     methods: Mutex<BTreeMap<String, MethodStats>>,
@@ -110,6 +113,9 @@ impl Default for ServerMetrics {
             address_updates_total: AtomicU64::new(0),
             goodbye_total: AtomicU64::new(0),
             trace_dropped_spans: AtomicU64::new(0),
+            shared_state_up: AtomicBool::new(true),
+            shared_state_degraded: AtomicBool::new(false),
+            shared_state_errors: AtomicU64::new(0),
             started_at: Instant::now(),
             bytes_by_node: Mutex::new(BTreeMap::new()),
             methods: Mutex::new(BTreeMap::new()),
@@ -400,6 +406,33 @@ pub fn render_prometheus(metrics: &ServerMetrics, context: &RenderContext<'_>) -
         &region,
         &role,
         metrics.config_reloads_failed.load(Ordering::Relaxed),
+    );
+    push_metric(
+        &mut output,
+        "vela_server_shared_state_up",
+        "gauge",
+        "Whether the configured weak-state backend is currently reachable.",
+        &region,
+        &role,
+        u64::from(metrics.shared_state_up.load(Ordering::Relaxed)),
+    );
+    push_metric(
+        &mut output,
+        "vela_server_shared_state_degraded",
+        "gauge",
+        "Whether the instance is serving weak state from memory fallback.",
+        &region,
+        &role,
+        u64::from(metrics.shared_state_degraded.load(Ordering::Relaxed)),
+    );
+    push_metric(
+        &mut output,
+        "vela_server_shared_state_errors_total",
+        "counter",
+        "Weak-state backend operation failures.",
+        &region,
+        &role,
+        metrics.shared_state_errors.load(Ordering::Relaxed),
     );
 
     output.push_str(

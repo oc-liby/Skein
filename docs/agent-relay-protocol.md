@@ -1,6 +1,6 @@
 # 节点 Agent、协调服务器与中继服务器协议设计
 
-> 状态说明（M3 + M5 已实现）：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态（M3）之上，M5 已落地共享弱状态抽象（SQLite 共享/内存）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标补齐、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `vela-network`、`vela-agent`、`vela-server`、`vela-daemon`，运维细节见 `deployment.md`。外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
+> 状态说明（M3 + M5 已实现）：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态（M3）之上，M5 已落地共享弱状态抽象（SQLite 共享/内存/Redis/etcd）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标补齐、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `vela-network`、`vela-agent`、`vela-server`、`vela-daemon`，运维细节见 `deployment.md`。Redis/etcd 适配器已由进程内假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
 
 ## 1. 角色分离
 
@@ -32,7 +32,7 @@
 
 后续（非 M5 已验证范围）：
 
-- 通过实现 `WeakState` 适配外部共享存储（Redis/Postgres 等）支持跨主机高并发；当前 SQLite 后端适用于单机多实例或支持 POSIX 锁的同区域共享卷；
+- 通过 `WeakState` 的 Redis/etcd 适配器支持跨主机共享弱状态；Redis 以 `{key_prefix}{instances|presence|pending_relays|relay_load}` Hash 保存 JSON 记录，etcd 以 `{key_prefix}{collection}/{id}` 保存并经 v3 HTTP JSON gateway 读写；SQLite 后端仍适用于单机多实例或支持 POSIX 锁的同区域共享卷；
 - 由 DNS/全局负载均衡在协调端点间做地理路由；节点侧的候选端点故障切换与重连已实现。
 
 ### 1.2 中继服务器（Relay）
@@ -239,7 +239,7 @@ Node                                     Coordinator
 | 健康检查 | 已实现：`/livez` 200；`/readyz` 就绪 200、排水/未就绪 503；`/status` JSON 摘要 |
 | 灰度升级 | 已实现（M5）：canary 准入（确定性哈希 + 消费令牌前拒绝并返回稳定端点列表）；`rollout set-canary` 共享运行期覆盖（0 = 回滚/停止灰度）；配合排水与编排器滚动；未实现自动指标评估/promote |
 | 优雅下线 | 已实现：排水拒绝新 register/hello/relay.allocate 并返回替代端点，广播 `server.draining` 触发节点迁移；已有信令/心跳/续期/中继会话继续，等待活跃中继会话至 `drain_timeout_s` 后强制关闭；`resume` 恢复；`SIGTERM`/K8s `preStop` 触发 |
-| 多区域/多实例 | 已实现（M5）：`WeakState` 抽象（SQLite 共享/内存）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；外部共享状态适配器未实现；Docker/K8s 未在本环境实机验证 |
+| 多区域/多实例 | 已实现（M5 + 外部适配器）：`WeakState` 抽象（SQLite 共享/内存/Redis/etcd）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；Redis/etcd 适配器经假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证 |
 | 证书与密钥轮换 | 已实现：`cert rotate --kind server|admin-server|ticket|ca` 与 `cert ca-cutover begin/status/promote/complete/rollback`；CA 双信任下发给节点、心跳触发自动续期、在线节点 ACK 门禁、自动提升/清理与协调/中继/管理面 TLS 热加载；单实例 + 真实 agent 端到端测试通过 |
 | 发布与兼容 | 协议版本区间 `[1,1]` 与能力协商已实现；兼容性错误返回 `protocol_unsupported`；滚动升级由排水 + 多端点故障切换 + 灰度准入支持；部署资产见 `deploy/` 与 `docs/deployment.md` |
 
@@ -257,7 +257,7 @@ Node                                     Coordinator
 - `limits`：`per_node_bandwidth_bps`、`per_node_max_sessions`、`per_node_max_session_duration_s`、`per_node_max_monthly_bytes`、`max_connections_per_ip_per_minute`、`idle_timeout_s`、`per_node_max_pending_sessions`、`allowlist`、`denylist`。
 - `observability`：`metrics_listen`、`health_listen`、`log_format`（`json`/`text`）、`trace_sample_ratio`、`audit_enabled`、`otlp_endpoint?`、`otlp_timeout_ms`、`otlp_service_name?`、`otlp_ca_file?`、`metrics_per_node_labels`。
 - `rollout`：`drain_timeout_s`（1–3600）、`min_protocol_version`、`max_protocol_version`、`admin_listen`、`hot_reload`、`cert_ttl_s`、`relay_ticket_ttl_s`、`node_offline_timeout_s`、`instance_id?`、`advertise_coordination_url?`、`canary`、`canary_traffic_percent`。
-- `shared_state`：`backend`（`sqlite`/`memory`）、`instance_heartbeat_s`、`instance_ttl_s`（至少为心跳 2 倍）。
+- `shared_state`：`backend`（`sqlite`/`memory`/`redis`/`etcd`）、`url`、`key_prefix`、`username`、`password_file`、`ca_file`、`connect_timeout_ms`、`request_timeout_ms`、`on_unavailable`（`fail`/`memory`）、`instance_heartbeat_s`、`instance_ttl_s`（至少为心跳 2 倍）。
 
 `vela-server init --data-dir <dir> [--config-out <file>] [--public-host <host>] ...` 生成：
 
@@ -343,4 +343,4 @@ M5 故障切换行为：
 | M2（阶段二/三/四已交付） | 凭据保险库、SSH/PTY/exec/SFTP、代理/跳板、导入导出、GUI；`network_node_id` 经 M3 解析为虚拟 IP |
 | M3（核心已交付，本文件 §9–§10 为实现的单实例协议） | 节点密钥/注册/证书、协调信令、QUIC 打洞、直连↔中继切换、端到端加密、Linux TUN 实测与 Wintun/utun 代码路径、实时状态/事件、CLI 部署入口 |
 | M4（已实现） | `service`/`forward` CRUD、目标策略、TCP/UDP 本机回环转发、状态机与自动恢复、实时状态/流量事件、CLI 与 GUI 页面；复用 M3 数据面与路径，不扩展节点间打洞/中继协议 |
-| M5（已交付，含未验证项） | 多实例/弱状态共享、区域中继调度、节点故障切换、月周期配额、热加载（含监听/TLS 热切）、排水/灰度/证书轮换、Prometheus/OTLP、Docker/Compose/systemd/K8s 资产、演练脚本与三平台 CI/供应链基线；外部共享状态适配器、Docker/K8s 实机与本机 `cargo audit` 待补验 |
+| M5（已交付，含未验证项） | 多实例/弱状态共享（SQLite/内存/Redis/etcd）、区域中继调度、节点故障切换、月周期配额、热加载（含监听/TLS 热切）、排水/灰度/证书轮换、Prometheus/OTLP、Docker/Compose/systemd/K8s 资产、演练脚本与三平台 CI/供应链基线；真实 Redis/etcd、Docker/K8s 实机与本机 `cargo audit` 待补验 |

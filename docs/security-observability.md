@@ -31,7 +31,7 @@
 | 并发覆盖配置 | 数据丢失 | 所有主机/分组带 `revision` 乐观锁；冲突返回当前版本 | 保持 |
 | 供应商/参考项目许可证污染 | 法律风险 | 仅借鉴设计，不复制 GPL/AGPL 源码；全部 Rust 原创实现；生成 `THIRD_PARTY_LICENSES.md` 与 CycloneDX 1.5 `sbom.cdx.json` 并纳入 CI 一致性检查 | 发布签名依赖发布者证书/密钥（脚本与 CI 占位已交付） |
 | 中继窃听/篡改 | 会话泄露 | 已实现并测试：外层 mTLS + 节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）；中继只转发密文，集成测试抓取中继可见字节断言不含明文；中继校验节点证书、吊销与票据 | 加强审计/多区域（M5） |
-| 中继滥用/放大 | 带宽消耗/被当作代理跳板 | 短期票据、节点主动出站、每节点带宽/并发/时长/UTC 月字节配额、每节点待配对上限、连接限流、allow/deny、认证失败封禁；中继不解析载荷；M5 在共享 SQLite 中按月共享用量并在会话中定期 flush/同步 | 外部共享状态适配器与全局异常检测（后续） |
+| 中继滥用/放大 | 带宽消耗/被当作代理跳板 | 短期票据、节点主动出站、每节点带宽/并发/时长/UTC 月字节配额、每节点待配对上限、连接限流、allow/deny、认证失败封禁；中继不解析载荷；M5 在共享 SQLite 中按月共享用量并在会话中定期 flush/同步；弱状态另支持 Redis/etcd（`password_file` 读凭据、支持 `rediss`/`https` + `ca_file`） | 全局异常检测（后续）；真实 Redis/etcd 与跨区域部署未实机验证 |
 | 恶意注册令牌爆破 | 未授权节点入网 | 一次性短期令牌、SHA-256 哈希存储、原子消费、恒定时间比较、统一错误、每 IP 连接限流与认证失败封禁、审计；令牌不进入数据面；灰度/排水拒绝发生在消费令牌前 | 分布式限流/告警（后续） |
 | 节点私钥/证书泄露或滥用 | 节点身份被冒用 | Ed25519 私钥 0600/目录 0700、原子写；Node CA 与 Admin CA 分离（节点证书无法访问 Admin 面）；每次 RPC 与中继连接复查吊销；`node.revoked` 事件；M5 支持 `cert rotate` 与票据双公钥过渡 | OS Keychain/TPM 保护（后续） |
 | 管理面越权 | 任意建节点/吊销/分配 VIP/热加载/灰度/排水 | Admin 监听使用独立 Admin CA 的 mTLS 客户端证书；管理操作只在自部署服务器显式配置的端口开放；daemon/CLI 不内置官方管理端点；M5 新增 reload/drain/resume/rollout/instances/relays 均经同一 mTLS Admin 面并写审计；暂不支持按管理员角色细分权限 | 最小权限/RBAC 与审计告警增强（后续） |
@@ -148,6 +148,7 @@
   - 协调：`vela_coordination_online_nodes`、`registrations_total`、`registration_failures_total`、`auth_failures_total`、`cert_renewals_total`、`relay_allocations_total`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`、`requests_total{method}`、`request_duration_seconds{method}`（直方图）、`rpc_errors_total{method,code}`；
   - 中继：`vela_relay_active_sessions`、`pending_sessions`、`capacity_sessions`、`sessions_total`、`bytes_forwarded_total`、`session_bytes_total`、`quota_rejections_total`、`rate_limit_rejections_total`、`rejections_total{reason}`、`session_duration_seconds`（直方图）；可选 `vela_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 才输出，默认关闭）；
   - 实例：`vela_server_build_info{region,role,instance_id,version}`、`uptime_seconds`、`draining`、`ready`、`config_generation`、`config_reloads_total`、`config_reload_failures_total`、`canary_traffic_percent`、`trace_dropped_spans_total`。
+  - 弱状态：`vela_server_shared_state_up`、`vela_server_shared_state_degraded`、`vela_server_shared_state_errors_total`；`/status` 新增 `shared_state: {backend, up, degraded, errors_total}`。外部后端凭据只从 `shared_state.password_file` 读取，不进入日志、状态或指标；键内容（含短期中继票据）不导出到指标标签。
   - `health_listen`（默认 `127.0.0.1:8080`）提供 `/livez`、`/readyz`（排水或未就绪返回 503）与 `/status`（JSON 实例状态）；`metrics_listen` 也提供 `/status`。
   - 协调/中继结构化日志记录 `instance_id`、region、错误码、节点/会话 ID、字节数与耗时，不记录载荷、令牌或私钥。
 - **指标埋点位置**：IPC 连接数、事件 seq、运行中操作数已通过 health 暴露；daemon 自身仍无 `/metrics`（由服务器端提供 Prometheus，daemon 指标在后续接入）。
@@ -170,6 +171,7 @@
 - 追踪属性不包含命令内容、终端输出、文件路径（如用户要求）或秘密。
 - OTLP 导出默认关闭；启用后仅向用户显式配置的 collector 发送结构化 span（`POST <endpoint>/v1/traces`），不发送载荷/令牌/票据/私钥；属性值含 PEM、`vela_enroll_`、`password=`、`token=` 时替换为 `[redacted]`。
 - 服务器指标/健康端口默认绑定 `127.0.0.1` 或内网管理地址，由部署者显式配置暴露范围。
+- 外部共享状态后端（Redis/etcd）不得在 `shared_state.url` 中内嵌凭据；密码文件与 CA 文件路径由配置显式指定，启动时读取，不记录密码哈希或内容；`rediss://`/`https://` 必须配置 `ca_file`。多套集群共用同一存储时必须使用独立 `shared_state.key_prefix`，避免读取/覆盖其他集群的在线状态与待配对中继票据。
 - 中继转发路径不记录载荷内容；`vela-server` 的 `test-support` 观察钩子只用于测试断言密文，不进入发布构建。协调/中继日志不记录注册令牌、中继票据、节点私钥或端到端明文。
 
 ## 7. 安全发布检查清单

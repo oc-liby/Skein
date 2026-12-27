@@ -459,7 +459,9 @@ fn is_restart_required_field(path: &str) -> bool {
         || path == "relay"
         || path == "rollout.admin_listen"
         || path == "rollout.instance_id"
-        || path == "shared_state.backend"
+        || (path.starts_with("shared_state.")
+            && !path.ends_with("instance_heartbeat_s")
+            && !path.ends_with("instance_ttl_s"))
         || path == "observability.log_format"
 }
 
@@ -490,7 +492,10 @@ fn merge_hot_fields(old: &ServerConfig, new: &ServerConfig) -> ServerConfig {
     }
     merged.rollout.admin_listen = old.rollout.admin_listen.clone();
     merged.rollout.instance_id = old.rollout.instance_id.clone();
-    merged.shared_state.backend = old.shared_state.backend.clone();
+    let mut merged_shared = old.shared_state.clone();
+    merged_shared.instance_heartbeat_s = new.shared_state.instance_heartbeat_s;
+    merged_shared.instance_ttl_s = new.shared_state.instance_ttl_s;
+    merged.shared_state = merged_shared;
     merged
 }
 
@@ -594,7 +599,7 @@ impl ServerRuntime {
         let config = Arc::new(config);
         let store = Arc::new(ServerStore::open(&paths.database)?);
         let metrics = Arc::new(ServerMetrics::default());
-        let weak = open_weak_state(&config, Arc::clone(&store));
+        let weak = open_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics))?;
         let trace = TraceRecorder::start(
             &config.observability,
             &config.region,

@@ -28,7 +28,7 @@
 - `limits`（带宽、并发、会话时长、月度字节、连接速率、待配对会话、黑白名单）；
 - `observability`（metrics/health 监听、日志格式、采样率、OTLP、是否输出按节点标签）；
 - `rollout`（排水超时、协议范围、admin 监听、热加载开关、证书/票据 TTL、`instance_id`、`advertise_coordination_url`、`canary`、`canary_traffic_percent`）；
-- `shared_state`（`backend`: `sqlite`（默认）或 `memory`，实例心跳间隔与 TTL）。
+- `shared_state`（`backend`: `sqlite`（默认）/ `memory` / `redis` / `etcd`，外部端点、`key_prefix`、`username`/`password_file`、`ca_file`、连接/请求超时、`on_unavailable`、实例心跳间隔与 TTL）。
 
 完整示例：`vela-server example-config` 或 `vela/deploy/k8s/configmap.yaml`。
 
@@ -110,7 +110,14 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 
 ### 4.1 弱状态后端
 
-协调与中继通过 `WeakState` 抽象共享弱状态，默认 `shared_state.backend = "sqlite"`，使用与节点注册/VIP 分配相同的 SQLite 数据库（WAL + busy timeout）：
+协调与中继通过 `WeakState` 抽象共享弱状态，支持以下后端：
+
+- `sqlite`（默认）：使用与节点注册/VIP 分配相同的 SQLite 数据库（WAL + busy timeout），适合单机多实例或同区域共享卷；
+- `memory`：仅单实例/测试使用，进程退出即丢失；
+- `redis`：使用 `redis://` 或 `rediss://` 端点，把四类弱状态写入 `{key_prefix}instances`、`{key_prefix}presence`、`{key_prefix}pending_relays`、`{key_prefix}relay_load` 四个 Hash（字段为记录 ID，值为 JSON）；
+- `etcd`：使用 etcd v3 HTTP/JSON gateway（`http://` 或 `https://`，默认端口 2379），键为 `{key_prefix}{collection}/{id}`，列表走前缀 range。
+
+弱状态包含：
 
 - `server_instances`：实例注册、角色、region、canary、负载与心跳；
 - `node_presence`：节点在线状态与 TTL（节点 migrates 后由新实例覆盖）；
@@ -119,12 +126,29 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 - `node_usage_periods`：按 UTC 自然月分桶的节点流量配额；
 - `server_meta`：运行期灰度覆盖（`rollout:<instance_id>`）。
 
-票据本身是短期 Ed25519 自验证令牌，不依赖协调实例内存；节点可连接任意健康协调实例并通过 `peer.sync` 恢复状态。`shared_state.backend = "memory"` 仅用于单实例/测试。
+票据本身是短期 Ed25519 自验证令牌，不依赖协调实例内存；节点可连接任意健康协调实例并通过 `peer.sync` 恢复状态。外部后端存储的是与 SQLite 相同的在线状态、待配对中继与实例目录；节点注册、VIP、令牌哈希、月度用量与审计仍在各实例共享的 `server.db` 中。跨主机部署时，多实例仍需共享相同的 CA/票据密钥与节点持久状态（或通过共享卷/集中式数据库方案），不能只共享弱状态。
+
+**外部后端配置与凭据**：
+
+- `shared_state.url` 必填，必须显式带 scheme，且不得在 URL 中内嵌 `user:pass@`；账号写入 `shared_state.username`，密码只从 `shared_state.password_file` 读取（启动时读取，不写入日志/状态/指标）。
+- `rediss://` 与 `https://` 必须配置 `shared_state.ca_file`（PEM 证书包），使用 TLS 1.2/1.3。
+- `shared_state.key_prefix` 默认 `vela/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。
+- `shared_state.connect_timeout_ms` 与 `shared_state.request_timeout_ms` 限制每次连接/操作耗时；每个外部适配器使用独立工作线程与有界通道，不会在异步运行时内死锁阻塞。
+- API 采用自实现的最小协议客户端（Redis RESP2 的 `AUTH/SELECT/PING/HGET/HSET/HDEL/HGETALL`；etcd `/v3/kv/put|range|deleterange`），没有引入额外 Redis/etcd 依赖。
+
+**不可用语义与回退**：
+
+- `on_unavailable = "fail"`（默认）：启动时外部后端不可达则 `vela-server run` 以 `unavailable` 失败退出；运行中失联时相关弱状态读写返回 `unavailable`，`details.reason = "shared_state_unavailable"`、`details.backend = "redis|etcd"`、`details.degraded = false`，并进入 2 秒熔断退避（避免每次请求都等待超时）。不静默切换本地内存，避免多实例状态分裂。
+- `on_unavailable = "memory"`：启动时不可达仍可启动，降级到实例本地内存存储并在 2 秒后重试外部后端；运行中失联同样降级。降级期间 `/metrics` 的 `vela_server_shared_state_degraded` 为 1、`vela_server_shared_state_up` 为 0、`vela_server_shared_state_errors_total` 递增，`/status` 的 `shared_state` 显示 `degraded: true` 与后端名；外部恢复后自动切回，但降级期间写入本地内存的弱状态不会迁移到外部后端（跨实例一致性在降级窗口内暂停，适用于 presence/relay_load/pending_relays 这类可重建弱状态）。
+- 每次外部操作失败都计入 `vela_server_shared_state_errors_total`；`/metrics` 与 `/status` 不暴露密码、URL 凭据或记录内容。
+
+示例配置见 `deploy/examples/shared-state-redis.coordination.json`、`deploy/examples/shared-state-etcd.coordination.json`；Compose 可用 `--profile shared-state` 启动本地 Redis（`127.0.0.1:16379`）或 etcd（`127.0.0.1:12379`）。
 
 **部署边界（重要）**：
 
 - 单机多实例或共享卷（NFS/CephFS 等支持 POSIX 锁的 RWX 卷）可直接共享同一 SQLite 文件（同区域小规模）。
-- 跨主机/跨区域大规模生产需要把 `WeakState` 替换为外部共享存储适配器（接口已抽象）；当前仓库**未实现** Redis/etcd 等外部适配器，跨主机共享 SQLite 不在已验证范围内。此时仍可通过每区域静态 `relays` 目录与节点多端点故障切换获得可用性，但节点在线状态与配额在所有实例间不共享。
+- 跨主机/跨区域使用 Redis/etcd 共享弱状态；但仍建议各区域实例共享同一套持久状态（`server.db` 或统一的数据目录方案），否则 node 注册/VIP/月度配额仍不跨实例一致。当前 SQLite 持久状态未做远程化，跨主机大面积部署仍需评估数据层方案。
+- 验证范围：Redis/etcd 适配器已用进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、AUTH/Basic 认证、熔断、`fail`/`memory` 两种不可用策略；**尚未连接真实 Redis/etcd 实例验证**（本机与 WSL 未安装对应服务），Compose 的 `shared-state` profile 也未实机拉起。
 
 ### 4.2 区域感知中继调度
 
@@ -221,7 +245,7 @@ kubectl apply -k deploy/k8s
 配置项及生效方式：
 
 - **可热更**：`limits.*`、`observability.*`（除 `log_format`）、`rollout.canary*` / `drain_timeout_s` / `cert_ttl_s` / `relay_ticket_ttl_s` / `node_offline_timeout_s` / `hot_reload`、`relays.*`、`relay.max_sessions` / `weight` / `priority` / `region` / `advertise_url`、`coordination.listen`、`relay.listen`、`shared_state.instance_heartbeat_s` / `instance_ttl_s`，以及磁盘上的证书/私钥/CA/票据密钥文件（重新读取并热切换）。
-- **需重启**：`role`、`data_dir`、`network.*`、`rollout.admin_listen`、`rollout.instance_id`、`shared_state.backend`、`observability.log_format`。这些字段变化会被报告在 `restart_required` 中，运行时保留旧值，其余可热更字段仍会生效。
+- **需重启**：`role`、`data_dir`、`network.*`、`rollout.admin_listen`、`rollout.instance_id`、`shared_state.backend` / `url` / `key_prefix` / `username` / `password_file` / `ca_file` / `connect_timeout_ms` / `request_timeout_ms` / `on_unavailable`、`observability.log_format`。这些字段变化会被报告在 `restart_required` 中，运行时保留旧值，其余可热更字段仍会生效。外部后端密码/CA 文件内容变更同样需重启（启动时读取）。
 
 触发方式：
 
@@ -368,7 +392,7 @@ deploy/scripts/load-test.sh   > /tmp/vela-load.json
 
 ## 13. 已知限制与未验证项
 
-- **跨主机多区域共享弱状态**：`WeakState` 抽象与 SQLite 共享实现已交付；未实现 Redis/etcd 等外部后端。跨区域部署需评估共享 SQLite 的延迟/锁限制或实现外部适配器。
+- **跨主机多区域共享弱状态**：`WeakState` 已支持 SQLite、内存、Redis、etcd；SQLite 与 Redis/etcd 适配器均通过单测/假服务验证，真实 Redis/etcd、Docker/K8s 与跨区域网络延迟下的长时间稳定性未实机验证。
 - **多副本 relay 的唯一 relay_id**：每个 relay 实例必须使用唯一 `relay_id` 与可达的 `advertise_url`；K8s 示例通过 StatefulSet pod 名与 env 覆盖实现，Compose 通过独立配置文件实现。
 - **Docker / Kubernetes 实机验证**：当前构建环境没有 Docker/Kubernetes，仅完成 YAML/JSON 静态校验与脚本语法校验；首次上线前请按本文档在预生产集群验证。
 - **CA 自动切换的多实例分发**：自动双信任/提升/清理与节点确认已在单实例 + 真实 agent 端到端测试通过；多实例若不共享数据目录，仍需人工保证 rollover CA 文件与状态一致。

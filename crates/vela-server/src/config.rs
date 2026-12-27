@@ -91,6 +91,22 @@ fn default_shared_state_backend() -> String {
     "sqlite".to_owned()
 }
 
+fn default_shared_state_key_prefix() -> String {
+    "vela/shared/".to_owned()
+}
+
+fn default_shared_state_connect_timeout_ms() -> u64 {
+    1500
+}
+
+fn default_shared_state_request_timeout_ms() -> u64 {
+    2000
+}
+
+fn default_shared_state_on_unavailable() -> String {
+    "fail".to_owned()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -302,10 +318,38 @@ impl Default for RolloutConfig {
 #[serde(deny_unknown_fields)]
 pub struct SharedStateConfig {
     /// Weak-state backend: `sqlite` shares the server SQLite database (works
-    /// for multiple processes on one host or a shared volume), while `memory`
-    /// keeps state local to a single process.
+    /// for multiple processes on one host or a shared volume), `memory` keeps
+    /// state local to a single process, and `redis` / `etcd` use an external
+    /// shared store reachable from every instance.
     #[serde(default = "default_shared_state_backend")]
     pub backend: String,
+    /// External backend endpoint. Redis accepts `redis://` or `rediss://`
+    /// (optional `/db`); etcd accepts `http://` or `https://` (v3 HTTP JSON
+    /// gateway). Credentials must not be embedded in the URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Namespace for keys written to external backends.
+    #[serde(default = "default_shared_state_key_prefix")]
+    pub key_prefix: String,
+    /// Optional Redis ACL username or etcd basic-auth username.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// File containing the external backend password (never inline plaintext).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_file: Option<String>,
+    /// CA bundle required for `rediss://` or `https://` endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default = "default_shared_state_connect_timeout_ms")]
+    pub connect_timeout_ms: u64,
+    #[serde(default = "default_shared_state_request_timeout_ms")]
+    pub request_timeout_ms: u64,
+    /// Behavior when the external backend is unavailable: `fail` returns
+    /// `unavailable` with `details.reason=shared_state_unavailable`; `memory`
+    /// degrades to an instance-local memory store and retries in the
+    /// background (cross-instance consistency is suspended while degraded).
+    #[serde(default = "default_shared_state_on_unavailable")]
+    pub on_unavailable: String,
     #[serde(default = "default_instance_heartbeat_s")]
     pub instance_heartbeat_s: u64,
     #[serde(default = "default_instance_ttl_s")]
@@ -316,6 +360,14 @@ impl Default for SharedStateConfig {
     fn default() -> Self {
         Self {
             backend: default_shared_state_backend(),
+            url: None,
+            key_prefix: default_shared_state_key_prefix(),
+            username: None,
+            password_file: None,
+            ca_file: None,
+            connect_timeout_ms: default_shared_state_connect_timeout_ms(),
+            request_timeout_ms: default_shared_state_request_timeout_ms(),
+            on_unavailable: default_shared_state_on_unavailable(),
             instance_heartbeat_s: default_instance_heartbeat_s(),
             instance_ttl_s: default_instance_ttl_s(),
         }
@@ -736,8 +788,102 @@ pub fn validate_server_config(config: &ServerConfig, check_files: bool) -> VelaR
     }
 
     let shared = &config.shared_state;
-    if !matches!(shared.backend.as_str(), "sqlite" | "memory") {
-        errors.push("shared_state.backend must be `sqlite` or `memory`".to_owned());
+    if !matches!(
+        shared.backend.as_str(),
+        "sqlite" | "memory" | "redis" | "etcd"
+    ) {
+        errors
+            .push("shared_state.backend must be `sqlite`, `memory`, `redis`, or `etcd`".to_owned());
+    }
+    if !matches!(shared.on_unavailable.as_str(), "fail" | "memory") {
+        errors.push("shared_state.on_unavailable must be `fail` or `memory`".to_owned());
+    }
+    if shared.key_prefix.trim().is_empty()
+        || shared.key_prefix.len() > 96
+        || shared
+            .key_prefix
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        errors.push(
+            "shared_state.key_prefix must be 1-96 visible non-whitespace characters".to_owned(),
+        );
+    }
+    if !(100..=60_000).contains(&shared.connect_timeout_ms) {
+        errors.push("shared_state.connect_timeout_ms must be between 100 and 60000".to_owned());
+    }
+    if !(100..=60_000).contains(&shared.request_timeout_ms) {
+        errors.push("shared_state.request_timeout_ms must be between 100 and 60000".to_owned());
+    }
+    if let Some(username) = &shared.username
+        && (username.trim().is_empty()
+            || username.len() > 128
+            || username
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace()))
+    {
+        errors.push("shared_state.username must be 1-128 non-whitespace characters".to_owned());
+    }
+    if let Some(password_file) = &shared.password_file {
+        validate_tls_file(
+            "shared_state",
+            "password_file",
+            password_file,
+            check_files,
+            &mut errors,
+        );
+    }
+    if let Some(ca_file) = &shared.ca_file {
+        validate_tls_file("shared_state", "ca_file", ca_file, check_files, &mut errors);
+    }
+    match shared.backend.as_str() {
+        "redis" => match shared.url.as_deref() {
+            Some(url) => {
+                if let Err(message) =
+                    validate_external_url("shared_state.url", url, &["redis", "rediss"])
+                {
+                    errors.push(message);
+                }
+                if url
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("rediss://")
+                    && shared.ca_file.is_none()
+                {
+                    errors.push(
+                        "shared_state.ca_file is required for rediss:// endpoints".to_owned(),
+                    );
+                }
+            }
+            None => errors
+                .push("shared_state.url is required when shared_state.backend=`redis`".to_owned()),
+        },
+        "etcd" => match shared.url.as_deref() {
+            Some(url) => {
+                if let Err(message) =
+                    validate_external_url("shared_state.url", url, &["http", "https"])
+                {
+                    errors.push(message);
+                }
+                if url
+                    .trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with("https://")
+                    && shared.ca_file.is_none()
+                {
+                    errors
+                        .push("shared_state.ca_file is required for https:// endpoints".to_owned());
+                }
+            }
+            None => errors
+                .push("shared_state.url is required when shared_state.backend=`etcd`".to_owned()),
+        },
+        "sqlite" | "memory" if shared.url.is_some() => {
+            errors
+                .push("shared_state.url must be omitted for `sqlite`/`memory` backends".to_owned());
+        }
+        "sqlite" | "memory" => {}
+        _ => {}
     }
     if shared.instance_heartbeat_s == 0 || shared.instance_heartbeat_s > 300 {
         errors.push("shared_state.instance_heartbeat_s must be between 1 and 300".to_owned());
@@ -884,6 +1030,42 @@ fn validate_url(field: &str, value: &str) -> Result<(), String> {
     };
     if host.is_empty() {
         return Err(format!("{field} must include a non-empty host"));
+    }
+    Ok(())
+}
+
+fn validate_external_url(field: &str, value: &str, schemes: &[&str]) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field} must not be empty"));
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(format!(
+            "{field} must not contain whitespace or control characters"
+        ));
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return Err(format!("{field} must include an explicit scheme"));
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    if !schemes.iter().any(|allowed| *allowed == scheme) {
+        return Err(format!(
+            "{field} must use one of: {}",
+            schemes
+                .iter()
+                .map(|value| format!("{value}://"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return Err(format!(
+            "{field} must include a host and must not embed credentials; use shared_state.username and shared_state.password_file"
+        ));
     }
     Ok(())
 }
@@ -1109,5 +1291,84 @@ mod tests {
         assert!(errors.iter().any(|e| e.contains("canary_traffic_percent")));
         assert!(errors.iter().any(|e| e.contains("otlp_endpoint")));
         assert!(errors.iter().any(|e| e.contains("instance_ttl_s")));
+    }
+
+    #[test]
+    fn validates_external_shared_state_configuration() {
+        let mut config = example_config();
+        config.shared_state.backend = "redis".to_owned();
+        let error = validate_server_config(&config, false).unwrap_err();
+        let errors = error.details.unwrap()["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("shared_state.url is required"))
+        );
+
+        config.shared_state.url = Some("redis://user:pass@127.0.0.1:6379".to_owned());
+        config.shared_state.on_unavailable = "explode".to_owned();
+        let error = validate_server_config(&config, false).unwrap_err();
+        let errors = error.details.unwrap()["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("must not embed credentials"))
+        );
+        assert!(errors.iter().any(|e| e.contains("on_unavailable")));
+
+        config.shared_state.url = Some("rediss://redis.example.com:6380/0".to_owned());
+        config.shared_state.on_unavailable = "fail".to_owned();
+        let error = validate_server_config(&config, false).unwrap_err();
+        let errors = error.details.unwrap()["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert!(errors.iter().any(|e| e.contains("ca_file is required")));
+
+        config.shared_state.ca_file = Some("/nonexistent/ca.pem".to_owned());
+        let error = validate_server_config(&config, true).unwrap_err();
+        let errors = error.details.unwrap()["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("ca_file file does not exist"))
+        );
+
+        config.shared_state.backend = "etcd".to_owned();
+        config.shared_state.url = Some("http://etcd.example.com:2379".to_owned());
+        config.shared_state.ca_file = None;
+        validate_server_config(&config, false).unwrap();
+    }
+
+    #[test]
+    fn deployment_examples_parse_and_validate() {
+        for raw in [
+            include_str!("../../../deploy/examples/shared-state-redis.coordination.json"),
+            include_str!("../../../deploy/examples/shared-state-etcd.coordination.json"),
+        ] {
+            let config: ServerConfig = serde_json::from_str(raw).unwrap();
+            validate_server_config(&config, false).unwrap();
+            assert!(matches!(
+                config.shared_state.backend.as_str(),
+                "redis" | "etcd"
+            ));
+        }
     }
 }

@@ -1,0 +1,35 @@
+{
+  "region": "cn-east",
+  "role": "signaling_only",
+  "data_dir": "/var/lib/vela-server",
+  "coordination": {
+    "listen": "0.0.0.0:7443",
+    "tls": {
+      "cert_file": "/etc/vela/tls/coordination.crt",
+      "key_file": "/etc/vela/tls/coordination.key",
+      "client_ca_file": "/etc/vela/tls/node-ca.crt"
+    }
+  },
+  "observability": {
+    "metrics_listen": "127.0.0.1:9100",
+    "health_listen": "127.0.0.1:8080",
+    "log_format": "json"
+  },
+  "rollout": {
+    "admin_listen": "127.0.0.1:8081",
+    "hot_reload": true,
+    "advertise_coordination_url": "quic://coord-a.example.com:7443"
+  },
+  "shared_state": {
+    "backend": "redis",
+    "url": "redis://redis.internal:6379/0",
+    "key_prefix": "vela/shared/",
+    "username": "vela",
+    "password_file": "/etc/vela/secrets/redis.pass",
+    "connect_timeout_ms": 1500,
+    "request_timeout_ms": 2000,
+    "on_unavailable": "fail",
+    "instance_heartbeat_s": 5,
+    "instance_ttl_s": 15
+  }
+}

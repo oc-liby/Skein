@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod observability;
 pub mod relay;
 pub mod runtime;
+pub mod shared_state;
 pub mod store;
 pub mod telemetry;
 
@@ -29,7 +30,7 @@ pub use ca_cutover::{
     ca_cutover_status, complete_ca_cutover, load_ca_cutover_state, node_trust_bundle,
     promote_ca_cutover, rollback_ca_cutover,
 };
-pub use cluster::{RelayLoadRecord, WeakState, open_weak_state, select_relay};
+pub use cluster::{RelayLoadRecord, WeakState, WeakStateStatus, open_weak_state, select_relay};
 pub use config::{
     CoordinationConfig, EffectiveServerPlan, LimitsConfig, ObservabilityConfig, RelayConfig,
     RemoteRelayConfig, RolloutConfig, ServerConfig, SharedStateConfig, TlsConfig, effective_plan,
