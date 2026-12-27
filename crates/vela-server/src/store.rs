@@ -76,7 +76,7 @@ pub struct NodeRegistration {
     pub preferred_virtual_ip: Option<Ipv4Addr>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RelayUsage {
     pub node_id: NodeId,
     pub bytes_in: u64,

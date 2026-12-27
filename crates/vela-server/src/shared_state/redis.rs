@@ -75,7 +75,7 @@ pub struct RedisBackend {
 impl RedisBackend {
     pub fn spawn(options: &ExternalOptions) -> VelaResult<Self> {
         let endpoint = parse_endpoint(&options.url)?;
-        let wait = options.request_timeout + options.connect_timeout + Duration::from_millis(500);
+        let wait = options.request_timeout;
         let (tx, rx) = mpsc::sync_channel::<super::WorkerRequest>(64);
         let worker_options = options.clone();
         std::thread::Builder::new()
@@ -91,13 +91,25 @@ impl RedisBackend {
                 runtime.block_on(async move {
                     let mut connection: Option<RedisConnection> = None;
                     while let Ok(request) = rx.recv() {
-                        let result = execute(
-                            &endpoint,
-                            &worker_options,
-                            &mut connection,
-                            &request.operation,
+                        let result = match tokio::time::timeout(
+                            worker_options.request_timeout,
+                            execute(
+                                &endpoint,
+                                &worker_options,
+                                &mut connection,
+                                &request.operation,
+                            ),
                         )
-                        .await;
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                // Drop the connection so a half-read reply cannot
+                                // desynchronize the next command.
+                                connection = None;
+                                Err(super::worker_timeout("redis"))
+                            }
+                        };
                         let _ = request.reply.send(result);
                     }
                 });
@@ -151,6 +163,35 @@ impl Backend for RedisBackend {
         })
         .map(|_| ())
     }
+
+    fn add_usage(
+        &self,
+        node_id: &str,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()> {
+        self.call(WorkerOperation::AddUsage {
+            node_id: node_id.to_owned(),
+            period: period.to_owned(),
+            bytes_in,
+            bytes_out,
+        })
+        .map(|_| ())
+    }
+
+    fn get_usage(&self, node_id: &str, period: &str) -> VelaResult<(u64, u64)> {
+        match self.call(WorkerOperation::GetUsage {
+            node_id: node_id.to_owned(),
+            period: period.to_owned(),
+        })? {
+            WorkerReply::Usage {
+                bytes_in,
+                bytes_out,
+            } => Ok((bytes_in, bytes_out)),
+            _ => Err(VelaError::internal("unexpected Redis usage reply")),
+        }
+    }
 }
 
 async fn execute(
@@ -174,6 +215,71 @@ async fn execute(
         let Some(client) = connection.as_mut() else {
             continue;
         };
+        match operation {
+            WorkerOperation::AddUsage {
+                node_id,
+                period,
+                bytes_in,
+                bytes_out,
+            } => {
+                let hash = format!("{}node_usage", options.key_prefix);
+                let in_field = format!("{node_id}:{period}:in");
+                let out_field = format!("{node_id}:{period}:out");
+                let mut result = Ok(());
+                if *bytes_in > 0 {
+                    result = client
+                        .command(&[
+                            "HINCRBY".to_owned(),
+                            hash.clone(),
+                            in_field.clone(),
+                            bytes_in.to_string(),
+                        ])
+                        .await
+                        .and_then(expect_integer);
+                }
+                if result.is_ok() && *bytes_out > 0 {
+                    result = client
+                        .command(&["HINCRBY".to_owned(), hash, out_field, bytes_out.to_string()])
+                        .await
+                        .and_then(expect_integer);
+                }
+                // Do not retry a partially applied multi-field increment on the
+                // same request; the caller's next flush is idempotent per flush.
+                return match result {
+                    Ok(()) => Ok(WorkerReply::Empty),
+                    Err(error) => {
+                        *connection = None;
+                        Err(error)
+                    }
+                };
+            }
+            WorkerOperation::GetUsage { node_id, period } => {
+                let hash = format!("{}node_usage", options.key_prefix);
+                let in_field = format!("{node_id}:{period}:in");
+                let out_field = format!("{node_id}:{period}:out");
+                let result = client
+                    .command(&["HMGET".to_owned(), hash, in_field, out_field])
+                    .await
+                    .and_then(parse_usage_reply);
+                match result {
+                    Ok((bytes_in, bytes_out)) => {
+                        return Ok(WorkerReply::Usage {
+                            bytes_in,
+                            bytes_out,
+                        });
+                    }
+                    Err(error) => {
+                        *connection = None;
+                        last_error = Some(error);
+                        if attempt == 1 {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
         let command = match operation {
             WorkerOperation::Ping => vec!["PING".to_owned()],
             WorkerOperation::Get { collection, id } => {
@@ -194,6 +300,9 @@ async fn execute(
             ],
             WorkerOperation::Delete { collection, id } => {
                 vec!["HDEL".to_owned(), hash(*collection), id.clone()]
+            }
+            WorkerOperation::AddUsage { .. } | WorkerOperation::GetUsage { .. } => {
+                unreachable!("usage operations are handled before generic commands")
             }
         };
         match client.command(&command).await {
@@ -239,6 +348,9 @@ async fn execute(
                             other.describe()
                         ))),
                     },
+                    WorkerOperation::AddUsage { .. } | WorkerOperation::GetUsage { .. } => {
+                        unreachable!("usage operations are handled before generic commands")
+                    }
                 };
             }
             Err(error) => {
@@ -252,6 +364,38 @@ async fn execute(
     }
     Err(last_error
         .unwrap_or_else(|| external_unavailable("redis", "Redis operation failed without error")))
+}
+
+fn expect_integer(reply: RedisReply) -> VelaResult<()> {
+    match reply {
+        RedisReply::Integer(_) => Ok(()),
+        other => Err(VelaError::unavailable(format!(
+            "unexpected Redis HINCRBY reply: {}",
+            other.describe()
+        ))),
+    }
+}
+
+fn parse_usage_reply(reply: RedisReply) -> VelaResult<(u64, u64)> {
+    let RedisReply::Array(items) = reply else {
+        return Err(VelaError::unavailable(format!(
+            "unexpected Redis HMGET reply: {}",
+            reply.describe()
+        )));
+    };
+    let parse = |item: Option<&RedisReply>| -> VelaResult<u64> {
+        match item {
+            Some(RedisReply::Bulk(Some(value))) => value
+                .parse::<u64>()
+                .map_err(|_| VelaError::unavailable("invalid Redis usage counter value")),
+            Some(RedisReply::Bulk(None)) | None => Ok(0),
+            Some(other) => Err(VelaError::unavailable(format!(
+                "unexpected Redis HMGET item: {}",
+                other.describe()
+            ))),
+        }
+    };
+    Ok((parse(items.first())?, parse(items.get(1))?))
 }
 
 struct RedisConnection {
@@ -326,13 +470,9 @@ impl RedisConnection {
             payload.extend_from_slice(arg.as_bytes());
             payload.extend_from_slice(b"\r\n");
         }
-        tokio::time::timeout(Duration::from_secs(30), async {
-            self.writer.write_all(&payload).await.map_err(io_error)?;
-            self.writer.flush().await.map_err(io_error)?;
-            read_reply(&mut self.reader).await
-        })
-        .await
-        .map_err(|_| VelaError::new(ErrorCode::Timeout, "Redis request timed out"))?
+        self.writer.write_all(&payload).await.map_err(io_error)?;
+        self.writer.flush().await.map_err(io_error)?;
+        read_reply(&mut self.reader).await
     }
 }
 
@@ -494,6 +634,7 @@ pub(crate) mod fake {
         pub hashes: std::collections::HashMap<String, std::collections::HashMap<String, String>>,
         pub auth_commands: Vec<Vec<String>>,
         pub fail_after: Option<usize>,
+        pub stall: bool,
         pub commands: usize,
     }
 
@@ -528,6 +669,11 @@ pub(crate) mod fake {
                                 if guard.fail_after.is_some_and(|limit| guard.commands > limit) {
                                     drop(guard);
                                     break;
+                                }
+                                if guard.stall {
+                                    drop(guard);
+                                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                                    continue;
                                 }
                                 handle(&mut guard, &args)
                             };
@@ -597,6 +743,32 @@ pub(crate) mod fake {
                         output.extend_from_slice(&bulk(Some(field)));
                         output.extend_from_slice(&bulk(Some(value)));
                     }
+                }
+                output
+            }
+            "HINCRBY" => {
+                let current = state
+                    .hashes
+                    .get(&args[1])
+                    .and_then(|hash| hash.get(&args[2]))
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .unwrap_or(0);
+                let increment = args[3].parse::<i64>().unwrap_or(0);
+                let next = current.saturating_add(increment);
+                state
+                    .hashes
+                    .entry(args[1].clone())
+                    .or_default()
+                    .insert(args[2].clone(), next.to_string());
+                format!(":{next}\r\n").into_bytes()
+            }
+            "HMGET" => {
+                let hash = state.hashes.get(&args[1]);
+                let fields = args.iter().skip(2).collect::<Vec<_>>();
+                let mut output = format!("*{}\r\n", fields.len()).into_bytes();
+                for field in fields {
+                    let value = hash.and_then(|hash| hash.get(field));
+                    output.extend_from_slice(&bulk(value.map(String::as_str)));
                 }
                 output
             }

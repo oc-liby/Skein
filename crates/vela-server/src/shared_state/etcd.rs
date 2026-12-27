@@ -72,7 +72,7 @@ pub struct EtcdBackend {
 impl EtcdBackend {
     pub fn spawn(options: &ExternalOptions) -> VelaResult<Self> {
         let endpoint = parse_endpoint(&options.url)?;
-        let wait = options.request_timeout + options.connect_timeout + Duration::from_millis(500);
+        let wait = options.request_timeout;
         let (tx, rx) = mpsc::sync_channel::<super::WorkerRequest>(64);
         let worker_options = options.clone();
         std::thread::Builder::new()
@@ -88,13 +88,25 @@ impl EtcdBackend {
                 runtime.block_on(async move {
                     let mut connection: Option<HttpConnection> = None;
                     while let Ok(request) = rx.recv() {
-                        let result = execute(
-                            &endpoint,
-                            &worker_options,
-                            &mut connection,
-                            &request.operation,
+                        let result = match tokio::time::timeout(
+                            worker_options.request_timeout,
+                            execute(
+                                &endpoint,
+                                &worker_options,
+                                &mut connection,
+                                &request.operation,
+                            ),
                         )
-                        .await;
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                // Drop the connection so a partial HTTP response
+                                // cannot corrupt the next request.
+                                connection = None;
+                                Err(super::worker_timeout("etcd"))
+                            }
+                        };
                         let _ = request.reply.send(result);
                     }
                 });
@@ -148,10 +160,43 @@ impl Backend for EtcdBackend {
         })
         .map(|_| ())
     }
+
+    fn add_usage(
+        &self,
+        node_id: &str,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()> {
+        self.call(WorkerOperation::AddUsage {
+            node_id: node_id.to_owned(),
+            period: period.to_owned(),
+            bytes_in,
+            bytes_out,
+        })
+        .map(|_| ())
+    }
+
+    fn get_usage(&self, node_id: &str, period: &str) -> VelaResult<(u64, u64)> {
+        match self.call(WorkerOperation::GetUsage {
+            node_id: node_id.to_owned(),
+            period: period.to_owned(),
+        })? {
+            WorkerReply::Usage {
+                bytes_in,
+                bytes_out,
+            } => Ok((bytes_in, bytes_out)),
+            _ => Err(VelaError::internal("unexpected etcd usage reply")),
+        }
+    }
 }
 
 fn collection_prefix(options: &ExternalOptions, collection: Collection) -> String {
     format!("{}{}/", options.key_prefix, collection.name())
+}
+
+fn usage_key(options: &ExternalOptions, node_id: &str, period: &str) -> String {
+    format!("{}node_usage/{node_id}/{period}", options.key_prefix)
 }
 
 fn range_end(prefix: &str) -> String {
@@ -288,6 +333,28 @@ async fn execute(
                     .await
                     .map(|_| WorkerReply::Empty)
             }
+            WorkerOperation::AddUsage {
+                node_id,
+                period,
+                bytes_in,
+                bytes_out,
+            } => {
+                let key = usage_key(options, node_id, period);
+                client
+                    .add_usage(&key, *bytes_in, *bytes_out)
+                    .await
+                    .map(|_| WorkerReply::Empty)
+            }
+            WorkerOperation::GetUsage { node_id, period } => {
+                let key = usage_key(options, node_id, period);
+                client
+                    .get_usage(&key)
+                    .await
+                    .map(|(bytes_in, bytes_out)| WorkerReply::Usage {
+                        bytes_in,
+                        bytes_out,
+                    })
+            }
         };
         if connection.as_ref().is_some_and(|client| client.closed) {
             *connection = None;
@@ -402,6 +469,92 @@ impl HttpConnection {
         tokio::time::timeout(self.timeout, future)
             .await
             .map_err(|_| VelaError::new(ErrorCode::Timeout, "etcd request timed out"))?
+    }
+
+    async fn lookup_usage(&mut self, key: &str) -> VelaResult<Option<(u64, u64, i64)>> {
+        let value = self
+            .post(
+                "/v3/kv/range",
+                &json!({ "key": BASE64.encode(key.as_bytes()) }),
+            )
+            .await?;
+        let Some(kv) = value
+            .get("kvs")
+            .and_then(Value::as_array)
+            .and_then(|kvs| kvs.first())
+        else {
+            return Ok(None);
+        };
+        let raw = kv.get("value").and_then(Value::as_str).unwrap_or_default();
+        let decoded = BASE64.decode(raw).map_err(|error| {
+            VelaError::internal(format!("etcd returned invalid base64 usage value: {error}"))
+        })?;
+        let stored: Value = serde_json::from_slice(&decoded).map_err(|error| {
+            VelaError::internal(format!("etcd returned invalid usage JSON: {error}"))
+        })?;
+        let bytes_in = stored.get("bytes_in").and_then(Value::as_u64).unwrap_or(0);
+        let bytes_out = stored.get("bytes_out").and_then(Value::as_u64).unwrap_or(0);
+        let version = kv
+            .get("version")
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse::<i64>().ok()))
+            })
+            .unwrap_or(0);
+        Ok(Some((bytes_in, bytes_out, version)))
+    }
+
+    async fn get_usage(&mut self, key: &str) -> VelaResult<(u64, u64)> {
+        Ok(self
+            .lookup_usage(key)
+            .await?
+            .map(|(bytes_in, bytes_out, _)| (bytes_in, bytes_out))
+            .unwrap_or((0, 0)))
+    }
+
+    async fn add_usage(&mut self, key: &str, bytes_in: u64, bytes_out: u64) -> VelaResult<()> {
+        if bytes_in == 0 && bytes_out == 0 {
+            return Ok(());
+        }
+        for _ in 0..8 {
+            let (base_in, base_out, version) = self.lookup_usage(key).await?.unwrap_or((0, 0, 0));
+            let next_in = base_in.saturating_add(bytes_in);
+            let next_out = base_out.saturating_add(bytes_out);
+            let payload = serde_json::to_string(&json!({
+                "bytes_in": next_in,
+                "bytes_out": next_out,
+            }))
+            .map_err(|error| VelaError::internal(format!("serialize etcd usage: {error}")))?;
+            let encoded_key = BASE64.encode(key.as_bytes());
+            let txn = json!({
+                "compare": [{
+                    "key": encoded_key,
+                    "target": "VERSION",
+                    "result": "EQUAL",
+                    "version": version.to_string(),
+                }],
+                "success": [{
+                    "request_put": {
+                        "key": encoded_key,
+                        "value": BASE64.encode(payload.as_bytes()),
+                    }
+                }],
+                "failure": [],
+            });
+            let response = self.post("/v3/kv/txn", &txn).await?;
+            if response
+                .get("succeeded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+        }
+        Err(
+            VelaError::unavailable("etcd usage counter contended too many times")
+                .with_retryable(true),
+        )
     }
 }
 
@@ -533,9 +686,11 @@ pub(crate) mod fake {
     #[derive(Default)]
     pub(crate) struct FakeEtcdState {
         pub keys: BTreeMap<Vec<u8>, Vec<u8>>,
+        pub versions: BTreeMap<Vec<u8>, i64>,
         pub requests: usize,
         pub expected_authorization: Option<String>,
         pub fail_after: Option<usize>,
+        pub stall: bool,
     }
 
     pub(crate) struct FakeEtcd {
@@ -571,6 +726,11 @@ pub(crate) mod fake {
                                 if guard.fail_after.is_some_and(|limit| guard.requests > limit) {
                                     drop(guard);
                                     break;
+                                }
+                                if guard.stall {
+                                    drop(guard);
+                                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                                    continue;
                                 }
                                 if let Some(expected) = &guard.expected_authorization
                                     && headers.get("authorization") != Some(expected)
@@ -622,6 +782,8 @@ pub(crate) mod fake {
             "/v3/kv/put" => {
                 let key = decode(request["key"].as_str().unwrap_or_default());
                 let value = decode(request["value"].as_str().unwrap_or_default());
+                let next_version = state.versions.get(&key).copied().unwrap_or(0) + 1;
+                state.versions.insert(key.clone(), next_version);
                 state.keys.insert(key, value);
                 json!({ "header": { "revision": "1" } }).to_string()
             }
@@ -641,6 +803,7 @@ pub(crate) mod fake {
                         kvs.push(json!({
                             "key": BASE64.encode(stored_key),
                             "value": BASE64.encode(stored_value),
+                            "version": state.versions.get(stored_key).copied().unwrap_or(0).to_string(),
                         }));
                     }
                 }
@@ -658,8 +821,56 @@ pub(crate) mod fake {
                     }
                     _ => stored_key != &key,
                 });
+                state
+                    .versions
+                    .retain(|stored_key, _| state.keys.contains_key(stored_key));
                 json!({ "header": { "revision": "1" }, "deleted": (before - state.keys.len()).to_string() })
                     .to_string()
+            }
+            "/v3/kv/txn" => {
+                let compare_ok = request
+                    .get("compare")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .all(|compare| {
+                        let key = decode(compare["key"].as_str().unwrap_or_default());
+                        let target = compare["target"].as_str().unwrap_or_default();
+                        let result = compare["result"].as_str().unwrap_or_default();
+                        let expected = compare["version"]
+                            .as_i64()
+                            .or_else(|| {
+                                compare["version"]
+                                    .as_str()
+                                    .and_then(|value| value.parse::<i64>().ok())
+                            })
+                            .unwrap_or(0);
+                        let actual = state.versions.get(&key).copied().unwrap_or(0);
+                        target.eq_ignore_ascii_case("VERSION")
+                            && result.eq_ignore_ascii_case("EQUAL")
+                            && actual == expected
+                    });
+                if compare_ok {
+                    for operation in request
+                        .get("success")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(put) = operation.get("request_put") {
+                            let key = decode(put["key"].as_str().unwrap_or_default());
+                            let value = decode(put["value"].as_str().unwrap_or_default());
+                            let next_version = state.versions.get(&key).copied().unwrap_or(0) + 1;
+                            state.versions.insert(key.clone(), next_version);
+                            state.keys.insert(key, value);
+                        }
+                    }
+                }
+                json!({
+                    "header": { "revision": "1" },
+                    "succeeded": compare_ok,
+                })
+                .to_string()
             }
             _ => json!({ "error": "unsupported path", "code": 12 }).to_string(),
         }

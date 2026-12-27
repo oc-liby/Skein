@@ -794,7 +794,7 @@ impl RelayInner {
         {
             return Ok(Arc::clone(counter));
         }
-        let usage = self.store.get_period_usage(node_id, &period)?;
+        let usage = self.weak.get_node_usage(node_id, &period)?;
         let counter = Arc::new(AtomicU64::new(
             usage.bytes_in.saturating_add(usage.bytes_out),
         ));
@@ -1209,11 +1209,8 @@ fn register_relay_session_inner(
     }
     let period = usage_period(Utc::now());
     let usage_counter = inner.node_usage_counter(peer_node_id)?;
-    let shared_usage = inner
-        .store
-        .get_period_usage(peer_node_id, &period)
-        .map(|usage| usage.bytes_in.saturating_add(usage.bytes_out))
-        .unwrap_or(0);
+    let shared = inner.weak.get_node_usage(peer_node_id, &period)?;
+    let shared_usage = shared.bytes_in.saturating_add(shared.bytes_out);
     if usage_counter.load(Ordering::Relaxed).max(shared_usage) >= limits.per_node_max_monthly_bytes
     {
         inner.metrics.record_relay_rejection("monthly_quota");
@@ -1353,7 +1350,7 @@ struct SessionMeter {
     session_limit: u64,
     node_limits: HashMap<NodeId, (Arc<AtomicU64>, u64)>,
     pending_by_node: Mutex<HashMap<NodeId, u64>>,
-    store: Arc<ServerStore>,
+    weak: Arc<dyn WeakState>,
     metrics: Arc<ServerMetrics>,
 }
 
@@ -1400,7 +1397,7 @@ impl SessionMeter {
         }
         let period = usage_period(Utc::now());
         for (node_id, bytes) in pending {
-            match self.store.add_period_usage(&node_id, &period, 0, bytes) {
+            match self.weak.add_node_usage(&node_id, &period, 0, bytes) {
                 Ok(()) => {}
                 Err(error) => {
                     tracing::warn!(code = %error.code, "failed to persist relay usage");
@@ -1417,7 +1414,7 @@ impl SessionMeter {
     fn sync_shared_usage(&self) {
         let period = usage_period(Utc::now());
         for (node_id, (counter, _)) in &self.node_limits {
-            if let Ok(usage) = self.store.get_period_usage(node_id, &period) {
+            if let Ok(usage) = self.weak.get_node_usage(node_id, &period) {
                 let shared = usage.bytes_in.saturating_add(usage.bytes_out);
                 counter.fetch_max(shared, Ordering::AcqRel);
             }
@@ -1464,7 +1461,7 @@ async fn run_relay_pair(
         session_limit: max_session_bytes,
         node_limits,
         pending_by_node: Mutex::new(HashMap::new()),
-        store: Arc::clone(&inner.store),
+        weak: Arc::clone(&inner.weak),
         metrics: Arc::clone(&inner.metrics),
     });
     let bandwidth = claims.bandwidth_bps.min(limits.per_node_bandwidth_bps);

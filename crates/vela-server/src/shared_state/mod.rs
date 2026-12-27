@@ -28,6 +28,7 @@ use crate::cluster::{
 };
 use crate::config::ServerConfig;
 use crate::metrics::ServerMetrics;
+use crate::store::{RelayUsage, ServerStore};
 
 const STALE_INSTANCE_LIMIT: usize = 256;
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
@@ -73,6 +74,14 @@ pub(crate) trait Backend: Send + Sync {
     fn get_all(&self, collection: Collection) -> VelaResult<Vec<String>>;
     fn put(&self, collection: Collection, id: &str, value: &str) -> VelaResult<()>;
     fn delete(&self, collection: Collection, id: &str) -> VelaResult<()>;
+    fn add_usage(
+        &self,
+        node_id: &str,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()>;
+    fn get_usage(&self, node_id: &str, period: &str) -> VelaResult<(u64, u64)>;
 }
 
 pub(crate) fn read_secret_file(path: &str) -> VelaResult<String> {
@@ -189,6 +198,16 @@ pub(crate) enum WorkerOperation {
         collection: Collection,
         id: String,
     },
+    AddUsage {
+        node_id: String,
+        period: String,
+        bytes_in: u64,
+        bytes_out: u64,
+    },
+    GetUsage {
+        node_id: String,
+        period: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -196,23 +215,58 @@ pub(crate) enum WorkerReply {
     Empty,
     Value(Option<String>),
     Values(Vec<String>),
+    Usage { bytes_in: u64, bytes_out: u64 },
 }
 
 pub(crate) fn call_worker(
     tx: &std::sync::mpsc::SyncSender<WorkerRequest>,
     operation: WorkerOperation,
-    wait: Duration,
+    timeout: Duration,
 ) -> VelaResult<WorkerReply> {
     let (reply, receiver) = std::sync::mpsc::sync_channel(1);
-    tx.send(WorkerRequest { operation, reply })
-        .map_err(|_| external_unavailable("external", "backend worker is not running"))?;
-    match receiver.recv_timeout(wait) {
+    let deadline = Instant::now() + timeout;
+    let mut request = WorkerRequest { operation, reply };
+    loop {
+        match tx.try_send(request) {
+            Ok(()) => break,
+            Err(std::sync::mpsc::TrySendError::Full(returned)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(VelaError::new(
+                        ErrorCode::Timeout,
+                        "external backend request queue timed out",
+                    )
+                    .with_retryable(true));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(2)));
+                request = returned;
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                return Err(external_unavailable(
+                    "external",
+                    "backend worker is not running",
+                ));
+            }
+        }
+    }
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(
+            VelaError::new(ErrorCode::Timeout, "external backend operation timed out")
+                .with_retryable(true),
+        );
+    }
+    match receiver.recv_timeout(remaining) {
         Ok(result) => result,
         Err(_) => Err(
             VelaError::new(ErrorCode::Timeout, "external backend operation timed out")
                 .with_retryable(true),
         ),
     }
+}
+
+pub(crate) fn worker_timeout(backend: &str) -> VelaError {
+    VelaError::new(ErrorCode::Timeout, format!("{backend} request timed out")).with_retryable(true)
 }
 
 struct CircuitState {
@@ -226,6 +280,7 @@ pub struct ExternalWeakState {
     backend: Box<dyn Backend>,
     backend_name: String,
     fallback: Option<Arc<MemoryWeakState>>,
+    store: Arc<ServerStore>,
     circuit: Mutex<CircuitState>,
     metrics: Arc<ServerMetrics>,
 }
@@ -235,6 +290,7 @@ impl ExternalWeakState {
         backend: Box<dyn Backend>,
         backend_name: String,
         options: &ExternalOptions,
+        store: Arc<ServerStore>,
         metrics: Arc<ServerMetrics>,
     ) -> Self {
         Self {
@@ -243,6 +299,7 @@ impl ExternalWeakState {
             fallback: options
                 .allow_memory_fallback
                 .then(|| Arc::new(MemoryWeakState::default())),
+            store,
             circuit: Mutex::new(CircuitState {
                 open_until: None,
                 last_error: None,
@@ -340,6 +397,55 @@ impl ExternalWeakState {
         Err(self.unavailable_error(&VelaError::unavailable(message.to_owned())))
     }
 
+    fn execute_usage<T>(
+        &self,
+        external: impl FnOnce(&dyn Backend) -> VelaResult<T>,
+        local_store: impl FnOnce(&ServerStore) -> VelaResult<T>,
+        memory_fallback: impl FnOnce(&MemoryWeakState) -> VelaResult<T>,
+    ) -> VelaResult<T> {
+        let cached = {
+            let circuit = self.lock_circuit();
+            if circuit
+                .open_until
+                .is_some_and(|until| Instant::now() < until)
+            {
+                Some(circuit.last_error.clone().unwrap_or_else(|| {
+                    "external weak-state backend is temporarily unavailable".to_owned()
+                }))
+            } else {
+                None
+            }
+        };
+        if cached.is_some() {
+            return if let Some(memory) = &self.fallback {
+                self.metrics
+                    .shared_state_degraded
+                    .store(true, Ordering::Relaxed);
+                local_store(&self.store).or_else(|_| memory_fallback(memory))
+            } else {
+                let message = cached.unwrap();
+                Err(self.unavailable_error(&VelaError::unavailable(message)))
+            };
+        }
+        match external(self.backend.as_ref()) {
+            Ok(value) => {
+                self.mark_healthy();
+                Ok(value)
+            }
+            Err(error) => {
+                self.mark_failure(&error);
+                if let Some(memory) = &self.fallback {
+                    self.metrics
+                        .shared_state_degraded
+                        .store(true, Ordering::Relaxed);
+                    local_store(&self.store).or_else(|_| memory_fallback(memory))
+                } else {
+                    Err(self.unavailable_error(&error))
+                }
+            }
+        }
+    }
+
     fn encode<T: serde::Serialize>(record: &T) -> VelaResult<String> {
         serde_json::to_string(record)
             .map_err(|error| VelaError::internal(format!("serialize weak-state record: {error}")))
@@ -353,6 +459,7 @@ impl ExternalWeakState {
 
 pub fn open_external_weak_state(
     config: &ServerConfig,
+    store: Arc<ServerStore>,
     metrics: Arc<ServerMetrics>,
 ) -> VelaResult<Arc<dyn WeakState>> {
     let shared = &config.shared_state;
@@ -388,7 +495,13 @@ pub fn open_external_weak_state(
             )));
         }
     };
-    let state = ExternalWeakState::new(backend, shared.backend.clone(), &options, metrics.clone());
+    let state = ExternalWeakState::new(
+        backend,
+        shared.backend.clone(),
+        &options,
+        store,
+        metrics.clone(),
+    );
     match state.backend.ping() {
         Ok(()) => {
             state.mark_healthy();
@@ -633,6 +746,40 @@ impl WeakState for ExternalWeakState {
         Ok(records)
     }
 
+    fn add_node_usage(
+        &self,
+        node_id: &NodeId,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()> {
+        self.execute_usage(
+            |backend| backend.add_usage(node_id.as_str(), period, bytes_in, bytes_out),
+            |store| store.add_period_usage(node_id, period, bytes_in, bytes_out),
+            |memory| memory.add_node_usage(node_id, period, bytes_in, bytes_out),
+        )
+    }
+
+    fn get_node_usage(&self, node_id: &NodeId, period: &str) -> VelaResult<RelayUsage> {
+        let (bytes_in, bytes_out) = self.execute_usage(
+            |backend| backend.get_usage(node_id.as_str(), period),
+            |store| {
+                let usage = store.get_period_usage(node_id, period)?;
+                Ok((usage.bytes_in, usage.bytes_out))
+            },
+            |memory| {
+                let usage = memory.get_node_usage(node_id, period)?;
+                Ok((usage.bytes_in, usage.bytes_out))
+            },
+        )?;
+        Ok(RelayUsage {
+            node_id: node_id.clone(),
+            bytes_in,
+            bytes_out,
+            updated_at: Utc::now(),
+        })
+    }
+
     fn prune(&self, now: DateTime<Utc>, presence_ttl: Duration) -> VelaResult<()> {
         self.execute(
             |backend| {
@@ -709,6 +856,12 @@ mod tests {
             },
             last_seen: now,
         }
+    }
+
+    fn test_store() -> (tempfile::TempDir, Arc<ServerStore>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(ServerStore::open(&dir.path().join("server.db")).unwrap());
+        (dir, store)
     }
 
     fn pending_relay(
@@ -796,6 +949,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+
+        assert_eq!(
+            (
+                state_b
+                    .get_node_usage(&node_id, "2026-12")
+                    .unwrap()
+                    .bytes_in,
+                state_b
+                    .get_node_usage(&node_id, "2026-12")
+                    .unwrap()
+                    .bytes_out
+            ),
+            (0, 0)
+        );
+        state_a.add_node_usage(&node_id, "2026-12", 10, 20).unwrap();
+        let usage = state_b.get_node_usage(&node_id, "2026-12").unwrap();
+        assert_eq!((usage.bytes_in, usage.bytes_out), (10, 20));
+        state_b.add_node_usage(&node_id, "2026-12", 0, 30).unwrap();
+        let usage = state_a.get_node_usage(&node_id, "2026-12").unwrap();
+        assert_eq!((usage.bytes_in, usage.bytes_out), (10, 50));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -804,8 +977,11 @@ mod tests {
         let url = format!("redis://{}", fake.address);
         let config = external_config("redis", &url, "fail");
         let metrics = Arc::new(ServerMetrics::default());
-        let state_a = open_external_weak_state(&config, Arc::clone(&metrics)).unwrap();
-        let state_b = open_external_weak_state(&config, Arc::clone(&metrics)).unwrap();
+        let (_dir, store) = test_store();
+        let state_a =
+            open_external_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics)).unwrap();
+        let state_b =
+            open_external_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics)).unwrap();
         assert_eq!(state_a.status().backend, "redis");
         assert!(state_a.status().healthy);
         tokio::task::spawn_blocking(move || exercise_state(state_a, state_b))
@@ -820,8 +996,11 @@ mod tests {
         let fake = FakeEtcd::start().await;
         let config = external_config("etcd", &fake.url, "fail");
         let metrics = Arc::new(ServerMetrics::default());
-        let state_a = open_external_weak_state(&config, Arc::clone(&metrics)).unwrap();
-        let state_b = open_external_weak_state(&config, Arc::clone(&metrics)).unwrap();
+        let (_dir, store) = test_store();
+        let state_a =
+            open_external_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics)).unwrap();
+        let state_b =
+            open_external_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics)).unwrap();
         assert_eq!(state_a.status().backend, "etcd");
         tokio::task::spawn_blocking(move || exercise_state(state_a, state_b))
             .await
@@ -839,7 +1018,8 @@ mod tests {
         config.shared_state.username = Some("vela".to_owned());
         config.shared_state.password_file = Some(password_file.display().to_string());
         let metrics = Arc::new(ServerMetrics::default());
-        let state = open_external_weak_state(&config, metrics).unwrap();
+        let (_db_dir, store) = test_store();
+        let state = open_external_weak_state(&config, store, metrics).unwrap();
         tokio::task::spawn_blocking(move || {
             state.list_instances(Utc::now(), Duration::from_secs(30))
         })
@@ -880,7 +1060,8 @@ mod tests {
         config.shared_state.username = Some("vela".to_owned());
         config.shared_state.password_file = Some(password_file.display().to_string());
         let metrics = Arc::new(ServerMetrics::default());
-        let state = open_external_weak_state(&config, metrics).unwrap();
+        let (_db_dir, store) = test_store();
+        let state = open_external_weak_state(&config, store, metrics).unwrap();
         tokio::task::spawn_blocking(move || {
             state.list_instances(Utc::now(), Duration::from_secs(30))
         })
@@ -898,16 +1079,20 @@ mod tests {
 
         let fail_config = external_config("redis", &url, "fail");
         let metrics = Arc::new(ServerMetrics::default());
-        let error = open_external_weak_state(&fail_config, Arc::clone(&metrics))
-            .err()
-            .expect("fail policy must fail startup");
+        let (_dir, store) = test_store();
+        let error =
+            open_external_weak_state(&fail_config, Arc::clone(&store), Arc::clone(&metrics))
+                .err()
+                .expect("fail policy must fail startup");
         assert_eq!(error.code, ErrorCode::Unavailable);
         assert_eq!(error.details.unwrap()["reason"], "shared_state_unavailable");
         assert!(!metrics.shared_state_up.load(Ordering::Relaxed));
 
         let memory_config = external_config("redis", &url, "memory");
         let metrics = Arc::new(ServerMetrics::default());
-        let state = open_external_weak_state(&memory_config, Arc::clone(&metrics)).unwrap();
+        let state =
+            open_external_weak_state(&memory_config, Arc::clone(&store), Arc::clone(&metrics))
+                .unwrap();
         let status = state.status();
         assert_eq!(status.mode, "memory_fallback");
         assert!(status.degraded);
@@ -926,6 +1111,83 @@ mod tests {
                 .is_some()
         );
         assert!(metrics.shared_state_degraded.load(Ordering::Relaxed));
+        state.add_node_usage(&node_id, "2026-12", 0, 123).unwrap();
+        let usage = state.get_node_usage(&node_id, "2026-12").unwrap();
+        assert_eq!(usage.bytes_out, 123);
+        let local = store.get_period_usage(&node_id, "2026-12").unwrap();
+        assert_eq!(local.bytes_out, 123);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn call_worker_times_out_when_queue_is_full() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<WorkerRequest>(1);
+        let (dummy_tx, _dummy_rx) = std::sync::mpsc::sync_channel(1);
+        tx.try_send(WorkerRequest {
+            operation: WorkerOperation::Ping,
+            reply: dummy_tx,
+        })
+        .unwrap();
+        let started = Instant::now();
+        let error = call_worker(&tx, WorkerOperation::Ping, Duration::from_millis(80)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Timeout);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn redis_timeout_covers_full_roundtrip_and_recovers() {
+        let fake = FakeRedis::start().await;
+        let mut config = external_config("redis", &format!("redis://{}", fake.address), "fail");
+        config.shared_state.request_timeout_ms = 120;
+        let metrics = Arc::new(ServerMetrics::default());
+        let (_dir, store) = test_store();
+        let state = open_external_weak_state(&config, store, metrics).unwrap();
+        let retry_state = Arc::clone(&state);
+        let node_id = NodeId::new();
+        let retry_node = node_id.clone();
+        fake.state.lock().await.stall = true;
+        let started = Instant::now();
+        let result = tokio::task::spawn_blocking(move || state.get_node_usage(&node_id, "2026-12"))
+            .await
+            .unwrap();
+        let error = result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        let details = error.details.expect("timeout details");
+        assert_eq!(details["reason"], "shared_state_unavailable");
+        assert_eq!(details["source_code"], "timeout");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "timeout should be bounded by request_timeout_ms"
+        );
+        fake.state.lock().await.stall = false;
+        tokio::time::sleep(Duration::from_millis(2_100)).await;
+        let value =
+            tokio::task::spawn_blocking(move || retry_state.get_node_usage(&retry_node, "2026-12"))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(value.bytes_out, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn etcd_timeout_covers_full_roundtrip() {
+        let fake = FakeEtcd::start().await;
+        let mut config = external_config("etcd", &fake.url, "fail");
+        config.shared_state.request_timeout_ms = 120;
+        let metrics = Arc::new(ServerMetrics::default());
+        let (_dir, store) = test_store();
+        let state = open_external_weak_state(&config, store, metrics).unwrap();
+        let node_id = NodeId::new();
+        fake.state.lock().await.stall = true;
+        let started = Instant::now();
+        let result = tokio::task::spawn_blocking(move || state.get_node_usage(&node_id, "2026-12"))
+            .await
+            .unwrap();
+        let error = result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        let details = error.details.expect("timeout details");
+        assert_eq!(details["reason"], "shared_state_unavailable");
+        assert_eq!(details["source_code"], "timeout");
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -944,7 +1206,10 @@ mod tests {
 
         let fail_config = external_config("redis", &url, "fail");
         let metrics = Arc::new(ServerMetrics::default());
-        let state = open_external_weak_state(&fail_config, Arc::clone(&metrics)).unwrap();
+        let (_dir, store) = test_store();
+        let state =
+            open_external_weak_state(&fail_config, Arc::clone(&store), Arc::clone(&metrics))
+                .unwrap();
         let result = tokio::task::spawn_blocking(move || {
             state.set_node_presence(&presence(&network_id, &node_id, now))
         })
@@ -958,7 +1223,9 @@ mod tests {
 
         let memory_config = external_config("redis", &url, "memory");
         let metrics = Arc::new(ServerMetrics::default());
-        let state = open_external_weak_state(&memory_config, Arc::clone(&metrics)).unwrap();
+        let state =
+            open_external_weak_state(&memory_config, Arc::clone(&store), Arc::clone(&metrics))
+                .unwrap();
         let network_id = NetworkId::new();
         let node_id = NodeId::new();
         let result = tokio::task::spawn_blocking(move || {
@@ -969,5 +1236,39 @@ mod tests {
         .unwrap();
         assert!(result.unwrap().is_some());
         assert!(metrics.shared_state_degraded.load(Ordering::Relaxed));
+    }
+
+    async fn run_concurrent_usage(backend: &str, url: &str) {
+        let mut config = external_config(backend, url, "fail");
+        config.shared_state.request_timeout_ms = 2_000;
+        let metrics = Arc::new(ServerMetrics::default());
+        let (_dir, store) = test_store();
+        let state_a: Arc<dyn WeakState> =
+            open_external_weak_state(&config, Arc::clone(&store), Arc::clone(&metrics)).unwrap();
+        let state_b: Arc<dyn WeakState> =
+            open_external_weak_state(&config, store, Arc::clone(&metrics)).unwrap();
+        let node_id = NodeId::new();
+        let mut handles = Vec::new();
+        for state in [Arc::clone(&state_a), state_b] {
+            let node_id = node_id.clone();
+            handles.push(tokio::task::spawn_blocking(move || {
+                for _ in 0..10 {
+                    state.add_node_usage(&node_id, "2026-12", 0, 5).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        let usage = state_a.get_node_usage(&node_id, "2026-12").unwrap();
+        assert_eq!(usage.bytes_out, 100, "backend {backend} lost an increment");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn external_backends_share_atomic_usage_counters() {
+        let redis = FakeRedis::start().await;
+        run_concurrent_usage("redis", &format!("redis://{}", redis.address)).await;
+        let etcd = FakeEtcd::start().await;
+        run_concurrent_usage("etcd", &etcd.url).await;
     }
 }

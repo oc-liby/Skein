@@ -29,7 +29,7 @@ use vela_types::{
 
 use crate::config::{RemoteRelayConfig, ServerConfig};
 use crate::metrics::ServerMetrics;
-use crate::store::ServerStore;
+use crate::store::{RelayUsage, ServerStore};
 
 const STALE_INSTANCE_LIMIT: usize = 256;
 
@@ -133,6 +133,18 @@ pub trait WeakState: Send + Sync {
         ttl: Duration,
     ) -> VelaResult<Vec<RelayLoadRecord>>;
 
+    /// Adds bytes to a node's UTC calendar-month relay usage bucket.
+    fn add_node_usage(
+        &self,
+        node_id: &NodeId,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()>;
+
+    /// Reads a node's UTC calendar-month relay usage bucket.
+    fn get_node_usage(&self, node_id: &NodeId, period: &str) -> VelaResult<RelayUsage>;
+
     fn prune(&self, now: DateTime<Utc>, presence_ttl: Duration) -> VelaResult<()>;
 
     fn status(&self) -> WeakStateStatus {
@@ -153,7 +165,7 @@ pub fn open_weak_state(
 ) -> VelaResult<Arc<dyn WeakState>> {
     match config.shared_state.backend.as_str() {
         "memory" => Ok(Arc::new(MemoryWeakState::default())),
-        "redis" | "etcd" => crate::shared_state::open_external_weak_state(config, metrics),
+        "redis" | "etcd" => crate::shared_state::open_external_weak_state(config, store, metrics),
         _ => Ok(Arc::new(SqliteWeakState { store })),
     }
 }
@@ -611,6 +623,21 @@ impl WeakState for SqliteWeakState {
         Ok(records)
     }
 
+    fn add_node_usage(
+        &self,
+        node_id: &NodeId,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()> {
+        self.store
+            .add_period_usage(node_id, period, bytes_in, bytes_out)
+    }
+
+    fn get_node_usage(&self, node_id: &NodeId, period: &str) -> VelaResult<RelayUsage> {
+        self.store.get_period_usage(node_id, period)
+    }
+
     fn prune(&self, now: DateTime<Utc>, presence_ttl: Duration) -> VelaResult<()> {
         let connection = self.store.lock()?;
         connection
@@ -637,6 +664,7 @@ struct MemoryState {
     presence: HashMap<NodeId, PresenceRecord>,
     pending_relays: HashMap<String, PendingRelayRecord>,
     relay_loads: HashMap<String, RelayLoadRecord>,
+    usage: HashMap<(NodeId, String), RelayUsage>,
 }
 
 #[derive(Default)]
@@ -794,6 +822,43 @@ impl WeakState for MemoryWeakState {
             .collect();
         items.sort_by(|left, right| left.relay_id.cmp(&right.relay_id));
         Ok(items)
+    }
+
+    fn add_node_usage(
+        &self,
+        node_id: &NodeId,
+        period: &str,
+        bytes_in: u64,
+        bytes_out: u64,
+    ) -> VelaResult<()> {
+        let mut guard = self.lock()?;
+        let entry = guard
+            .usage
+            .entry((node_id.clone(), period.to_owned()))
+            .or_insert_with(|| RelayUsage {
+                node_id: node_id.clone(),
+                bytes_in: 0,
+                bytes_out: 0,
+                updated_at: Utc::now(),
+            });
+        entry.bytes_in = entry.bytes_in.saturating_add(bytes_in);
+        entry.bytes_out = entry.bytes_out.saturating_add(bytes_out);
+        entry.updated_at = Utc::now();
+        Ok(())
+    }
+
+    fn get_node_usage(&self, node_id: &NodeId, period: &str) -> VelaResult<RelayUsage> {
+        let guard = self.lock()?;
+        Ok(guard
+            .usage
+            .get(&(node_id.clone(), period.to_owned()))
+            .cloned()
+            .unwrap_or(RelayUsage {
+                node_id: node_id.clone(),
+                bytes_in: 0,
+                bytes_out: 0,
+                updated_at: Utc::now(),
+            }))
     }
 
     fn prune(&self, now: DateTime<Utc>, presence_ttl: Duration) -> VelaResult<()> {
