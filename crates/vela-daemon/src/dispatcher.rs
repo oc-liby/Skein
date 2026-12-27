@@ -42,9 +42,10 @@ use vela_types::{
 };
 use vela_types::{
     ForwardCreate, ForwardDeleteParams, ForwardIdParams, ForwardList, ForwardStatusParams,
-    NetworkConnectParams, NetworkDirectModeParams, NetworkNodeList, NetworkTokenCreateParams,
-    NodeDeployParams, NodeEnrollParams, NodeInstallCommandParams, NodeListQuery, NodeRevokeParams,
-    ServiceCreate, ServiceDeleteParams, ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
+    ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams, NetworkNodeList,
+    NetworkTokenCreateParams, NodeDeployParams, NodeEnrollParams, NodeInstallCommandParams,
+    NodeListQuery, NodeRevokeParams, ServiceCreate, ServiceDeleteParams, ServiceIdParams,
+    ServiceList, ServiceUpdate, VirtualIpList,
 };
 use zeroize::Zeroizing;
 
@@ -52,6 +53,7 @@ use crate::diagnostics::build_diagnosis;
 use crate::events::SubscriptionState;
 use crate::forward::ForwardManager;
 use crate::import_export::{apply_import, export_hosts, plan_import, preview_for};
+use crate::metrics::DaemonMetrics;
 use crate::network::NetworkManager;
 use crate::operations::OperationManager;
 use crate::sessions::SessionManager;
@@ -113,7 +115,9 @@ pub const CAPABILITIES: &[&str] = &[
     "forward.start",
     "forward.stop",
     "forward.status",
+    "forward.traffic.history",
     "forward.events",
+    "metrics",
 ];
 
 const MAX_BATCH_OPERATIONS: usize = 100;
@@ -146,6 +150,8 @@ pub struct Dispatcher {
     endpoint: String,
     started_at: Instant,
     active_connections: Arc<AtomicUsize>,
+    metrics_listen: Option<String>,
+    metrics: Arc<DaemonMetrics>,
     capabilities: Vec<String>,
 }
 
@@ -165,6 +171,8 @@ impl Dispatcher {
         endpoint: String,
         started_at: Instant,
         active_connections: Arc<AtomicUsize>,
+        metrics_listen: Option<String>,
+        metrics: Arc<DaemonMetrics>,
     ) -> Self {
         Self {
             hosts,
@@ -180,6 +188,8 @@ impl Dispatcher {
             endpoint,
             started_at,
             active_connections,
+            metrics_listen,
+            metrics,
             capabilities: CAPABILITIES
                 .iter()
                 .map(|value| (*value).to_owned())
@@ -194,6 +204,22 @@ impl Dispatcher {
         let dry_run = request.dry_run;
         let idempotency_key = request.idempotency_key.clone();
         let result = self.execute_request(&request, ctx).await;
+        let elapsed = started.elapsed();
+        let elapsed_seconds = elapsed.as_secs_f64();
+        match &result {
+            Ok(outcome) => {
+                self.metrics
+                    .record_request(&method, elapsed_seconds, None, outcome.replayed);
+            }
+            Err(error) => {
+                self.metrics.record_request(
+                    &method,
+                    elapsed_seconds,
+                    Some(error.code.as_str()),
+                    false,
+                );
+            }
+        }
         let duration_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         match result {
             Ok(outcome) => {
@@ -685,6 +711,16 @@ impl Dispatcher {
                     let snapshot = self.forwards.forward_status(params)?;
                     Ok(DispatchOutcome {
                         result: to_value("forward status", &snapshot)?,
+                        operation_id: None,
+                        replayed: false,
+                    })
+                }
+                methods::FORWARD_TRAFFIC_HISTORY => {
+                    let params: ForwardTrafficHistoryParams =
+                        parse_params(&request.method, &request.params)?;
+                    let history = self.store.list_forward_traffic_samples(&params)?;
+                    Ok(DispatchOutcome {
+                        result: to_value("forward traffic history", &history)?,
                         operation_id: None,
                         replayed: false,
                     })
@@ -2618,6 +2654,7 @@ impl Dispatcher {
             event_seq: self.store.event_seq().unwrap_or(0),
             running_operations: self.operations.running_count(),
             capabilities: self.capabilities.clone(),
+            metrics_listen: self.metrics_listen.clone(),
         }
     }
 

@@ -6,7 +6,7 @@
 
 - **持久事件**：写入 SQLite `event_log`，`EventEnvelope.seq` 为 `event_log.seq`（自增主键，重启后单调延续），`ephemeral` 省略或为 `false`。包括 `host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`（内嵌节点目标侧代理监听/错误/停止快照）、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`、`host.imported`；SFTP 传输的持久状态通过 `operation.*` 与 `operations` 表表达。
 - **临时事件**：仅通过内存事件总线实时推送，不写入 `event_log`，`ephemeral=true`，`seq` 使用高半区（`>= 2^63`），不参与游标排序。当前为 `session.output`（payload 带会话内 `seq`/`offset`/`bytes`）、`sftp.progress`（payload 带 `operation_id`、`transferred_bytes`、`total_bytes`、`percent`）与 `forward.traffic`（payload 带 `forward_id`、当前 `path`、`ForwardStats`）。
-- 临时事件不重放：`session.output` 的恢复依靠 `session.read` 读取环形缓冲；`sftp.progress` 只作进度提示，最终状态以 `operation.get/wait` 为准；`forward.traffic` 只作实时统计增量，最终状态与累计值以 `forward.status`/`forward.get` 为准。
+- 临时事件不重放：`session.output` 的恢复依靠 `session.read` 读取环形缓冲；`sftp.progress` 只作进度提示，最终状态以 `operation.get/wait` 为准；`forward.traffic` 只作实时统计增量，最终状态与累计值以 `forward.status`/`forward.get` 为准；需要历史趋势时查询 `forward.traffic.history`（来自 daemon 周期落库的 `forward_traffic_samples`，不是事件重放）。
 
 ## 2. 游标与无缺口语义
 

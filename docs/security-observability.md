@@ -137,7 +137,7 @@
 - **健康检查**：`system.health`（CLI `vela health --json`、GUI 控制台）返回：
   - 状态（`ok`/`degraded`）、版本、API 版本、协议版本；
   - PID、uptime、存储 `ok` 与 schema 版本；
-  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.events`）。
+  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.traffic.history`/`forward.events`/`metrics`）与可选 `metrics_listen`。
   - 会话快照：`kind`（`ssh`/`local`）、本机会话 `shell`、`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
 - **结构化诊断**：`system.diagnose` / `vela diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
 - **桌面生命周期诊断（M6）**：`vela-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
@@ -145,6 +145,7 @@
 - **请求关联**：`RequestId`、`OperationId`、`Event.seq`、`session_id`、`connection_id` 贯穿 RPC、审计、事件与日志。
 - **M3 网络状态与事件**：`NetworkStatus` 暴露虚拟网卡/接口/本地 VIP/网段/路由、服务器地址与角色、节点在线与 VIP、每个对端路径（直连/中继/不可达）、直连地址/候选/NAT 类型、RTT/抖动/丢包/吞吐、中继服务器/会话 ID/配额、MTU/metric、汇总与 `seq`；`network.node.state`/`network.path.changed` 持久化到 `event_log` 并支持 `event.replay`。状态与事件绝不包含中继票据。
 - **M4 转发状态与事件**：`ForwardView` 暴露监听地址/端口、目标节点/VIP/端口、当前 `peer_path`、`ForwardStats`（活动/累计/拒绝连接、字节/数据报、建连延迟、最近数据面错误）与最近状态/错误；`forward.state`/`service.*` 持久化到 `event_log`，`forward.traffic` 为 ephemeral 高半区事件；`forward.status.seq` 与事件日志对齐。日志仅记录 ID/地址/状态/字节数/错误码，不记录转发载荷。
+- **转发流量历史**：daemon 每 250ms 对账并对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s）记录累计 `ForwardStats` 快照到 `forward_traffic_samples`（v10；停止/降级/删除前补写末笔）；`forward.traffic.history` 只读查询（`since/until/limit`，默认 200/最大 5000），CLI `vela forward history` 与 GUI 转发页“流量历史”面板使用；保留由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168）控制，启动/设置变更/60 秒维护清理。样本只含 ID、路径枚举、计数与可选数据面错误文本，不记录载荷内容。
 - **服务器指标与健康（M3/M5）**：`vela-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，包含：
   - 协调：`vela_coordination_online_nodes`、`registrations_total`、`registration_failures_total`、`auth_failures_total`、`cert_renewals_total`、`relay_allocations_total`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`、`requests_total{method}`、`request_duration_seconds{method}`（直方图）、`rpc_errors_total{method,code}`；
   - 中继：`vela_relay_active_sessions`、`pending_sessions`、`capacity_sessions`、`sessions_total`、`bytes_forwarded_total`、`session_bytes_total`、`quota_rejections_total`、`rate_limit_rejections_total`、`rejections_total{reason}`、`session_duration_seconds`（直方图）；可选 `vela_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 才输出，默认关闭）；
@@ -152,7 +153,8 @@
   - 弱状态：`vela_server_shared_state_up`、`vela_server_shared_state_degraded`、`vela_server_shared_state_errors_total`；`/status` 新增 `shared_state: {backend, up, degraded, errors_total}`。外部后端凭据只从 `shared_state.password_file` 读取，不进入日志、状态或指标；键内容（含短期中继票据）不导出到指标标签。
   - `health_listen`（默认 `127.0.0.1:8080`）提供 `/livez`、`/readyz`（排水或未就绪返回 503）与 `/status`（JSON 实例状态）；`metrics_listen` 也提供 `/status`。
   - 协调/中继结构化日志记录 `instance_id`、region、错误码、节点/会话 ID、字节数与耗时，不记录载荷、令牌或私钥。
-- **指标埋点位置**：IPC 连接数、事件 seq、运行中操作数已通过 health 暴露；daemon 自身仍无 `/metrics`（由服务器端提供 Prometheus，daemon 指标在后续接入）。
+- **daemon 本地 Prometheus `/metrics`（只读）**：`vela-daemon --metrics-listen`（默认 `127.0.0.1:9187`，`off`/`none` 禁用，或 `VELA_DAEMON_METRICS_LISTEN`）在**仅回环地址**启动只读 HTTP 监听（非回环配置以 `validation_failed` 拒绝；端口被占用时记录 warning 并禁用监听，不影响 daemon 核心；仅响应 `GET /metrics`，其它路径 404、其它方法 405，不提供业务 Web API）。实际监听地址写入 `system.health.metrics_listen`。指标包括：`vela_daemon_build_info{version}`、`vela_daemon_uptime_seconds`、`vela_daemon_schema_version`、`vela_daemon_ipc_connections_active`、`vela_daemon_event_seq`、`vela_daemon_event_subscribers`、`vela_daemon_operations_running`、`vela_daemon_forward_*`（连接/拒绝/字节/数据报聚合与历史样本数）、`vela_daemon_rpc_requests_total`/`vela_daemon_rpc_errors_total`/`vela_daemon_idempotent_replays_total`，以及按方法的 `vela_daemon_rpc_method_requests_total{method}`、`vela_daemon_rpc_request_duration_seconds{method}`（直方图）、`vela_daemon_rpc_method_errors_total{method,code}`。方法标签只使用 `methods::ALL` 白名单，未知方法归一为 `unknown`（防止高基数）；不包含密钥、路径、参数或载荷。
+- **指标埋点位置**：IPC 连接数、事件 seq、运行中操作数同时通过 `system.health` 与 daemon `/metrics` 暴露；daemon RPC 计数/延迟/错误在 `Dispatcher::dispatch` 统一记录。
 
 ### 6.2 规划（M6 后续）
 
@@ -161,7 +163,7 @@
 | daemon | RPC 方法延迟直方图与错误码计数、SQLite 事务耗时、幂等命中/冲突、事件广播滞后、连接/请求堆积 |
 | SSH/PTY/本机 PTY | `session` 快照（含 `kind`/`shell`）与 `session.status`/`session.output`/`session.resized` 暴露状态、重连次数、offset/seq；`ExecResult.route` 暴露 direct/proxy/jump 路径；Prometheus 指标在后续接入 |
 | 文件传输 | `operation.progress` + `sftp.progress` 暴露字节数/百分比/方向/操作 ID；`SftpTransferResult` 暴露 SHA-256、续传量、校验模式与耗时；Prometheus 指标在后续接入 |
-| 网络/中继/转发 | M3 单实例指标 + M4 `ForwardView`/`forward.traffic` + M5 服务器 RPC 延迟/错误码/信令/中继/会话/配额/拒绝原因/灰度/配置重载指标与 OTLP 导出均已实现；后续补充 daemon Prometheus 指标、每租户精细带宽/流量与服务级聚合 |
+| 网络/中继/转发 | M3 单实例指标 + M4 `ForwardView`/`forward.traffic`/`forward.traffic.history` + M5 服务器 RPC 延迟/错误码/信令/中继/会话/配额/拒绝原因/灰度/配置重载指标与 OTLP 导出均已实现；daemon 本地只读 `/metrics` 已接入（RPC 延迟/错误/转发聚合/历史样本数）；后续补充每租户精细带宽/流量与服务级聚合 |
 | 追踪 | M5 已实现服务器侧 OTLP/HTTP JSON span（协调方法、`relay.register`、`relay.session`、`config.reload`，默认关闭、敏感属性脱敏）；本地 IPC → 服务 → 事务 → 事件的 daemon 本地 span 与跨节点载荷级追踪不采集（隐私优先） |
 | 诊断 | `vela diagnose --json` 已实现脱敏摘要；后续支持导出压缩诊断包给维护者 |
 

@@ -58,6 +58,12 @@ vela-daemon --data-dir /tmp/vela-demo --log info
 
 托盘菜单包含：连接状态、显示 Vela、启动守护进程、重新连接守护进程、开机自启、重置窗口位置、退出 Vela。关闭窗口默认隐藏到托盘，不退出 daemon；单实例激活会显示已有窗口。
 
+### 2.3.1 本地只读指标与转发流量历史
+
+- `vela-daemon` 默认在 `127.0.0.1:9187` 启动 Prometheus 文本端点 `GET /metrics`；`--metrics-listen 127.0.0.1:<port>` 或 `VELA_DAEMON_METRICS_LISTEN` 可覆盖，`off`/`none` 禁用。监听地址必须是回环地址（非回环配置被拒绝）；端口占用时只记录 warning 并禁用指标监听，不影响 daemon 核心。实际地址写入 `vela health` / `system.health` 的 `metrics_listen`。端点只提供 `GET /metrics`，不提供业务 Web API。
+- 指标覆盖 RPC 方法请求数/错误码/延迟直方图、幂等重放、IPC 连接、事件 seq/订阅者、运行中操作、转发连接/字节/数据报聚合与历史样本数；README 与 `docs/security-observability.md` 列出完整指标名。
+- 转发流量历史由 daemon 周期落库：`forward.traffic_sample_interval_s`（默认 10 秒）控制采样间隔，`forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制保留；`vela forward history [FORWARD_ID] [--since RFC3339] [--until RFC3339] [--limit N]`、GUI 转发页“流量历史”或 `forward.traffic.history` RPC 查询。实时流量仍以 `forward.traffic` 事件与 `forward status` 为准。
+
 ### 2.4 用户级 systemd 服务（推荐桌面用户）
 
 ```bash

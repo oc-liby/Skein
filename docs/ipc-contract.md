@@ -262,6 +262,7 @@ selected_protocol_version_be16
 - `session.output`、`sftp.progress` 与 `forward.traffic` 是**临时事件**：`EventEnvelope.ephemeral=true`，不写入 `event_log`；其 `seq` 使用高半区（`1<<63` 起的 daemon 本地单调计数）。`session.output` payload 中 `session_id`、`seq`、`offset`、`bytes`、`encoding`、`data` 提供每会话输出排序；服务端按约 20ms/16 KiB 分块合并并限制每轮最多 4 块，若本地事件待发缓冲溢出丢弃了部分原始字节，下一块会带 `gap_bytes`（客户端应回退 `session.read` 从环形缓冲补齐）。`sftp.progress` payload 仅含 `operation_id`、方向、路径、字节数、`total_bytes` 与 `percent`，最终状态以 `operation.*`/`operations` 为准。`forward.traffic` 约每秒在统计变化时推送一次，最终状态以 `forward.status`/`forward.get` 为准。
 - 持久事件以 `event_log.seq` 全局排序且 `ephemeral` 省略为 `false`。
 - **事件游标重放**：`event.replay` 参数 `{ after_seq, topics?, limit? }`（`limit` 默认 1000、最大 5000），返回 `EventReplayResult { events, requested_after_seq, latest_seq, oldest_available_seq, next_after_seq, has_more, resync_required }`。`events` 严格按 seq 升序且 `seq > after_seq`；`has_more=true` 时用 `next_after_seq` 翻页。
+- **转发流量历史**：`forward.traffic` 实时事件保持 ephemeral；daemon 另将运行中转发的累计 `ForwardStats` 快照按 `forward.traffic_sample_interval_s`（默认 10s）写入 `forward_traffic_samples`（停止/降级/删除前补写末笔），通过 `forward.traffic.history` 只读查询（`ForwardTrafficSample` 含 `forward_id`/`service_id`/`node_id`/`path?`/`stats`/`sampled_at`，响应含 `retention` 与 `truncated`）。保留策略由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭）控制，daemon 启动、设置变更、60 秒维护任务触发清理；不写 `event_log`，不改变事件 `seq`。
 - **保留策略**：设置 `events.retention_max_rows`（默认 10000）与 `events.retention_max_age_hours`（默认 168，0 表示不按时间清理）；daemon 在启动、设置变更、事件回放前及 60 秒维护任务中清理。清理不重置 `AUTOINCREMENT`，seq 继续单调增长。
 - **缺口与重连**：`after_seq` 早于当前保留窗口或领先于数据库时，`resync_required=true`。客户端应先 `event.subscribe` 再 `event.replay`，按 seq 去重后衔接实时流；`resync_required=true` 时不得把回放当作完整历史，必须按 [event-replay.md](event-replay.md) 执行“订阅 + 快照 + 游标”回退。
 
@@ -269,7 +270,7 @@ selected_protocol_version_be16
 
 | 方法 | 参数 | 结果 | 幂等键 | dry-run | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `system.health` | `{}` | `Health` | 不支持 | 忽略 | daemon 版本、PID、uptime、存储、连接数、event seq、运行中操作数、能力集（含 `network*`/`node.*` 能力） |
+| `system.health` | `{}` | `Health` | 不支持 | 忽略 | daemon 版本、PID、uptime、存储、连接数、event seq、运行中操作数、能力集（含 `forward.traffic.history`/`metrics` 与 `network*`/`node.*` 能力）及可选 `metrics_listen`（本地只读 `/metrics` 实际监听地址） |
 | `system.version` | `{}` | `VersionInfo` | 不支持 | 忽略 | 产品/API/IPC/Agent 协议范围、方法列表、features |
 | `system.diagnose` | `{}` | `Diagnosis` | 不支持 | 忽略 | 脱敏版本、daemon、SQLite、凭据后端、事件保留/游标与内存日志摘要 |
 | `host.list` | `HostListQuery` | `Page<Host>` | 不支持 | 忽略 | 搜索、分组、多标签、分页、排序 |
@@ -342,6 +343,7 @@ selected_protocol_version_be16
 | `forward.start` | `ForwardIdParams { id }` | `ForwardView` | 支持 | 支持 | 要求网络/虚拟网卡/目标节点 TUN 能力/路径就绪；`loopback_proxy` 还要求目标节点声明 `service-proxy` 能力；绑定本地端口并进入 `active`；不推进 revision |
 | `forward.stop` | `ForwardIdParams { id }` | `ForwardView` | 支持 | 支持 | 停止并释放本地端口，置 `enabled=false`、`status=stopped`；不推进 revision |
 | `forward.status` | `ForwardStatusParams { id? }` | `ForwardStatusSnapshot { id?, items, seq, updated_at }` | 不支持 | 忽略 | 全量或单条转发状态/统计/路径快照，`seq` 对齐事件日志 |
+| `forward.traffic.history` | `ForwardTrafficHistoryParams { forward_id?, since?, until?, limit? }` | `ForwardTrafficHistory { forward_id?, items: ForwardTrafficSample[], retention, truncated }` | 不支持 | 忽略 | 查询持久化的周期流量样本（默认最近 200 条、最大 5000，按时间升序返回）；`since`/`until` 为 RFC3339 闭区间；`limit` 越界或 `since > until` 返回 `validation_failed`；历史在转发删除后仍按保留策略保留 |
 
 ### 6.1 错误码
 

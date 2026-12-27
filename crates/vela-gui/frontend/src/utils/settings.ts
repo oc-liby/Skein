@@ -41,6 +41,21 @@ export const SETTING_SCHEMA: Record<string, SettingSchema> = {
     min: 100,
     max: 10_000_000,
   },
+  "forward.traffic_retention_max_rows": {
+    kind: "integer",
+    min: 100,
+    max: 10_000_000,
+  },
+  "forward.traffic_retention_max_age_hours": {
+    kind: "integer",
+    min: 0,
+    max: 87_600,
+  },
+  "forward.traffic_sample_interval_s": {
+    kind: "integer",
+    min: 1,
+    max: 3_600,
+  },
   "diagnostics.log_tail_lines": {
     kind: "integer",
     min: 10,
@@ -159,6 +174,12 @@ export function settingDescriptionKey(key: string): string | null {
       return "settings.desc.events.retention_max_age_hours";
     case "audit.retention_max_rows":
       return "settings.desc.audit.retention_max_rows";
+    case "forward.traffic_retention_max_rows":
+      return "settings.desc.forward.traffic_retention_max_rows";
+    case "forward.traffic_retention_max_age_hours":
+      return "settings.desc.forward.traffic_retention_max_age_hours";
+    case "forward.traffic_sample_interval_s":
+      return "settings.desc.forward.traffic_sample_interval_s";
     case "diagnostics.log_tail_lines":
       return "settings.desc.diagnostics.log_tail_lines";
     case "proxy.default_credential_ref":

@@ -7,12 +7,18 @@ use vela_types::{
     version::{
         DEFAULT_AUDIT_RETENTION_MAX_ROWS, DEFAULT_DIAGNOSTICS_LOG_TAIL_LINES,
         DEFAULT_EVENT_RETENTION_MAX_AGE_HOURS, DEFAULT_EVENT_RETENTION_MAX_ROWS,
+        DEFAULT_FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS,
+        DEFAULT_FORWARD_TRAFFIC_RETENTION_MAX_ROWS, DEFAULT_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S,
         DEFAULT_TRANSFER_CHUNK_BYTES, DEFAULT_TRANSFER_MAX_BYTES,
         DEFAULT_VAULT_DEK_ROTATE_INTERVAL_DAYS, DEFAULT_VAULT_KEK_ROTATE_INTERVAL_DAYS,
         MAX_AUDIT_RETENTION_MAX_ROWS, MAX_DIAGNOSTICS_LOG_TAIL_LINES,
-        MAX_EVENT_RETENTION_MAX_AGE_HOURS, MAX_EVENT_RETENTION_MAX_ROWS, MAX_TRANSFER_CHUNK_BYTES,
-        MAX_TRANSFER_MAX_BYTES, MAX_VAULT_ROTATE_INTERVAL_DAYS, MIN_AUDIT_RETENTION_MAX_ROWS,
-        MIN_DIAGNOSTICS_LOG_TAIL_LINES, MIN_EVENT_RETENTION_MAX_ROWS, MIN_TRANSFER_CHUNK_BYTES,
+        MAX_EVENT_RETENTION_MAX_AGE_HOURS, MAX_EVENT_RETENTION_MAX_ROWS,
+        MAX_FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS, MAX_FORWARD_TRAFFIC_RETENTION_MAX_ROWS,
+        MAX_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S, MAX_TRANSFER_CHUNK_BYTES, MAX_TRANSFER_MAX_BYTES,
+        MAX_VAULT_ROTATE_INTERVAL_DAYS, MIN_AUDIT_RETENTION_MAX_ROWS,
+        MIN_DIAGNOSTICS_LOG_TAIL_LINES, MIN_EVENT_RETENTION_MAX_ROWS,
+        MIN_FORWARD_TRAFFIC_RETENTION_MAX_ROWS, MIN_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S,
+        MIN_TRANSFER_CHUNK_BYTES,
     },
 };
 
@@ -23,6 +29,10 @@ pub mod keys {
     pub const EVENTS_RETENTION_MAX_ROWS: &str = "events.retention_max_rows";
     pub const EVENTS_RETENTION_MAX_AGE_HOURS: &str = "events.retention_max_age_hours";
     pub const AUDIT_RETENTION_MAX_ROWS: &str = "audit.retention_max_rows";
+    pub const FORWARD_TRAFFIC_RETENTION_MAX_ROWS: &str = "forward.traffic_retention_max_rows";
+    pub const FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS: &str =
+        "forward.traffic_retention_max_age_hours";
+    pub const FORWARD_TRAFFIC_SAMPLE_INTERVAL_S: &str = "forward.traffic_sample_interval_s";
     pub const DIAGNOSTICS_LOG_TAIL_LINES: &str = "diagnostics.log_tail_lines";
     pub const PROXY_DEFAULT_CREDENTIAL_REF: &str = "proxy.default_credential_ref";
     pub const VAULT_DEK_ROTATE_INTERVAL_DAYS: &str = "vault.dek_rotate_interval_days";
@@ -74,6 +84,24 @@ pub fn definitions() -> Vec<SettingDefinition> {
             description: "Maximum persisted audit rows",
             sensitive: false,
             default_value: json!(DEFAULT_AUDIT_RETENTION_MAX_ROWS),
+        },
+        SettingDefinition {
+            key: keys::FORWARD_TRAFFIC_RETENTION_MAX_ROWS,
+            description: "Maximum persisted forward traffic history samples",
+            sensitive: false,
+            default_value: json!(DEFAULT_FORWARD_TRAFFIC_RETENTION_MAX_ROWS),
+        },
+        SettingDefinition {
+            key: keys::FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS,
+            description: "Maximum forward traffic history age in hours (0 disables age pruning)",
+            sensitive: false,
+            default_value: json!(DEFAULT_FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS),
+        },
+        SettingDefinition {
+            key: keys::FORWARD_TRAFFIC_SAMPLE_INTERVAL_S,
+            description: "Minimum interval in seconds between persisted forward traffic samples",
+            sensitive: false,
+            default_value: json!(DEFAULT_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S),
         },
         SettingDefinition {
             key: keys::DIAGNOSTICS_LOG_TAIL_LINES,
@@ -152,6 +180,24 @@ pub fn validate_setting_value(key: &str, value: &Value) -> VelaResult<Value> {
             key,
             u64::from(MIN_AUDIT_RETENTION_MAX_ROWS),
             u64::from(MAX_AUDIT_RETENTION_MAX_ROWS),
+        )?,
+        keys::FORWARD_TRAFFIC_RETENTION_MAX_ROWS => integer_in_range(
+            value,
+            key,
+            u64::from(MIN_FORWARD_TRAFFIC_RETENTION_MAX_ROWS),
+            u64::from(MAX_FORWARD_TRAFFIC_RETENTION_MAX_ROWS),
+        )?,
+        keys::FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS => integer_in_range(
+            value,
+            key,
+            0,
+            u64::from(MAX_FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS),
+        )?,
+        keys::FORWARD_TRAFFIC_SAMPLE_INTERVAL_S => integer_in_range(
+            value,
+            key,
+            u64::from(MIN_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S),
+            u64::from(MAX_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S),
         )?,
         keys::DIAGNOSTICS_LOG_TAIL_LINES => integer_in_range(
             value,

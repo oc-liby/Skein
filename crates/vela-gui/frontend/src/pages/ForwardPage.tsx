@@ -16,6 +16,7 @@ import { daemonApi } from "../api/daemon";
 import type {
   ForwardCreate,
   ForwardPatch,
+  ForwardTrafficHistory,
   ForwardView,
   NetworkNode,
   ServiceCreate,
@@ -126,6 +127,9 @@ export function ForwardPage() {
     | null
   >(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [history, setHistory] = useState<ForwardTrafficHistory | null>(null);
+  const [historyForwardId, setHistoryForwardId] = useState("");
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const refresh = async (manual = false) => {
     if (!bridgeStatus.daemon_connected) return;
@@ -150,11 +154,41 @@ export function ForwardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridgeStatus.daemon_connected]);
 
+  const refreshHistory = async (forwardId = historyForwardId) => {
+    if (!bridgeStatus.daemon_connected) return;
+    try {
+      const result = await daemonApi.forwardTrafficHistory({
+        ...(forwardId ? { forward_id: forwardId } : {}),
+        limit: 120,
+      });
+      setHistory(result);
+      setHistoryError(null);
+    } catch (cause) {
+      setHistoryError(errorMessage(cause));
+    }
+  };
+
+  useEffect(() => {
+    if (!bridgeStatus.daemon_connected) return;
+    void refreshHistory();
+    const timer = window.setInterval(() => {
+      void refreshHistory();
+    }, 5_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bridgeStatus.daemon_connected, historyForwardId, forwards.length]);
+
   const serviceName = useMemo(() => {
     const map = new Map<string, string>();
     for (const service of services) map.set(service.id, service.name);
     return map;
   }, [services]);
+
+  const forwardName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const forward of forwards) map.set(forward.id, forward.name);
+    return map;
+  }, [forwards]);
 
   const summary = useMemo(() => {
     const active = forwards.filter((item) => item.status === "active").length;
@@ -643,6 +677,107 @@ export function ForwardPage() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="card" style={{ marginBottom: 14 }}>
+        <div className="card-header">
+          <div>
+            <h3>{t("forward.history")}</h3>
+            <p>{t("forward.historyDesc")}</p>
+          </div>
+          <div className="row-actions">
+            <select
+              value={historyForwardId}
+              aria-label={t("forward.historyFilter")}
+              onChange={(event) => setHistoryForwardId(event.target.value)}
+            >
+              <option value="">{t("forward.historyAll")}</option>
+              {forwards.map((forward) => (
+                <option key={forward.id} value={forward.id}>
+                  {forward.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="icon-btn"
+              title={t("common.refresh")}
+              onClick={() => void refreshHistory()}
+            >
+              <RefreshCw size={14} />
+            </button>
+          </div>
+        </div>
+        {historyError ? <InlineError message={historyError} /> : null}
+        {history ? (
+          <>
+            <p className="muted">
+              {t("forward.historyRetention", {
+                rows: formatNumber(history.retention.max_rows),
+                hours: history.retention.max_age_hours,
+                interval: history.retention.sample_interval_s,
+              })}
+            </p>
+            {history.truncated ? (
+              <p className="muted">{t("forward.historyTruncated")}</p>
+            ) : null}
+            {history.items.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<Activity size={20} />}
+                title={t("forward.historyEmpty")}
+                description={t("forward.historyEmptyDesc")}
+              />
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{t("forward.historySampled")}</th>
+                      <th>{t("common.name")}</th>
+                      <th>{t("forward.path")}</th>
+                      <th>{t("forward.historyActive")}</th>
+                      <th>{t("forward.historyTotal")}</th>
+                      <th>{t("forward.historyRejected")}</th>
+                      <th>{t("forward.traffic")}</th>
+                      <th>{t("forward.datagrams")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...history.items].reverse().map((sample, index) => (
+                      <tr key={`${sample.forward_id}-${sample.sampled_at}-${index}`}>
+                        <td className="mono">{formatDateTime(sample.sampled_at)}</td>
+                        <td>{forwardName.get(sample.forward_id) ?? shortId(sample.forward_id, 12)}</td>
+                        <td>
+                          {sample.path ? (
+                            <StatusBadge tone={pathTone(sample.path)} dot>
+                              {t(`status.${sample.path}`)}
+                            </StatusBadge>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td>{sample.stats.connections_active}</td>
+                        <td>{formatNumber(sample.stats.connections_total)}</td>
+                        <td>{formatNumber(sample.stats.connections_rejected)}</td>
+                        <td>
+                          ↑ {formatBytes(sample.stats.bytes_sent)} · ↓{" "}
+                          {formatBytes(sample.stats.bytes_received)}
+                        </td>
+                        <td>
+                          {formatNumber(sample.stats.datagrams_sent)} /{" "}
+                          {formatNumber(sample.stats.datagrams_received)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        ) : historyError ? null : (
+          <p className="muted">{t("common.loading")}</p>
         )}
       </section>
 

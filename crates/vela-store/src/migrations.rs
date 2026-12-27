@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use vela_types::{VelaError, VelaResult};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 9;
+pub const CURRENT_SCHEMA_VERSION: u32 = 10;
 
 struct Migration {
     version: u32,
@@ -61,6 +61,11 @@ const MIGRATIONS: &[Migration] = &[
         version: 9,
         name: "network_service_proxies",
         sql: include_str!("../migrations/0009_network_service_proxies.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "forward_traffic",
+        sql: include_str!("../migrations/0010_forward_traffic.sql"),
     },
 ];
 

@@ -95,6 +95,7 @@ pub mod methods {
     pub const FORWARD_START: &str = "forward.start";
     pub const FORWARD_STOP: &str = "forward.stop";
     pub const FORWARD_STATUS: &str = "forward.status";
+    pub const FORWARD_TRAFFIC_HISTORY: &str = "forward.traffic.history";
 
     pub const ALL: &[&str] = &[
         SYSTEM_HEALTH,
@@ -170,6 +171,7 @@ pub mod methods {
         FORWARD_START,
         FORWARD_STOP,
         FORWARD_STATUS,
+        FORWARD_TRAFFIC_HISTORY,
     ];
 }
 
@@ -285,6 +287,8 @@ pub struct Health {
     pub event_seq: u64,
     pub running_operations: usize,
     pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics_listen: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

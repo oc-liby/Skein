@@ -38,7 +38,7 @@ CREATE TABLE schema_migrations (
   3. 校验最终版本等于编译期 `CURRENT_SCHEMA_VERSION`。
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
 
-## 3. 当前 schema（v9）
+## 3. 当前 schema（v10）
 
 ### 3.1 `groups`
 
@@ -292,6 +292,9 @@ CREATE TABLE settings (
 | `events.retention_max_rows` | `10000` | 100–10000000 | 持久事件最大行数 |
 | `events.retention_max_age_hours` | `168` | 0–87600 | 事件最大保留时长（0=不按时间） |
 | `audit.retention_max_rows` | `50000` | 100–10000000 | 审计最大行数 |
+| `forward.traffic_retention_max_rows` | `50000` | 100–10000000 | 转发流量历史最大行数 |
+| `forward.traffic_retention_max_age_hours` | `168` | 0–87600 | 转发流量历史最大保留时长（0=不按时间） |
+| `forward.traffic_sample_interval_s` | `10` | 1–3600 | 转发流量样本最小落库间隔（秒） |
 | `diagnostics.log_tail_lines` | `200` | 10–5000 | 诊断日志摘要条数 |
 | `proxy.default_credential_ref` | `null` | 敏感：`null` 或 `proxy_password` credential_ref | 未显式配置代理密码时的默认引用 |
 
@@ -393,7 +396,37 @@ CREATE INDEX idx_forwards_enabled ON forwards(enabled);
 - `bind_address` 规范化为 IP 文本；非回环绑定要求 `allow_non_loopback=1` 并写入审计。配置层先检查同协议/同端口的地址重叠（含 `0.0.0.0`/`::` 通配），运行前再做 OS bind 检查。
 - `enabled` 是期望运行态（重启恢复依据），`status` 是最近物化状态（`stopped`/`starting`/`active`/`degraded`/`failed`），`last_error_json` 序列化 `VelaError`（含稳定错误码与 `details.reason`）。
 - `revision` 只随用户修改配置递增（create=1，update+1）；`forward.start/stop` 与后台对账只更新 `enabled/status/last_error/updated_at`，不推进 revision，避免运行时变化造成客户端乐观锁冲突。
-- 运行态变化与 `forward.state` 事件在同一 `BEGIN IMMEDIATE` 事务中写入；`forward.traffic` 为内存 ephemeral 事件，不写表。
+- 运行态变化与 `forward.state` 事件在同一 `BEGIN IMMEDIATE` 事务中写入；`forward.traffic` 仍为内存 ephemeral 实时事件，不写 `event_log`。
+
+### 3.12.1 `forward_traffic_samples`（v10 新增）
+
+```sql
+CREATE TABLE forward_traffic_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    forward_id TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    sampled_at TEXT NOT NULL,
+    path TEXT,
+    connections_active INTEGER NOT NULL,
+    connections_total INTEGER NOT NULL,
+    connections_rejected INTEGER NOT NULL,
+    bytes_sent INTEGER NOT NULL,
+    bytes_received INTEGER NOT NULL,
+    datagrams_sent INTEGER NOT NULL,
+    datagrams_received INTEGER NOT NULL,
+    last_connect_latency_ms REAL,
+    last_error TEXT
+);
+CREATE INDEX idx_forward_traffic_samples_forward_time
+    ON forward_traffic_samples(forward_id, sampled_at DESC);
+CREATE INDEX idx_forward_traffic_samples_time
+    ON forward_traffic_samples(sampled_at);
+```
+
+- 样本是`ForwardStats`的累计快照（非逐包/逐秒明细）：daemon 对运行中的每个转发按 `forward.traffic_sample_interval_s`（默认 10 秒）在统计变化时写入；转发被停止/删除/进入降级前会补写最后一笔样本。`path` 记录采样时的对端路径（停止时未知为 `NULL`）。
+- 历史表不带外键：转发/服务被删除后历史仍按保留策略保留，`forward_id`/`service_id`/`node_id` 仅作为查询与展示标签。
+- `forward_traffic_samples` 不通过事件流实时推送；查询由 `forward.traffic.history` RPC 提供（按 `sampled_at` 倒序取最近 `limit` 条后按时间升序返回，`truncated` 标记是否还有更早记录）。保留策略由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制；daemon 启动、设置变更与 60 秒维护任务触发清理。
 
 ### 3.13 服务器 SQLite（`vela-server`，M3/M5）
 
@@ -517,9 +550,9 @@ CREATE TABLE sessions (
 | 会话/终端 | 运行时输出缓冲在内存；SSH 会话写 `sessions` 检查点（v7）支持 daemon 重启后按原 ID 重连；本机 PTY 会话（`kind=local`）为临时会话、仅存内存；`session.status`/`session.resized` 落库 | 会话输出不落盘；本机 PTY 会话不写检查点、不跨 daemon 重启恢复；本机会话无 `credential_ref`/`host_key_fingerprint` |
 | 凭据 | 元数据表已启用、信封加密保险库、引用存在性校验、单向 CLI 导入、DEK/KEK 手工与周期轮换、Argon2id 加密迁移包 | 真实 OS Keychain 轮换桌面端实测 |
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
-| 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*` | 归档/压缩与哈希链（后续） |
+| 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*`；转发流量另以 `forward_traffic_samples` 周期落库并可查询 | 归档/压缩与哈希链（后续） |
 | 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；服务器节点/VIP/令牌/用量/弱状态/月度配额在 `server.db` | 多网络聚合、流量历史持久化（可选）；外部共享状态适配器（未实现） |
+| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/用量/弱状态（SQLite/内存/Redis/etcd，后者假服务验证）/月度配额在 `server.db` 或外部弱状态存储 | 多网络聚合；真实外部弱状态实例与跨区域验证 |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。

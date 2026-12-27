@@ -218,7 +218,7 @@ vela events [--topic PATTERN]... [--after-seq N] [--limit N]
 - 普通模式：每行 `[seq] topic resource_id <payload JSON>`。
 - Ctrl-C 退出码 0；daemon 关闭导致事件流断开时返回 `unavailable`（退出码 6）。
 - 已启用主题：`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`、`forward.created/updated/deleted/state/traffic`、`session.status`、`session.resized`、`session.output`、`sftp.progress`、`settings.updated`、`host.imported`。
-- 持久事件（`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.*`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`、`host.imported`）写入 `event_log` 并可由 `event.replay` 重放；`session.output`、`sftp.progress` 与 `forward.traffic` 带 `"ephemeral": true`，只实时推送、不落盘，其 `seq` 使用高半区（`>= 2^63`）。`session.output` 的 payload 内 `seq`/`offset`/`bytes` 提供每会话输出排序，缓冲缺口时回退 `session.read`；`sftp.progress` 只作提示，最终状态以 `operation get/wait` 为准；`forward.traffic` 每秒仅在统计变化时推送，最终状态以 `forward status` / `forward get` 为准。
+- 持久事件（`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.*`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`、`host.imported`）写入 `event_log` 并可由 `event.replay` 重放；`session.output`、`sftp.progress` 与 `forward.traffic` 带 `"ephemeral": true`，只实时推送、不写入事件日志，其 `seq` 使用高半区（`>= 2^63`）。`session.output` 的 payload 内 `seq`/`offset`/`bytes` 提供每会话输出排序，缓冲缺口时回退 `session.read`；`sftp.progress` 只作提示，最终状态以 `operation get/wait` 为准；`forward.traffic` 每秒仅在统计变化时推送，最终状态以 `forward status` / `forward get` 为准；需要历史趋势时调用 `forward.traffic.history`（独立落库样本，不写入事件日志）。
 - 网络事件 payload：`network.node.state` 为 `NodeStateEvent`（`network_id`、`node`、`change`、`occurred_at`），`network.path.changed` 为 `PathChangeEvent`（`network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`）。先调用 `vela network status` 取全量快照（含 `seq`），再以 `vela events --topic "network.*"` 订阅；重连时用 `--after-seq` 补齐保留窗口内事件，缺口按 `resync_required` 回退快照。
 - 转发事件 payload：`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。先取 `vela forward status` 快照（含 `seq`），再订阅 `--topic "forward.*" --topic "service.*"`，按 seq 无缝衔接。
 - 游标缺口：若回放返回 `resync_required=true`（游标早于保留窗口或领先于数据库），或全主题实时流/事件订阅 `Lagged` 后无法从保留窗口补齐，CLI 以 `conflict`（退出码 5，`details.resync_required=true`）退出，并提示调用方按 `docs/event-replay.md` 执行快照重同步；在保留窗口内则自动回放补齐实现无缺口衔接。
@@ -367,6 +367,9 @@ vela settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 | `events.retention_max_rows` | `10000` | 100–10000000 |
 | `events.retention_max_age_hours` | `168` | 0–87600（0 表示不按时间清理） |
 | `audit.retention_max_rows` | `50000` | 100–10000000 |
+| `forward.traffic_retention_max_rows` | `50000` | 100–10000000 |
+| `forward.traffic_retention_max_age_hours` | `168` | 0–87600（0 表示不按时间清理） |
+| `forward.traffic_sample_interval_s` | `10` | 1–3600 |
 | `diagnostics.log_tail_lines` | `200` | 10–5000 |
 | `proxy.default_credential_ref` | `null` | 敏感项：只接受 `null` 或 `cred_<32 hex>`，且必须引用 `proxy_password` 凭据 |
 | `vault.dek_rotate_interval_days` | `30` | 0–3650；0 关闭凭据 DEK 自动轮换 |
@@ -374,7 +377,7 @@ vela settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 
 - 任意设置值中出现 `password`/`secret`/`token`/`private_key`/`passphrase` 等敏感字段时以 `validation_failed` 拒绝；敏感设置只保存 `credential_ref`，秘密必须经 `vela credential import` 写入保险库。
 - 成功写入产生 `settings.updated` 持久事件（payload 含 `key`、`value`、`previous_value`、`item`），并写入审计；`settings.set` 支持 `--dry-run` 与 `--idempotency-key`；重启后保持。
-- 设置变更立即影响对应行为：`transfer.*` 作为 SFTP 默认值（请求显式参数优先）；`events.retention*`/`audit.retention_max_rows` 在 daemon 启动、设置变更、60 秒维护任务与事件回放前触发清理；`diagnostics.log_tail_lines` 控制诊断日志摘要条数。
+- 设置变更立即影响对应行为：`transfer.*` 作为 SFTP 默认值（请求显式参数优先）；`events.retention*`/`audit.retention_max_rows`/`forward.traffic_retention_*` 在 daemon 启动、设置变更与 60 秒维护任务（事件回放前亦会清理事件）触发清理；`forward.traffic_sample_interval_s` 控制转发流量历史最小采样间隔；`diagnostics.log_tail_lines` 控制诊断日志摘要条数。
 
 ### 2.13 审计查询与导出
 
@@ -486,6 +489,7 @@ vela forward delete <FORWARD_ID> [--revision N]
 vela forward start <FORWARD_ID>
 vela forward stop <FORWARD_ID>
 vela forward status [FORWARD_ID]
+vela forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--limit <N>]
 ```
 
 - 命名空间严格分离：`service` 定义目标（`svc_`，`network_id`、`node_id`、协议、目标虚拟 IP/端口与 `TargetPolicy`）；`forward` 定义本机监听（`fwd_`，`service_id`、`bind_address`、`local_port`、`enabled`、`status`、`max_connections`、`idle_timeout_ms`、`allow_non_loopback`、`revision`）。`forward` 创建/更新时复制 service 的目标快照，之后 service 修改不影响已存在 forward；仍被引用时删除 service 返回 `conflict`（`details.reason=service_in_use`、`details.references` 列出 forward ID）。
@@ -495,6 +499,7 @@ vela forward status [FORWARD_ID]
 - `forward start` 仅在网络已连接、本地虚拟网卡存在且虚拟网段路由已安装、目标节点在线且声明 `tun` 能力（`loopback_proxy` 还须声明 `service-proxy`）、目标虚拟 IP 匹配、peer 路径为 `direct` 或 `relayed` 时绑定监听并进入 `active`；否则返回 `unavailable`（`details.reason=network_not_connected|virtual_interface_unavailable|target_peer_offline|target_tun_unavailable|target_service_proxy_unavailable|peer_path_connecting` 等）且保持 `stopped`。`forward stop` 释放本地端口并设置 `enabled=false`；start/stop 不推进配置 `revision`。
 - `forward update` 支持修改名称、所属 service、监听地址/端口、并发/空闲限制与回环确认；运行中更新会原子重启本地监听，新配置绑定失败时恢复旧监听并返回错误，数据库保持旧定义。`--revision` 缺省时 CLI 自动读取当前 revision；并发修改返回 `conflict`（含 `current_revision`）。
 - `forward list` 返回 `ForwardList { items: ForwardView[] }`；`forward get` 返回 `ForwardView`；`forward status [ID]` 返回 `ForwardStatusSnapshot { id?, items, seq, updated_at }`，`seq` 与 `event_log` 对齐。`ForwardView` 在 `ForwardSpec` 字段基础上展开 `stats`（`connections_active/total/rejected`、`bytes_sent/received`、`datagrams_sent/received`、`last_connect_latency_ms?`、`last_error?`）与 `peer_path?`。
+- `forward history [FORWARD_ID]` 调用 `forward.traffic.history`，返回 `ForwardTrafficHistory { forward_id?, items, retention{max_rows,max_age_hours,sample_interval_s}, truncated }`；`items` 为 `ForwardTrafficSample[]`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`sampled_at`），按 `sampled_at` 升序返回最近 `limit`（默认 200、最大 5000）条匹配样本，`truncated=true` 表示还有更早记录。`--since`/`--until` 为 RFC3339 闭区间过滤。历史由 daemon 对运行中转发按 `forward.traffic_sample_interval_s` 周期落库（停止/降级/删除前补写最后一笔）；`forward.traffic` 事件仍是实时 ephemeral 流。
 - 状态机与自动恢复：`stopped`/`starting`/`active`/`degraded`/`failed`。对端离线或路径不可达时 `active -> degraded` 并关闭监听；网络断开/虚拟网卡不可用/启动失败进入 `failed` 并关闭监听。`enabled=true` 的转发在路径或网络恢复后自动重新绑定；direct↔relay 切换保留监听、不要求重建，已有 TCP 连接依赖内核重传继续（若中断超过 TCP 超时需客户端重连）。
 - dry-run 与幂等：`service.create/update/delete`、`forward.create/update/delete/start/stop` 支持 `--dry-run`（返回完整校验后的预览，不写库/不绑定端口/不发事件）和 `--idempotency-key`（同 key 同请求返回 `meta.idempotent_replay=true`）。`--file -` 从 stdin 读取 JSON 对象；未知字段由 daemon 拒绝（`invalid_request`）。
 

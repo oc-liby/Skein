@@ -112,6 +112,8 @@ scripts/install-daemon.sh uninstall --mode user
 | 转发端口冲突 | `forward.status` / `conflict`；检查本机端口与现有 forward；更新/删除冲突项 |
 | 策略拒绝 | `service` 的 allowed/denied CIDR/端口；deny 优先；非回环绑定需要显式 `allow_non_loopback` 与审计 |
 | 目标 `127.0.0.1` 服务不可访问 | 先确认目标 Agent 配置了显式白名单（`vela-agent run --service-proxy tcp:8080=8080`、`node deploy/install-command --service-proxy ...` 或 GUI 网络页），重启后 `vela node list` 应出现 `service-proxy` 能力；再以 `vela service create ... --loopback-port 8080` 声明 `loopback_proxy` 并启动 `forward`。若 forward 仍 `degraded` 且 `details.reason=target_service_proxy_unavailable`，说明目标未声明能力或白名单未启用；检查目标 `127.0.0.1:8080` 服务、VIP 监听端口冲突与 Agent 日志。 |
+| `vela forward history` 为空 | 历史只记录运行中转发按 `forward.traffic_sample_interval_s`（默认 10s）产生且统计变化的样本；确认转发处于运行/曾有流量、已等待采样间隔，并用 `forward status` 核对累计计数；查看 `vela settings get forward.traffic_sample_interval_s` 与保留策略。 |
+| 本地 `/metrics` 不可访问 | 查看 `vela --json health` 的 `metrics_listen`（默认 `127.0.0.1:9187`，`off`/`none` 禁用）；端口被占用时 daemon 日志有 warning 且不阻塞核心；非回环 `--metrics-listen` 会被拒绝；端点仅支持 `GET /metrics`（其它路径 404、其它方法 405）。 |
 | Agent 日志/`--json` 输出 | 用 `RUST_LOG=debug`（PowerShell：`$env:RUST_LOG="debug"`）开启 `vela-agent` 日志；日志只写 stderr，`--json` 的 stdout 仅输出子命令约定的 JSON（`run --json` 为启动摘要），重定向时可分别保存。内嵌节点代理状态可在 `vela network status` 的 `service_proxies` 或 `service.proxy.state` 事件中查看；独立 Agent 当前不回传 daemon。 |
 
 ## 8. 事件、设置与审计
@@ -120,6 +122,7 @@ scripts/install-daemon.sh uninstall --mode user
 - 事件保留行数/小时数在设置中调整；ephemeral 输出事件不可重放；
 - 设置值被拒绝：查看 `validation_failed` 详情；敏感设置只接受 `credential_ref` 或 `null`，不要传明文；
 - 审计查询无结果：确认过滤条件与时间范围（RFC3339），并检查 `audit.retention_max_rows`。
+- 转发历史样本被清理：检查 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）。
 
 ## 9. 数据库与升级
 

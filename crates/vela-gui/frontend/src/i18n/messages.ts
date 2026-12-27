@@ -750,6 +750,9 @@ export const zh = {
   "settings.desc.events.retention_max_rows": "事件历史最多保留的行数。",
   "settings.desc.events.retention_max_age_hours": "事件历史最长保留小时数，0 表示不按时间清理。",
   "settings.desc.audit.retention_max_rows": "审计日志最多保留的行数。",
+  "settings.desc.forward.traffic_retention_max_rows": "转发流量历史最多保留的行数。",
+  "settings.desc.forward.traffic_retention_max_age_hours": "转发流量历史最长保留小时数，0 表示不按时间清理。",
+  "settings.desc.forward.traffic_sample_interval_s": "转发流量样本的最小落库间隔（秒）。",
   "settings.desc.diagnostics.log_tail_lines": "诊断快照附带的内存日志条数。",
   "settings.desc.proxy.default_credential_ref": "未显式配置代理凭据时使用的 proxy_password credential_ref。",
   "settings.desc.vault.dek_rotate_interval_days":
@@ -1016,6 +1019,20 @@ export const zh = {
   "forward.proxyDatagrams": "数据报 {sent}/{received}",
   "forward.events": "转发事件",
   "forward.eventsDesc": "服务与转发状态变化事件；流量统计在表格中实时刷新。",
+  "forward.history": "流量历史",
+  "forward.historyDesc":
+    "daemon 周期性落库的转发流量样本（按保留策略清理）；实时流量仍以表格与 forward.traffic 事件为准。",
+  "forward.historyAll": "全部转发",
+  "forward.historyFilter": "筛选转发",
+  "forward.historyRetention":
+    "保留策略：最多 {rows} 行 · {hours} 小时 · 采样间隔 {interval} 秒",
+  "forward.historyTruncated": "仅显示最近的样本；更早记录已截断。",
+  "forward.historyEmpty": "暂无流量历史",
+  "forward.historyEmptyDesc": "转发运行后会按采样间隔写入历史样本。",
+  "forward.historySampled": "采样时间",
+  "forward.historyActive": "活跃",
+  "forward.historyTotal": "累计",
+  "forward.historyRejected": "拒绝",
   "forward.noEvents": "暂无转发事件",
   "forward.serviceName": "服务名称",
   "forward.service": "关联服务",
@@ -1929,6 +1946,12 @@ export const en: Record<MessageKey, string> = {
   "settings.desc.events.retention_max_age_hours":
     "Maximum event age in hours; 0 disables age-based pruning.",
   "settings.desc.audit.retention_max_rows": "Maximum number of retained audit rows.",
+  "settings.desc.forward.traffic_retention_max_rows":
+    "Maximum number of retained forward traffic history rows.",
+  "settings.desc.forward.traffic_retention_max_age_hours":
+    "Maximum forward traffic history age in hours (0 disables age pruning).",
+  "settings.desc.forward.traffic_sample_interval_s":
+    "Minimum interval in seconds between persisted forward traffic samples.",
   "settings.desc.diagnostics.log_tail_lines":
     "Number of in-memory log lines included in diagnostics.",
   "settings.desc.proxy.default_credential_ref":
@@ -2213,6 +2236,21 @@ export const en: Record<MessageKey, string> = {
   "forward.proxyDatagrams": "Datagrams {sent}/{received}",
   "forward.events": "Forward events",
   "forward.eventsDesc": "Service and forward state transitions; traffic updates live in the table.",
+  "forward.history": "Traffic history",
+  "forward.historyDesc":
+    "Forward traffic samples persisted periodically by the daemon and pruned by retention; live counters remain in the table and forward.traffic events.",
+  "forward.historyAll": "All forwards",
+  "forward.historyFilter": "Filter forward",
+  "forward.historyRetention":
+    "Retention: up to {rows} rows · {hours} hours · {interval}s sample interval",
+  "forward.historyTruncated": "Showing the most recent samples; older rows were truncated.",
+  "forward.historyEmpty": "No traffic history yet",
+  "forward.historyEmptyDesc":
+    "Samples are recorded at the configured interval while a forward is running.",
+  "forward.historySampled": "Sampled",
+  "forward.historyActive": "Active",
+  "forward.historyTotal": "Total",
+  "forward.historyRejected": "Rejected",
   "forward.noEvents": "No forward events",
   "forward.serviceName": "Service name",
   "forward.service": "Service",

@@ -6,7 +6,7 @@
 - **已实现，平台验证受限**：代码与交叉编译/CI 覆盖存在，但未在对应原生桌面实机验收。
 - **未实现/明确后续**：不伪装为已完成，列出原因和影响范围。
 
-> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 173 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约、凭据轮换与迁移、CA 自动双信任切换、更新器逻辑与 52 项前端测试）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
+> 所有“已验证”结论均以本仓库当前环境和 CI 配置为准；Windows 原生已按 `docs/operations/windows-acceptance.md` 完成所列验证（含本轮 173 项可运行 Rust 测试、本机 PTY shell、SFTP `sftp.list` 契约/前端目录浏览、目标侧代理引擎与服务绑定契约、凭据轮换与迁移、CA 自动双信任切换、更新器逻辑与 52 项前端测试；本批新增 Redis/etcd 假服务、NAT/迁移单测、转发历史与 daemon `/metrics` 集成测试及 1 项前端设置测试，前端 53 项）；2026-12-27 管理员提权验收通过 Windows 单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 实际安装/卸载（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`，见该文档第 15 节），WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理。Windows 真实 Wintun 跨机数据面/转发路径仍未实机验证；Authenticode 签名需证书；macOS 原生桌面、安装与 utun 尚未实机验证，详见 `docs/platform-compatibility.md` 与 `docs/operations/m6-acceptance.md`。
 
 ## 1. 产品定位
 
@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
 | 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；托盘菜单点击与 macOS 待原生验收 |
-| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（当前基线 173 项可运行 Rust + 52 项前端）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
+| 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（基线 173 项可运行 Rust + 53 项前端，本批继续补充）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：总览/Host/会话/文件/局域网/转发；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
 | 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 
@@ -70,7 +70,7 @@
 | --- | --- | --- | --- |
 | 设置管理 | 已实现并验证 | `settings.get/set/list` 强 schema/范围/默认值/敏感引用校验；`settings.updated` 事件与审计；CLI `vela settings`、GUI 设置页；测试 `m2_control_plane.rs` | 目前设置键见 `docs/cli-contract.md`；无 GUI 主题/语言写入 daemon（属于前端本地偏好） |
 | 日志 | 已实现并验证 | `tracing` 结构化日志、内存环形捕获、`diagnose` 脱敏日志摘要、launchd/systemd/服务日志接入；`vela diagnose --json` | 桌面直接启动 daemon 时写入 `data_dir/run/daemon-launch.log`（5 MiB 轮转）；不提供全局日志上传 |
-| 状态 | 已实现并验证 | `system.health`、`system.version`、`forward.status`、`network.status`、GUI 总览/诊断页 | 状态读取是本地 IPC，不开放 TCP |
+| 状态 | 已实现并验证 | `system.health`、`system.version`、`forward.status`、`network.status`、`forward.traffic.history`、daemon 本地只读 `/metrics`、GUI 总览/诊断页 | 状态读取与业务能力均为本地 IPC，不开放业务 TCP/Web API；daemon 仅提供仅回环只读 Prometheus `/metrics`（默认 `127.0.0.1:9187`） |
 | 审计 | 已实现并验证 | `audit.list`/`audit.export`（NDJSON、过滤、存储层递归脱敏）、写操作与失败请求记录；测试 `m2_control_plane.rs`、`store_flow.rs` | 审计保留行数可配置；不记录秘密 |
 
 ## 3. AI 操作接口
@@ -86,7 +86,7 @@
 | 统一错误码 | 已实现并验证 | `vela-types::error::ErrorCode`（含 `validation_failed`、`not_found`、`conflict`、`idempotency_conflict`、`unauthorized`、`auth_failed`、`permission_denied`、`timeout`、`cancelled`、`rate_limited`、`unavailable`、`host_key_unknown`、`host_key_mismatch`、`integrity_mismatch` 等）与稳定退出码；测试 `error.rs` | 错误结构见 `docs/cli-contract.md` |
 | 异步 operation_id | 已实现并验证 | `exec.start`、`host.test_connection`、`sftp.put/get`、`network.connect`、`node.deploy` 返回 `operation_id`；持久化 `operations` 表；daemon 重启后未完成操作标记 `interrupted`；测试 `vertical_slice.rs`、`m6_recovery.rs` | 中断操作不可恢复执行；需重新提交 |
 | 查询、等待、取消 | 已实现并验证 | `operation.get/list/wait/cancel`，CLI `vela operation *`；取消传播到 exec/SFTP/网络/部署；测试 `vertical_slice.rs`、`m2_sftp.rs`、`m6_recovery.rs` | 只对声明可取消的未终态操作有效；终态取消返回 `operation_not_cancellable` |
-| 事件订阅 | 已实现并验证 | `event.subscribe/unsubscribe/replay`；`vela events` 长连接 NDJSON、`--after-seq`、topic 过滤、缺口 `resync_required`；事件清单见 `docs/event-replay.md` | 输出/进度/流量为 ephemeral 事件，不落盘、不可重放 |
+| 事件订阅 | 已实现并验证 | `event.subscribe/unsubscribe/replay`；`vela events` 长连接 NDJSON、`--after-seq`、topic 过滤、缺口 `resync_required`；事件清单见 `docs/event-replay.md`；转发流量历史由独立 `forward.traffic.history` 查询落库样本 | 输出/进度/实时流量事件（`forward.traffic`）仍为 ephemeral、不落盘、不可重放；历史样本不通过事件重放提供 |
 | dry-run | 已实现并验证 | 全局 `--dry-run` 与请求级 `dry_run`；主机/分组/凭据/导入/网络/转发/部署/exec/SFTP 等预览；测试覆盖 | dry-run 不写库、不触发真实网络/SSH |
 | 幂等键 | 已实现并验证 | 全局 `--idempotency-key`；写操作持久化幂等结果与请求哈希，冲突返回 `idempotency_conflict`；测试 `vertical_slice.rs`、`m2_control_plane.rs` | 幂等记录保留 24 小时；不同请求复用同键返回冲突 |
 | 批量操作 | 已实现并验证 | `batch.execute` / `vela batch`，支持 `stop_on_error`、逐项 `dry_run`/幂等键、部分失败结果；测试 `vertical_slice.rs` | 敏感操作（如 `network.token.create`）禁止进入 batch |
@@ -151,7 +151,7 @@
 | 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现（真实外部实例待验证） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享/内存/Redis/etcd 实现；`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods`；Redis/etcd 由 `vela-server` 单测与进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、认证、熔断与 `fail`/`memory` 回退 | 跨主机共享 SQLite 仅限同机/共享卷；Redis/etcd 尚未连接真实实例（本机/WSL 无对应服务，Docker/K8s 未实机），未在高延迟多区域验证 |
 | 每节点/每租户带宽、并发、时长、流量配额 | 已实现并验证 | 带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、租户维度；测试 `m3_limits.rs`、`m5_operations.rs` | 租户配额边界需按部署配置；无跨主机外部状态时仅局部一致 |
 | 限流、防滥用、黑白名单、异常连接检测 | 已实现并验证 | 连接速率限制、认证失败封禁、allow/deny 名单、待配对会话上限、异常拒绝指标；测试 `m3_limits.rs` | 无 GeoIP/威胁情报；异常检测基于速率/失败/配额 |
-| 完整可观测性：指标、日志、追踪、审计 | 已实现并验证（除实机外部栈） | Prometheus `/metrics`（延迟直方图/错误/配额/路径）、`/livez`/`/readyz`/`/status`、JSON/文本日志、OTLP/HTTP JSON 追踪（默认关闭、采样、脱敏）、审计与配置热加载记录；测试 `m5_operations.rs` | Docker/K8s 实际拉起未验证；OTLP 本机测试通过 mock collector，未验证真实后端 |
+| 完整可观测性：指标、日志、追踪、审计 | 已实现并验证（除实机外部栈） | 服务器 Prometheus `/metrics`（延迟直方图/错误/配额/路径/共享状态）与 `/livez`/`/readyz`/`/status`；daemon 本地只读 `/metrics`（RPC 方法计数/错误/延迟直方图、幂等重放、IPC/事件/操作/转发聚合/历史样本数，仅回环，默认 `127.0.0.1:9187`）；JSON/文本日志、OTLP/HTTP JSON 追踪（默认关闭、采样、脱敏）、审计与配置热加载记录；测试 `m5_operations.rs`、`m6_observability.rs` | Docker/K8s 实际拉起未验证；OTLP 本机测试通过 mock collector，未验证真实后端；daemon `/metrics` 未接入完整 Prometheus 实机抓取栈，但真实 HTTP 响应/404/405/非回环拒绝已集成测试 |
 | 配置热加载、健康检查、灰度、优雅下线 | 已实现并验证 | 文件哈希+SIGHUP+mTLS admin `reload`；先绑新监听再停旧；`/readyz` 503 排水；`server.draining` 迁移；`rollout set-canary`；`drain`/`resume`；证书/票据轮换；测试 `m5_operations.rs` | 生产真实负载均衡/K8s 长时间稳定性未验证 |
 | 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；`WeakState` 支持 Redis/etcd 外部共享弱状态与不可用回退；Compose/K8s 多副本清单与 `--profile shared-state` 示例；M5 与适配器单测 | 真实 Redis/etcd 与 K8s 未实机；跨主机持久状态（`server.db`）仍需共享数据层方案 |
 | 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/vela-server` 独立 bin、`vela-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
@@ -214,6 +214,7 @@
 13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
 14. **外部共享状态适配器（Redis/etcd）**：`SharedStateConfig` 扩展 `url`/`key_prefix`/`username`/`password_file`/`ca_file`/连接与请求超时/`on_unavailable`；新增 Redis RESP2 与 etcd v3 HTTP/JSON 最小客户端，复用 `WeakState` 语义共享实例目录、节点在场、待配对中继与中继负载；`on_unavailable=fail` 返回 `unavailable` + `details.reason=shared_state_unavailable` 并熔断，`memory` 降级到实例内存并在 2 秒后重试外部后端；新增 `/metrics` 共享状态指标与 `/status.shared_state`，配置变更按重启项处理。`vela-server` 7 项定向单测以进程内假服务覆盖共享读写、TTL/prune、AUTH/Basic 认证、熔断与回退；真实 Redis/etcd 实例、Docker/K8s 未实机验证。
 15. **STUN 风格 NAT 探测与网卡切换/QUIC 迁移**：协调服务器 UDP 端口复用 `UdpMuxSocket` 处理 `VELA-BIND/1`/`VELA-BOUND/1` 绑定探测；节点从共享数据端口向多协调端点并发探测并上报带 observer 标签的 `nat_observations`；`classify_nat` 升级为 `open`/`cone`/`symmetric`/`unknown`（多观测点映射一致/不一致，单观测点保留启发式，旧客户端兼容）；Agent 本机候选变化时通知 peer 任务、重探测 NAT 并上报 `peer.address_update`；`PeerMachine` 直连先建后拆重协商、对端入站切换；QUIC 服务端显式开启 active migration。测试：`vela-network` binding/socket 重绑定迁移单测、`vela-agent` NodeNet 绑定探测单测、`vela-server` `classify_nat` 5 项单测、`m3_runtime` 双节点直连/中继/升级与 NAT 判定断言。**真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。**
+16. **转发流量历史持久化与 daemon 本地 Prometheus `/metrics`**：schema v10 新增 `forward_traffic_samples`；daemon 对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s，1–3600）在统计变化时写入累计 `ForwardStats` 快照，停止/降级/删除/shutdown 前补写末笔；新增 `forward.traffic.history` RPC（`ForwardTrafficHistoryParams`/`ForwardTrafficHistory`，默认最近 200、最大 5000，`truncated`、`retention`）、`vela forward history` CLI、GUI 转发页“流量历史”面板（筛选/刷新/保留策略/截断提示）与 3 项设置键；`forward.traffic_retention_max_rows`（默认 50000）/`max_age_hours`（默认 168）在 daemon 启动、设置变更与 60 秒维护任务清理。daemon 新增仅回环只读 `/metrics`（默认 `127.0.0.1:9187`，`--metrics-listen`/`VELA_DAEMON_METRICS_LISTEN`，`off`/`none` 禁用；非回环配置 `validation_failed`，端口占用 warning 降级），指标含 RPC 方法计数/错误/延迟直方图、幂等重放、IPC/事件/操作/转发聚合/历史样本数；实际监听地址写入 `Health.metrics_listen`；仅响应 `GET /metrics`，不提供业务 Web API。测试：`vela-store` forward_traffic 2 项、`vela-daemon` 指标渲染单测、`vela-cli` `m6_observability` 2 项（真实 daemon `/metrics`、404/405、非回环拒绝、RPC/CLI 历史契约）、前端设置单测；`m4_forward` 追加 WSL 真实转发流量历史落库断言（本批 WSL 收尾批次执行）。
 
 仍未补齐或明确受限：
 

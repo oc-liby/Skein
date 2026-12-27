@@ -1392,6 +1392,20 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     .await;
     let udp_forward_id = udp_forward["id"].as_str().unwrap().to_owned();
 
+    let sample_setting = cli_result(
+        &daemon_dir,
+        &[
+            "--json",
+            "settings",
+            "set",
+            "forward.traffic_sample_interval_s",
+            "1",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(sample_setting["value"], 1);
+
     let started_tcp = cli_result(
         &daemon_dir,
         &["--json", "forward", "start", &tcp_forward_id],
@@ -1460,6 +1474,31 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     let direct_payload_len = b"vela-m4-direct-tcp".len() as u64;
     assert!(tcp_view["stats"]["bytes_sent"].as_u64().unwrap() >= direct_payload_len);
     assert!(tcp_view["stats"]["bytes_received"].as_u64().unwrap() >= direct_payload_len);
+
+    // Wait at least one 1s sampling window, then verify persisted history.
+    let history = wait_cli(
+        &daemon_dir,
+        &[
+            "--json",
+            "forward",
+            "history",
+            &tcp_forward_id,
+            "--limit",
+            "20",
+        ],
+        Duration::from_secs(6),
+        |history| {
+            history["items"].as_array().is_some_and(|items| {
+                items.iter().any(|sample| {
+                    sample["stats"]["bytes_sent"].as_u64().unwrap_or(0) >= direct_payload_len
+                })
+            })
+        },
+    )
+    .await;
+    assert_eq!(history["forward_id"], tcp_forward_id.as_str());
+    assert_eq!(history["retention"]["sample_interval_s"], 1);
+    assert!(history["items"].as_array().unwrap().len() >= 1);
 
     let updated = cli_result(
         &daemon_dir,

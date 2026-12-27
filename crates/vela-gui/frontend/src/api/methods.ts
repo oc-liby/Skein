@@ -80,4 +80,5 @@ export const RPC = {
   FORWARD_START: "forward.start",
   FORWARD_STOP: "forward.stop",
   FORWARD_STATUS: "forward.status",
+  FORWARD_TRAFFIC_HISTORY: "forward.traffic.history",
 } as const;

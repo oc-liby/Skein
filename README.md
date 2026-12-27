@@ -16,7 +16,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 已实现并真实测试：
 
 - Cargo workspace 与模块划分：`types / core / store / ipc / daemon / cli / agent / server / gui`
-- SQLite v9 持久化、校验和迁移器、WAL、主机与分组 CRUD、标签、搜索、乐观锁、SSH 算法/主机密钥/重连/代理/跳板配置，以及 M3 `network_configs`（v6 故障切换端点、v9 内嵌节点 `service_proxies_json`）、M4 `services`/`forwards`（目标策略、v8 目标绑定、监听配置、启停意图、状态/错误、版本与引用约束）、M6 `sessions` 会话崩溃恢复检查点
+- SQLite v10 持久化、校验和迁移器、WAL、主机与分组 CRUD、标签、搜索、乐观锁、SSH 算法/主机密钥/重连/代理/跳板配置，以及 M3 `network_configs`（v6 故障切换端点、v9 内嵌节点 `service_proxies_json`）、M4 `services`/`forwards`（目标策略、v8 目标绑定、监听配置、启停意图、状态/错误、版本与引用约束）、M6 `sessions` 会话崩溃恢复检查点与 v10 `forward_traffic_samples` 转发流量历史
 - 本地 IPC：Unix Domain Socket / Windows Named Pipe，16 字节二进制帧头，HMAC-SHA256 双向认证与版本协商；Windows 命名管道显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`，Unix/Windows 令牌文件权限/ACL 校验（Windows 原生已实测管道 SDDL 仅当前用户 SID 与令牌受保护 ACL）
 - 常驻 daemon：单实例锁、私有令牌文件（0600/当前用户 ACL）、优雅关闭、结构化日志、每连接 32 个在途请求上限、排队背压与请求硬超时、120+ 并发请求测试
 - CLI 通过本地 IPC 连接 daemon（绝不直接访问数据库），输出结构化 JSON
@@ -28,7 +28,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - SFTP 文件传输与目录浏览：`vela sftp ls` 通过 `sftp.list` 返回规范化目录路径与结构化条目（类型/大小/权限文本/mtime、目录优先排序、条数上限/截断、超时与审计）；`vela sftp put/get` 支持主机或会话目标、流式分块、`sftp.progress` 事件、可取消 operation、大小上限、SHA-256 完整性校验、限速与基于前缀校验的断点续传
 - 远程 PTY：`vela session open/list/get/read/send/resize/close`；绝对 offset 环形缓冲、多编码流式解码、断线检测与指数退避重连、重连耗尽进入 `failed`；daemon 被强杀重启后按原 `SessionId` 自动重连（不恢复旧 shell 进程/历史输出）
 - 本机 PTY shell：`vela session open --local [--shell PATH] [--cwd DIR] [-- args...]`，由 daemon 以 `portable-pty 0.9.0` 启动本地 shell（Windows 默认 `powershell.exe -NoLogo`，Unix 默认 `$SHELL`/`/bin/sh`），复用 `session.*` 读取/发送/resize/关闭与事件/审计/幂等契约；Windows ConPTY 自动应答 `ESC[6n]`；不写崩溃恢复检查点、不暴露 SSH channel/SFTP、不读取主机凭据
-- 实时事件与重放：`event.replay { after_seq, topics?, limit? }`、可配置保留策略、`vela events --after-seq` 先订阅再回放并按 seq 去重；缺口通过 `resync_required` 显式要求快照回退。`session.output`/`sftp.progress`/`forward.traffic` 为 ephemeral 事件
+- 实时事件与重放：`event.replay { after_seq, topics?, limit? }`、可配置保留策略、`vela events --after-seq` 先订阅再回放并按 seq 去重；缺口通过 `resync_required` 显式要求快照回退。`session.output`/`sftp.progress`/`forward.traffic` 为 ephemeral 事件；转发流量历史另由 `forward.traffic.history` 查询周期落库样本
 - 主机导入/导出：版本化 `vela.hosts` JSON（分组、标签、全部连接参数、`credential_ref`/`proxy_credential_ref`，绝不含秘密），支持过滤、dry-run、`fail|skip|overwrite|rename` 冲突策略、ID/名称映射、跳板环校验与原子事务
 - 设置管理：`settings get/set/list`，强 schema、默认值、敏感项只接受 `credential_ref` 或 `null`、拒绝明文秘密、变更事件与审计、重启持久化
 - 审计与诊断：`audit list/export`（过滤、NDJSON、自动递归脱敏）；`vela diagnose --json` 输出脱敏的版本、daemon、SQLite、凭据后端、事件保留与最近日志摘要
@@ -50,7 +50,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M3 集成测试**：真实 Linux TUN 内核 ICMP 往返、双节点直连不经中继、强制中继/密文抓取、中继→直连升级、路径事件、身份/续期/吊销/Admin 隔离、配额/限流/健康指标、真实 `sshd` 部署/取消/审计/无令牌残留、CLI 端到端与秘密卫生；M3 交付时全 workspace 116 项 Rust 测试通过（M4 后为 119 项）
 - **M4 服务/端口转发**：`service` 定义目标（协议、目标虚拟 IP/端口、`TargetPolicy`），`forward` 注册本机监听（默认 `127.0.0.1`、并发/空闲限制、`allow_non_loopback` 显式确认、乐观锁）；SQLite v5 持久化、dry-run、幂等键、端口配置/OS 双重冲突检测、策略拒绝 `permission_denied`、端口冲突 `conflict` 与完整审计
 - **M4 转发数据面与状态机**：`vela-core::forward` 实现 TCP/UDP 本机转发（每客户端 UDP 会话映射、空闲回收、流量统计、最近错误）；经虚拟网卡路由复用 M3 直连/中继路径，不创建第二张虚拟网卡、不改默认路由、不重复打洞/中继；`stopped/starting/active/degraded/failed` 状态机、对端离线/网络断开关闭监听、恢复后自动重启、路径切换保持监听且已有 TCP 连接随内核重传继续、运行中更新失败回滚
-- **M4 实时事件与 CLI**：`service.created/updated/deleted`、`forward.created/updated/deleted/state` 持久事件，`forward.traffic` ephemeral 事件；`vela forward status` 索引快照与事件 `seq` 对齐；`vela service list|get|create|update|delete`、`vela forward list|get|create|update|delete|start|stop|status`、`vela network direct-mode auto|relay-only`
+- **M4 实时事件与 CLI**：`service.created/updated/deleted`、`forward.created/updated/deleted/state` 持久事件，`forward.traffic` ephemeral 事件；`vela forward status` 索引快照与事件 `seq` 对齐；`vela service list|get|create|update|delete`、`vela forward list|get|create|update|delete|start|stop|status|history`、`vela network direct-mode auto|relay-only`；daemon 本地只读 `/metrics`（仅回环）
 - **M4 直连与界面**：候选地址非回环优先并并发竞速 QUIC 握手，入站直连在 peer task 注册前进入有界 pending 队列；GUI 新增虚拟局域网与 P2P 端口转发页面，状态/流量/路径与 CLI 实时一致
 - **M4 集成测试**：宿主 TUN 节点 + 独立 netns/TUN 目标节点 + 本地 TCP/UDP echo 服务，验证直连与中继转发、长连接跨中继→直连升级、对端离线降级/恢复、虚拟局域网断开/重连恢复、策略/端口错误码与审计、事件序列、端口释放以及宿主/netns 无新增网卡与路由；Rust workspace 共 119 项测试通过
 - **SFTP 远端目录浏览**：新增 `sftp.list`、CLI `sftp ls` 与 FilesPage 目录浏览器（进入目录/上级/面包屑/路径/刷新/选文件下载/上传到当前目录/加载/空/错误态），保留原有上传/下载校验、续传、进度与取消
@@ -66,17 +66,16 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M6 桌面与系统服务**：`vela-gui` 探测/启动 daemon、托盘状态、开机自启；`deploy/systemd/*`、`deploy/launchd/*`、`deploy/windows/vela-daemon-service.xml`；脚本支持安装/卸载/状态/幂等与临时 unit 目录验证
 - **M6 打包发布**：Tauri bundle 正式配置（Linux deb/rpm、Windows NSIS/MSI + WebView2 引导 + Wintun 安装、macOS dmg/pkg + LaunchAgent）；Linux `.deb`/`.tar.gz` 与 Windows NSIS/便携 zip 已实际构建、安装/运行验证；Windows MSI 已构建，2026-12-27 管理员验收通过干净 `perMachine` 安装到 `C:\Program Files\Vela`、WinSW 服务生命周期与 Wintun 单机实网卡（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`）；Windows 产物未签名（Authenticode 需证书）；macOS 打包与签名/公证脚本及 `.github/workflows/release.yml` 已提供
 - **M6 更新与供应链**：`vela.update.v1` 签署清单、Ed25519 校验器（`scripts/verify-update.py`）、SHA-256/校验和、默认关闭自动安装、无官方服务器、回滚文档；Wintun 下载固定 ZIP/DLL SHA-256
+- **后续增强（本批）**：`vela-server` 新增 Redis/etcd `WeakState` 适配器（配置/回退/熔断与假服务单测，真实实例未实机）；协调 UDP 端口新增 STUN 风格 Binding 与多观测点 `open|cone|symmetric|unknown` NAT 判定，Agent 网卡候选变化先建后拆重协商，QUIC 启用 active migration 并通过 socket 重绑定单测（真实物理网卡/公网 NAT 未实机）；daemon 新增转发流量历史（v10、周期采样/查询/保留策略/CLI/GUI）与仅回环只读 Prometheus `/metrics`
 
 尚未实现（已在里程碑中明确，不表述为已完成）：
 
 - 凭据轮换/DEK 轮换/跨机加密迁移
 - OS Keychain 的真实桌面环境端到端验证（无头环境使用加密文件后备并已验证）
-- 转发历史流量持久化与 Daemon 自身 Prometheus `/metrics`（当前通过 `ForwardView`/`forward.traffic` 暴露）
-- 外部共享状态适配器（Redis/etcd 等）：当前多实例共享基于同一 SQLite 文件（单机/共享卷），跨主机高并发需实现 `WeakState` 适配器
 - CA 自动双信任切换：`cert rotate --kind ca` 生成 rollover CA，但节点/服务器批量切换仍为文档化人工流程
 - Docker / Kubernetes 实机验证：资产已交付并静态校验，但本开发环境无 Docker/K8s 运行时，未实际拉起集群验收
 - 本机 `cargo audit` 结果：CI 已配置；本机受 crates.io 镜像 502/504 与 GitHub 下载超时限制未完成（见 `docs/operations/benchmarks.md`）
-- 真实 Wi-Fi/蜂窝切换与 QUIC 连接迁移未在物理网卡验证；NAT 类型为 `cone|unknown` 启发式，真实对称 NAT 探测待后续
+- 真实 Wi-Fi/蜂窝/多物理网卡切换、公网对称 NAT 与真实 Redis/etcd 实例尚未实机验证（对应代码/假服务/回环测试已通过）
 - Windows 管理员项已于 2026-12-27 实测通过（Wintun 单机网卡/IP/路由/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载，28 PASS / 0 FAIL / 0 SKIP，见 `docs/operations/windows-acceptance.md` 第 15 节）；仍未验证：Windows 真实 Wintun 跨机转发/跨机 loopback 代理、WebView2 引导安装、Authenticode 签名、远程 Windows SSH 部署（安装命令模板支持 Windows）与 macOS 原生桌面/安装/utun/签名公证
 - Windows 10 原生（非管理员 + 2026-12-27 管理员）已实测：构建/测试（当前基线 161 项可运行 Rust + 14 文件 / 45 项前端）、SFTP 目录列表契约/前端目录浏览、目标侧 127.0.0.1 代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`、MSI `perMachine`、WinSW 服务、Wintun 单机网卡/IP/路由/清理；WSL Kali Linux（root）已补充实测真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；仍未实测：Windows 真实 Wintun 跨机转发、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
 - 本机 Linux 只实际构建并验证了 deb/tar.gz；RPM/AppImage 的配置与 CI 入口已提供，但本机无 `rpmbuild`/`appimagetool`，未实际产出
@@ -284,7 +283,7 @@ vela/
 ├── crates/
 │   ├── vela-types/                # ID、错误码、事件、RPC、操作、网络契约
 │   ├── vela-core/                 # 领域校验、应用服务、SSH/SFTP、凭据端口、TCP/UDP 转发引擎
-│   ├── vela-store/                # SQLite v9 迁移与事务性仓储实现（含 failover/service/forward/sessions/network proxies）
+│   ├── vela-store/                # SQLite v10 迁移与事务性仓储实现（含 failover/service/forward/sessions/network proxies/forward traffic history）
 │   ├── vela-ipc/                  # 本地 IPC 帧、握手、传输、客户端
 │   ├── vela-network/              # 节点身份/CA/票据、协议、QUIC/TLS、UDP mux、TUN/Wintun/utun
 │   ├── vela-daemon/               # 常驻进程、事件总线、操作管理、RPC 分发

@@ -197,6 +197,27 @@ pub enum PathKind {
     Unreachable,
 }
 
+impl PathKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Connecting => "connecting",
+            Self::Direct => "direct",
+            Self::Relayed => "relayed",
+            Self::Unreachable => "unreachable",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "connecting" => Some(Self::Connecting),
+            "direct" => Some(Self::Direct),
+            "relayed" => Some(Self::Relayed),
+            "unreachable" => Some(Self::Unreachable),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransportProtocol {
@@ -1007,6 +1028,46 @@ pub struct ForwardTrafficEvent {
     pub path: Option<PathKind>,
     pub stats: ForwardStats,
     pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardTrafficHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_id: Option<ForwardId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardTrafficSample {
+    pub forward_id: ForwardId,
+    pub service_id: ServiceId,
+    pub node_id: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathKind>,
+    pub stats: ForwardStats,
+    pub sampled_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardTrafficRetention {
+    pub max_rows: u32,
+    pub max_age_hours: u32,
+    pub sample_interval_s: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardTrafficHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_id: Option<ForwardId>,
+    pub items: Vec<ForwardTrafficSample>,
+    pub retention: ForwardTrafficRetention,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

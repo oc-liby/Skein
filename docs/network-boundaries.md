@@ -143,6 +143,7 @@ vela network direct-mode auto|relay-only
 - `forward.created/updated/deleted`：转发配置生命周期事件，payload 为 `ForwardSpec` 或 `DeleteResult`。
 - `forward.state`：转发运行状态变化，payload 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous`、`status`、`reason?`、`last_error?`、`occurred_at`）。
 - `forward.traffic`：ephemeral 流量事件（不落盘，高半区 seq），payload 为 `ForwardTrafficEvent`（含 `path` 与 `ForwardStats`），每秒仅在统计变化时推送。
+- `forward.traffic.history`：只读查询 RPC（非事件）；返回 `ForwardTrafficHistory`（按 `sampled_at` 升序的最近样本、`retention`、`truncated`），数据来自 daemon 按 `forward.traffic_sample_interval_s` 周期落库的 `forward_traffic_samples`（停止/降级/删除前补写末笔）。CLI `vela forward history`、GUI 转发页“流量历史”面板与 AI 均可查询；保留策略为 `forward.traffic_retention_max_rows`/`forward.traffic_retention_max_age_hours`。
 - `service.created/updated/deleted`：服务定义与目标策略变更事件。
 - `service.proxy.state`：内嵌节点目标侧代理的监听/错误/停止快照；高频错误事件按 100ms 窗口节流合并，恢复为 `listening` 与停止 `stopped` 会发布终态事件。
 
@@ -213,7 +214,7 @@ vela network direct-mode auto|relay-only
 - 转发端口冲突：`forward` 创建时先检查配置表（同协议/端口与通配地址重叠）再检查 OS bind；分别返回 `conflict` + `details.reason=local_port_conflict` 或 `local_port_in_use`。外部端口被占用/转发启动失败不会触发新的打洞/中继。
 - 目标策略拒绝：目标不在虚拟网段、被 `denied_cidrs/denied_ports` 命中、或未命中 `allowed_cidrs/allowed_ports` 时返回 `permission_denied`（退出码 4），`details.reason` 为稳定原因码，并写失败审计。
 - 运行中更新：修改绑定端口、协议、关联服务或目标/限制时，先停止旧监听、尝试绑定新配置；失败时回滚并恢复旧监听，数据库保持旧定义。运行状态启停不推进配置 `revision`。
-- 异常退出/重启：daemon 关闭时主动停止全部转发监听；进程异常退出由内核释放套接字。重启后 `enabled=true` 的转发在 daemon 启动与虚拟局域网重连后由 250ms 对账循环自动恢复；`enabled` 与最近状态/错误持久化在 SQLite，运行中流量不落盘。
+- 异常退出/重启：daemon 关闭时主动停止全部转发监听；进程异常退出由内核释放套接字。重启后 `enabled=true` 的转发在 daemon 启动与虚拟局域网重连后由 250ms 对账循环自动恢复；`enabled` 与最近状态/错误持久化在 SQLite；累计流量历史按采样间隔周期落库（`forward_traffic_samples`，v10），不记录逐包/逐字节载荷，daemon 异常退出最多丢失最后一个采样窗口内的样本。
 - 卸载/退出：停止节点运行时、删除虚拟网段路由、关闭虚拟网卡、释放节点会话；Linux TUN 退出清理已由集成测试验证；Windows Wintun 清理路径已实现并通过 2026-12-27 管理员验收（断开与停止 daemon 后适配器/IP/路由无残留）；macOS 清理路径仅交叉检查。
 
 ## 8. 交付状态与后续里程碑

@@ -7,6 +7,7 @@ mod credentials;
 mod diagnostics;
 mod events;
 mod forward;
+mod forward_traffic;
 mod groups;
 mod hosts;
 pub mod import_export;

@@ -7,6 +7,7 @@ pub mod dispatcher;
 pub mod events;
 pub mod forward;
 pub mod import_export;
+pub mod metrics;
 pub mod network;
 pub mod operations;
 pub mod server;
@@ -42,6 +43,7 @@ use vela_types::{
 use crate::dispatcher::Dispatcher;
 use crate::events::EventBus;
 use crate::forward::ForwardManager;
+use crate::metrics::{DaemonMetrics, DaemonMetricsContext, DaemonMetricsServer};
 use crate::network::NetworkManager;
 use crate::operations::OperationManager;
 use crate::server::{ServerState, run_accept_loop};
@@ -53,6 +55,7 @@ pub struct DaemonConfig {
     pub paths: AppPaths,
     pub vault_backend: VaultBackendPreference,
     pub agent_socket: Option<PathBuf>,
+    pub metrics_listen: Option<String>,
 }
 
 impl DaemonConfig {
@@ -61,6 +64,7 @@ impl DaemonConfig {
             paths: AppPaths::resolve(data_dir, endpoint)?,
             vault_backend: VaultBackendPreference::Auto,
             agent_socket: None,
+            metrics_listen: None,
         })
     }
 }
@@ -73,6 +77,7 @@ pub struct RunningDaemon {
     sessions: Arc<SessionManager>,
     network: Arc<NetworkManager>,
     forwards: Arc<ForwardManager>,
+    metrics_server: Option<DaemonMetricsServer>,
 }
 
 impl RunningDaemon {
@@ -90,6 +95,9 @@ impl RunningDaemon {
         };
         self.maintenance.abort();
         let _ = self.maintenance.await;
+        if let Some(server) = self.metrics_server {
+            server.stop().await;
+        }
         self.sessions.close_all().await;
         self.forwards.shutdown().await;
         self.network.stop_runtime().await;
@@ -135,6 +143,7 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
     let store = Arc::new(SqliteStore::open(&paths.database_path)?);
     let _ = store.prune_events()?;
     let _ = store.prune_audit()?;
+    let _ = store.prune_forward_traffic()?;
     let interrupted = store.mark_interrupted_operations()?;
     if interrupted > 0 {
         tracing::warn!(
@@ -209,6 +218,38 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
     let groups = GroupService::new(store.clone(), publisher);
     let started_at = Instant::now();
     let active_connections = Arc::new(AtomicUsize::new(0));
+    let metrics_registry = DaemonMetrics::new();
+    let metrics_server = match config.metrics_listen.as_deref() {
+        Some(listen) => {
+            let context = DaemonMetricsContext {
+                metrics: Arc::clone(&metrics_registry),
+                active_connections: Arc::clone(&active_connections),
+                operations: Arc::clone(&operations),
+                store: Arc::clone(&store),
+                events: events.clone(),
+                forwards: Arc::clone(&forwards),
+            };
+            match DaemonMetricsServer::start(listen, context).await {
+                Ok(server) => Some(server),
+                Err(error) if error.code == ErrorCode::ValidationFailed => return Err(error),
+                Err(error) => {
+                    tracing::warn!(
+                        code = %error.code,
+                        message = %error.message,
+                        "daemon metrics listener disabled"
+                    );
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    let metrics_listen = metrics_server
+        .as_ref()
+        .map(|server| server.addr().to_string());
+    if let Some(addr) = &metrics_listen {
+        tracing::info!(metrics_listen = %addr, "daemon local metrics endpoint ready");
+    }
     let diagnostic_endpoint = paths.endpoint.display();
     let diagnostic_database_path = paths.database_path.clone();
     let dispatcher = Arc::new(Dispatcher::new(
@@ -225,6 +266,8 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
         diagnostic_endpoint,
         started_at,
         active_connections.clone(),
+        metrics_listen,
+        Arc::clone(&metrics_registry),
     ));
 
     let state = ServerState {
@@ -256,6 +299,12 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
                     }
                     if let Err(error) = maintenance_store.prune_audit() {
                         tracing::warn!(code = %error.code, "background audit retention failed");
+                    }
+                    if let Err(error) = maintenance_store.prune_forward_traffic() {
+                        tracing::warn!(
+                            code = %error.code,
+                            "background forward traffic retention failed"
+                        );
                     }
                     let dek_days = maintenance_store
                         .read_setting(vela_core::settings::keys::VAULT_DEK_ROTATE_INTERVAL_DAYS)
@@ -369,5 +418,6 @@ pub async fn spawn_daemon(config: DaemonConfig) -> VelaResult<RunningDaemon> {
         sessions,
         network,
         forwards,
+        metrics_server,
     })
 }

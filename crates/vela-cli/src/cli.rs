@@ -283,6 +283,20 @@ pub enum ForwardCommand {
     Stop { id: String },
     /// Show the indexed forward status snapshot (all or one).
     Status { id: Option<String> },
+    /// Show persisted forward traffic history samples.
+    History {
+        /// Forward ID to filter (all forwards when omitted).
+        id: Option<String>,
+        /// Include samples at or after this RFC3339 timestamp.
+        #[arg(long)]
+        since: Option<String>,
+        /// Include samples at or before this RFC3339 timestamp.
+        #[arg(long)]
+        until: Option<String>,
+        /// Maximum samples to return (default 200, max 5000).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Args)]

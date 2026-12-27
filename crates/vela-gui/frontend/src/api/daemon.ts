@@ -16,6 +16,8 @@ import type {
   ForwardList,
   ForwardPatch,
   ForwardStatusSnapshot,
+  ForwardTrafficHistory,
+  ForwardTrafficHistoryQuery,
   ForwardView,
   Group,
   GroupCreate,
@@ -404,6 +406,13 @@ export const daemonApi = {
     invokeBridgeRpc<ForwardStatusSnapshot>(
       RPC.FORWARD_STATUS,
       id ? { id } : {},
+    ).then((r) => r.result),
+  forwardTrafficHistory: (
+    params: ForwardTrafficHistoryQuery = {},
+  ): Promise<ForwardTrafficHistory> =>
+    invokeBridgeRpc<ForwardTrafficHistory>(
+      RPC.FORWARD_TRAFFIC_HISTORY,
+      params,
     ).then((r) => r.result),
 
   raw: <T>(method: string, params: SimpleParams = {}, options?: RpcCallOptions) =>

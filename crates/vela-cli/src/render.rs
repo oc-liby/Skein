@@ -4,10 +4,11 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use vela_types::{
     AuditList, BatchResult, CredentialList, CredentialMetadata, CredentialStatus, DeleteResult,
-    Diagnosis, ExecResult, ForwardList, ForwardStatusSnapshot, ForwardView, Group, GroupList,
-    Health, Host, Operation, OperationList, Page, Response, ServiceList, ServiceSpec,
-    ServiceTargetBinding, Session, SessionKind, SessionList, SessionReadResult, SessionSendResult,
-    SettingItem, SettingsList, SftpEntryType, SftpListResult, SftpTransferResult, VersionInfo,
+    Diagnosis, ExecResult, ForwardList, ForwardStatusSnapshot, ForwardTrafficHistory, ForwardView,
+    Group, GroupList, Health, Host, Operation, OperationList, Page, Response, ServiceList,
+    ServiceSpec, ServiceTargetBinding, Session, SessionKind, SessionList, SessionReadResult,
+    SessionSendResult, SettingItem, SettingsList, SftpEntryType, SftpListResult,
+    SftpTransferResult, VersionInfo,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +31,7 @@ pub enum OutputShape {
     Forward,
     ForwardList,
     ForwardStatus,
+    ForwardHistory,
     Session,
     SessionList,
     SessionRead,
@@ -103,6 +105,9 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                     health.event_seq
                 );
                 println!("Capabilities: {}", health.capabilities.join(", "));
+                if let Some(metrics) = &health.metrics_listen {
+                    println!("Local metrics: http://{metrics}/metrics");
+                }
             }
             None => print_pretty_value(value),
         },
@@ -341,6 +346,10 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
         },
         OutputShape::ForwardStatus => match parse::<ForwardStatusSnapshot>(Some(value)) {
             Some(snapshot) => print_forward_table(&snapshot.items, Some(snapshot.seq)),
+            None => print_pretty_value(value),
+        },
+        OutputShape::ForwardHistory => match parse::<ForwardTrafficHistory>(Some(value)) {
+            Some(history) => print_forward_history(&history),
             None => print_pretty_value(value),
         },
         OutputShape::Session => match parse::<Session>(Some(value)) {
@@ -738,6 +747,56 @@ fn print_forward_table(items: &[ForwardView], seq: Option<u64>) {
             format_bytes(view.stats.bytes_received)
         );
     }
+}
+
+fn print_forward_history(history: &ForwardTrafficHistory) {
+    println!(
+        "Retention: max rows {} · max age {}h · sample interval {}s",
+        history.retention.max_rows,
+        history.retention.max_age_hours,
+        history.retention.sample_interval_s
+    );
+    if history.truncated {
+        println!("Showing the most recent samples; older matching samples were truncated.");
+    }
+    if history.items.is_empty() {
+        println!("No forward traffic history samples.");
+        return;
+    }
+    println!(
+        "{:<20} {:<30} {:<11} {:>4} {:>7} {:>5} {:>9} {:>9} {:>11}",
+        "SAMPLED", "FORWARD", "PATH", "ACT", "TOTAL", "REJ", "SENT", "RECV", "DATAGRAMS"
+    );
+    for sample in &history.items {
+        println!(
+            "{:<20} {:<30} {:<11} {:>4} {:>7} {:>5} {:>9} {:>9} {:>11}",
+            truncate(&sample.sampled_at.to_rfc3339(), 20),
+            truncate(sample.forward_id.as_str(), 30),
+            sample.path.map(|path| path.as_str()).unwrap_or("-"),
+            sample.stats.connections_active,
+            sample.stats.connections_total,
+            sample.stats.connections_rejected,
+            format_bytes(sample.stats.bytes_sent),
+            format_bytes(sample.stats.bytes_received),
+            format!(
+                "{}/{}",
+                format_number(sample.stats.datagrams_sent),
+                format_number(sample.stats.datagrams_received)
+            )
+        );
+    }
+}
+
+fn format_number(value: u64) -> String {
+    let text = value.to_string();
+    let mut grouped = String::new();
+    for (index, ch) in text.chars().rev().enumerate() {
+        if index > 0 && index % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    grouped.chars().rev().collect()
 }
 
 fn format_bytes(bytes: u64) -> String {

@@ -85,7 +85,7 @@
 | 传输 | `quinn`（QUIC）优先，TLS/TCP 回退 | 已实现（协调、中继外层、节点间直连；同端口 UDP mux 分流打洞与 QUIC） | QUIC 提供多流与拥塞控制；中继节点主动出站；0-RTT/连接迁移未启用 |
 | 虚拟网卡 | Windows Wintun；Linux TUN；macOS utun | Linux TUN 已实现并真实测试；Windows Wintun 0.14.1 打包/加载、路由冲突检查与 2026-12-27 管理员单机网卡/IP/路由/清理验收通过（非管理员下创建网卡返回 error 5）；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径通过交叉检查、未实机 | 参考成熟实现的权限与清理模型，但由 `vela-network` 单一 `VirtualInterface` 抽象持有，不引入第二套控制面 |
 | P2P/中继 | 优先复用成熟库/实现，经 core 统一管理 | `quinn` + rustls + 自研信令/透明中继已实现；M5 增加多实例弱状态共享、区域调度、热加载/灰度/证书轮换 | 复用成熟 QUIC/TLS 库而非重造密码学；中继透明转发 + 内层 E2E；外部共享状态适配器待后续 |
-| 可观测性 | `tracing` + `tracing-subscriber`（JSON/text）+ 脱敏诊断快照 + 服务器 Prometheus/健康端点 + 可选 OTLP | 已实现：daemon 诊断摘要；`vela-server` `/metrics`/`/livez`/`/readyz`/`/status`、延迟直方图/RPC 错误/配额/路径信号指标、OTLP/HTTP JSON（默认关闭、脱敏） | daemon 自身 Prometheus 指标与多节点指标聚合在后续接入 |
+| 可观测性 | `tracing` + `tracing-subscriber`（JSON/text）+ 脱敏诊断快照 + 服务器 Prometheus/健康端点 + 可选 OTLP | 已实现：daemon 诊断摘要与仅回环只读 `/metrics`（RPC 延迟/错误/幂等/转发聚合/历史样本数）；`vela-server` `/metrics`/`/livez`/`/readyz`/`/status`、延迟直方图/RPC 错误/配额/路径/共享状态指标、OTLP/HTTP JSON（默认关闭、脱敏） | 多节点/多实例指标聚合在后续接入 |
 
 ### 3.1 为什么优先自研节点/中继协议而不是打包 ligolo-ng/Gullix
 

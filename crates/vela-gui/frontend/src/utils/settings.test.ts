@@ -3,6 +3,7 @@ import {
   coerceSettingValue,
   displaySettingValue,
   editorValueFor,
+  settingDescriptionKey,
   settingSchema,
 } from "./settings";
 import { nextThemePreference, resolveTheme } from "./theme";
@@ -57,6 +58,17 @@ describe("settings coercion", () => {
         description: "x",
       }),
     ).toBe("1000");
+  });
+
+  it("bounds forward traffic history retention settings", () => {
+    expect(coerceSettingValue("forward.traffic_retention_max_rows", "100").ok).toBe(true);
+    expect(coerceSettingValue("forward.traffic_retention_max_rows", "99").ok).toBe(false);
+    expect(coerceSettingValue("forward.traffic_retention_max_age_hours", "0").ok).toBe(true);
+    expect(coerceSettingValue("forward.traffic_sample_interval_s", "1").ok).toBe(true);
+    expect(coerceSettingValue("forward.traffic_sample_interval_s", "0").ok).toBe(false);
+    expect(settingDescriptionKey("forward.traffic_sample_interval_s")).toBe(
+      "settings.desc.forward.traffic_sample_interval_s",
+    );
   });
 });
 

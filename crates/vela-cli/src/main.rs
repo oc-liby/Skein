@@ -882,6 +882,34 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> VelaResult<Prepared> {
                     OutputShape::ForwardStatus,
                 ))
             }
+            ForwardCommand::History {
+                id,
+                since,
+                until,
+                limit,
+            } => {
+                let mut params = Map::new();
+                if let Some(id) = id {
+                    params.insert("forward_id".to_owned(), json!(id));
+                }
+                if let Some(since) = since {
+                    params.insert("since".to_owned(), json!(since));
+                }
+                if let Some(until) = until {
+                    params.insert("until".to_owned(), json!(until));
+                }
+                if let Some(limit) = limit {
+                    params.insert("limit".to_owned(), json!(limit));
+                }
+                Ok(single(
+                    request_with_flags(
+                        cli,
+                        methods::FORWARD_TRAFFIC_HISTORY,
+                        Value::Object(params),
+                    ),
+                    OutputShape::ForwardHistory,
+                ))
+            }
         },
         Command::Node(args) => match &args.command {
             NodeCommand::List => Ok(single(

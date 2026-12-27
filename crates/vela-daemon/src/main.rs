@@ -33,6 +33,13 @@ struct Args {
     /// Log encoding for collectors or humans.
     #[arg(long, value_enum, default_value_t = LogFormat::Text)]
     log_format: LogFormat,
+    /// Local Prometheus metrics listen address (loopback only; `off` disables).
+    #[arg(
+        long,
+        env = "VELA_DAEMON_METRICS_LISTEN",
+        default_value = "127.0.0.1:9187"
+    )]
+    metrics_listen: String,
 }
 
 fn init_tracing(filter: &str, format: LogFormat) -> Result<(), String> {
@@ -67,12 +74,16 @@ async fn main() {
         std::process::exit(1);
     }
 
-    let config = match DaemonConfig::resolve(args.data_dir.as_deref(), args.ipc.as_deref()) {
+    let mut config = match DaemonConfig::resolve(args.data_dir.as_deref(), args.ipc.as_deref()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("error[{}]: {}", error.code, error.message);
             std::process::exit(error.code.exit_code());
         }
+    };
+    config.metrics_listen = match args.metrics_listen.trim().to_ascii_lowercase().as_str() {
+        "" | "off" | "none" | "disabled" => None,
+        _ => Some(args.metrics_listen.trim().to_owned()),
     };
 
     let daemon = match spawn_daemon(config).await {

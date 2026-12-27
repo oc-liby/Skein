@@ -205,6 +205,13 @@ impl SqliteStore {
         if params.key == settings_schema::keys::AUDIT_RETENTION_MAX_ROWS {
             self.prune_audit()?;
         }
+        if matches!(
+            params.key.as_str(),
+            settings_schema::keys::FORWARD_TRAFFIC_RETENTION_MAX_ROWS
+                | settings_schema::keys::FORWARD_TRAFFIC_RETENTION_MAX_AGE_HOURS
+        ) {
+            self.prune_forward_traffic()?;
+        }
 
         Ok(MutationOutcome::fresh(item, Some(event)))
     }

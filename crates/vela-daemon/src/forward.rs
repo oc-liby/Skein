@@ -13,19 +13,21 @@ use tokio::task::JoinHandle;
 use vela_core::forward::{
     ForwardRuntimeConfig, RunningForward, check_local_port_available, start_forward,
 };
+use vela_core::settings::keys as setting_keys;
 use vela_core::{HealthRepository, MutationContext, MutationOutcome};
 use vela_store::SqliteStore;
 use vela_types::{
     DeleteResult, ErrorCode, EventEnvelope, EventId, ForwardCreate, ForwardDeleteParams, ForwardId,
     ForwardIdParams, ForwardList, ForwardProtocol, ForwardSpec, ForwardStats, ForwardStatus,
-    ForwardStatusParams, ForwardStatusSnapshot, ForwardTrafficEvent, ForwardUpdate, ForwardView,
-    NetworkId, NetworkRuntimeState, NetworkStatus, NodeId, PathKind, ServiceCreate,
-    ServiceDeleteParams, ServiceId, ServiceList, ServicePatch, ServiceSpec, ServiceTargetBinding,
-    ServiceUpdate, TargetPolicy, VelaError, VelaResult,
+    ForwardStatusParams, ForwardStatusSnapshot, ForwardTrafficEvent, ForwardTrafficSample,
+    ForwardUpdate, ForwardView, NetworkId, NetworkRuntimeState, NetworkStatus, NodeId, PathKind,
+    ServiceCreate, ServiceDeleteParams, ServiceId, ServiceList, ServicePatch, ServiceSpec,
+    ServiceTargetBinding, ServiceUpdate, TargetPolicy, VelaError, VelaResult,
     events::topics,
     version::{
-        DEFAULT_FORWARD_CONNECT_TIMEOUT_MS, MAX_FORWARD_IDLE_TIMEOUT_MS,
-        MAX_FORWARD_MAX_CONNECTIONS, MIN_FORWARD_IDLE_TIMEOUT_MS, MIN_FORWARD_MAX_CONNECTIONS,
+        DEFAULT_FORWARD_CONNECT_TIMEOUT_MS, DEFAULT_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S,
+        MAX_FORWARD_IDLE_TIMEOUT_MS, MAX_FORWARD_MAX_CONNECTIONS, MIN_FORWARD_IDLE_TIMEOUT_MS,
+        MIN_FORWARD_MAX_CONNECTIONS,
     },
 };
 
@@ -36,12 +38,20 @@ const CONNECTING_GRACE: Duration = Duration::from_secs(10);
 const RETRY_BACKOFF: Duration = Duration::from_secs(2);
 const TRAFFIC_INTERVAL: Duration = Duration::from_secs(1);
 
+struct ForwardHistoryRecord {
+    stats: ForwardStats,
+    service_id: ServiceId,
+    node_id: NodeId,
+    recorded_at: Instant,
+}
+
 #[derive(Default)]
 struct ForwardRuntimeState {
     running: HashMap<ForwardId, RunningForward>,
     connecting_since: HashMap<ForwardId, Instant>,
     retry_after: HashMap<ForwardId, Instant>,
     last_traffic: HashMap<ForwardId, (ForwardStats, Instant)>,
+    last_history: HashMap<ForwardId, ForwardHistoryRecord>,
     monitor_stop: Option<watch::Sender<bool>>,
     monitor: Option<JoinHandle<()>>,
 }
@@ -125,14 +135,15 @@ impl ForwardManager {
             let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
         }
         let _lock = self.mutation_lock.lock().await;
-        let running: Vec<RunningForward> = {
+        let running: Vec<(ForwardId, RunningForward)> = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.running.drain().map(|(_, runtime)| runtime).collect()
+            state.running.drain().collect()
         };
-        for runtime in running {
+        for (id, runtime) in running {
+            self.record_final_sample(&id, &runtime);
             runtime.stop().await;
         }
     }
@@ -926,7 +937,16 @@ impl ForwardManager {
                 .collect()
         };
         let now = Utc::now();
+        let sample_interval = self
+            .store
+            .read_setting(setting_keys::FORWARD_TRAFFIC_SAMPLE_INTERVAL_S)
+            .ok()
+            .flatten()
+            .and_then(|value| value.as_u64())
+            .unwrap_or(u64::from(DEFAULT_FORWARD_TRAFFIC_SAMPLE_INTERVAL_S))
+            .clamp(1, 3600);
         let mut events = Vec::new();
+        let mut samples = Vec::new();
         {
             let mut state = self
                 .state
@@ -936,6 +956,37 @@ impl ForwardManager {
                 let Some(spec) = specs.get(&id) else {
                     continue;
                 };
+                let path = network
+                    .peers
+                    .iter()
+                    .find(|peer| peer.node_id == spec.node_id)
+                    .map(|peer| peer.path);
+                let should_record = match state.last_history.get(&id) {
+                    Some(record) => {
+                        record.recorded_at.elapsed() >= Duration::from_secs(sample_interval)
+                            && stats_changed(&record.stats, &stats)
+                    }
+                    None => true,
+                };
+                if should_record {
+                    state.last_history.insert(
+                        id.clone(),
+                        ForwardHistoryRecord {
+                            stats: stats.clone(),
+                            service_id: spec.service_id.clone(),
+                            node_id: spec.node_id.clone(),
+                            recorded_at: Instant::now(),
+                        },
+                    );
+                    samples.push(ForwardTrafficSample {
+                        forward_id: id.clone(),
+                        service_id: spec.service_id.clone(),
+                        node_id: spec.node_id.clone(),
+                        path,
+                        stats: stats.clone(),
+                        sampled_at: now,
+                    });
+                }
                 let should_emit = match state.last_traffic.get(&id) {
                     Some((last, at)) => {
                         at.elapsed() >= TRAFFIC_INTERVAL && stats_changed(last, &stats)
@@ -948,11 +999,6 @@ impl ForwardManager {
                 state
                     .last_traffic
                     .insert(id.clone(), (stats.clone(), Instant::now()));
-                let path = network
-                    .peers
-                    .iter()
-                    .find(|peer| peer.node_id == spec.node_id)
-                    .map(|peer| peer.path);
                 let payload = ForwardTrafficEvent {
                     forward_id: spec.id.clone(),
                     service_id: spec.service_id.clone(),
@@ -976,6 +1022,15 @@ impl ForwardManager {
         }
         for event in events {
             self.events.publish(event);
+        }
+        for sample in samples {
+            if let Err(error) = self.store.insert_forward_traffic_sample(&sample) {
+                tracing::warn!(
+                    code = %error.code,
+                    forward_id = %sample.forward_id,
+                    "failed to persist forward traffic sample"
+                );
+            }
         }
     }
 
@@ -1072,17 +1127,80 @@ impl ForwardManager {
             .unwrap_or(false)
     }
 
+    pub fn aggregate_stats(&self) -> ForwardStats {
+        let mut totals = ForwardStats {
+            updated_at: Utc::now(),
+            ..ForwardStats::default()
+        };
+        let Ok(state) = self.state.lock() else {
+            return totals;
+        };
+        for runtime in state.running.values() {
+            let stats = runtime.stats();
+            totals.connections_active = totals
+                .connections_active
+                .saturating_add(stats.connections_active);
+            totals.connections_total = totals
+                .connections_total
+                .saturating_add(stats.connections_total);
+            totals.connections_rejected = totals
+                .connections_rejected
+                .saturating_add(stats.connections_rejected);
+            totals.bytes_sent = totals.bytes_sent.saturating_add(stats.bytes_sent);
+            totals.bytes_received = totals.bytes_received.saturating_add(stats.bytes_received);
+            totals.datagrams_sent = totals.datagrams_sent.saturating_add(stats.datagrams_sent);
+            totals.datagrams_received = totals
+                .datagrams_received
+                .saturating_add(stats.datagrams_received);
+        }
+        totals
+    }
+
     fn insert_running(&self, id: ForwardId, runtime: RunningForward) {
         if let Ok(mut state) = self.state.lock() {
+            state.last_history.remove(&id);
             state.running.insert(id, runtime);
         }
     }
 
     fn take_running(&self, id: &ForwardId) -> Option<RunningForward> {
-        self.state
+        let runtime = self
+            .state
             .lock()
             .ok()
-            .and_then(|mut state| state.running.remove(id))
+            .and_then(|mut state| state.running.remove(id))?;
+        self.record_final_sample(id, &runtime);
+        Some(runtime)
+    }
+
+    fn record_final_sample(&self, id: &ForwardId, runtime: &RunningForward) {
+        let record = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.last_history.remove(id));
+        let (service_id, node_id) = match record {
+            Some(record) => (record.service_id, record.node_id),
+            None => match self.store.get_forward(id) {
+                Ok(spec) => (spec.service_id, spec.node_id),
+                Err(_) => return,
+            },
+        };
+        let sample = ForwardTrafficSample {
+            forward_id: id.clone(),
+            service_id,
+            node_id,
+            path: None,
+            stats: runtime.stats(),
+            sampled_at: Utc::now(),
+        };
+        if let Err(error) = self.store.insert_forward_traffic_sample(&sample) {
+            tracing::warn!(
+                code = %error.code,
+                forward_id = %id,
+                "failed to persist final forward traffic sample"
+            );
+        }
     }
 
     fn clear_runtime_caches(&self, id: &ForwardId) {
@@ -1090,6 +1208,7 @@ impl ForwardManager {
             state.connecting_since.remove(id);
             state.retry_after.remove(id);
             state.last_traffic.remove(id);
+            state.last_history.remove(id);
         }
     }
 

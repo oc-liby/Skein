@@ -110,6 +110,7 @@ export interface Health {
   event_seq: number;
   running_operations: number;
   capabilities: string[];
+  metrics_listen?: string | null;
 }
 
 export interface VersionInfo {
@@ -1178,4 +1179,33 @@ export interface ForwardTrafficEventPayload {
   path?: PathKind | null;
   stats: ForwardStats;
   occurred_at: string;
+}
+
+export interface ForwardTrafficHistoryQuery {
+  forward_id?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+}
+
+export interface ForwardTrafficSample {
+  forward_id: string;
+  service_id: string;
+  node_id: string;
+  path?: PathKind | null;
+  stats: ForwardStats;
+  sampled_at: string;
+}
+
+export interface ForwardTrafficRetention {
+  max_rows: number;
+  max_age_hours: number;
+  sample_interval_s: number;
+}
+
+export interface ForwardTrafficHistory {
+  forward_id?: string | null;
+  items: ForwardTrafficSample[];
+  retention: ForwardTrafficRetention;
+  truncated: boolean;
 }

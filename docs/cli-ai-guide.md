@@ -250,6 +250,7 @@ vela --json forward create --name local-pg \
   --service-id svc_xxx --bind-address 127.0.0.1 --local-port 15432
 vela --json forward start fwd_xxx
 vela --json forward status
+vela --json forward history --limit 60
 ```
 
 `service` 定义目标服务，`forward` 定义本机监听端口；两者复用虚拟局域网路径，不创建第二张网卡/默认路由。`--loopback-port` 设置 `target_binding={"mode":"loopback_proxy","loopback_port":5432}`，目标 Agent 须声明 `service-proxy` 能力（`vela node list` 可见），否则 `forward start` 返回 `target_service_proxy_unavailable`。
