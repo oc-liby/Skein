@@ -290,7 +290,15 @@ async fn direct_relay_e2e_upgrade_and_events() {
         .iter()
         .find(|peer| peer.node_id == node_a_id)
         .unwrap();
-    assert!(peer_b_view.nat_type.is_some());
+    assert_eq!(peer_b_view.nat_type.as_deref(), Some("open"));
+    assert_eq!(
+        node_a
+            .status()
+            .local_node
+            .as_ref()
+            .and_then(|node| node.nat_type.as_deref()),
+        Some("open")
+    );
 
     // Direct path: data reaches the peer and relay bytes remain zero.
     let direct_marker = b"VELA-DIRECT-DATA-PATH";

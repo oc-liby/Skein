@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ipnet::IpNet;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -32,6 +32,7 @@ pub struct NodeNet {
     host_candidates: RwLock<Vec<CandidateAddr>>,
     virtual_cidr: Option<IpNet>,
     pongs: Mutex<HashMap<String, oneshot::Sender<SocketAddr>>>,
+    bindings: Mutex<HashMap<String, oneshot::Sender<SocketAddr>>>,
     peer_incoming: Mutex<HashMap<NodeId, mpsc::Sender<quinn::Connection>>>,
     pending_incoming: Mutex<HashMap<NodeId, Vec<quinn::Connection>>>,
     stop_tx: watch::Sender<bool>,
@@ -89,6 +90,7 @@ impl NodeNet {
             host_candidates: RwLock::new(host_candidates),
             virtual_cidr,
             pongs: Mutex::new(HashMap::new()),
+            bindings: Mutex::new(HashMap::new()),
             peer_incoming: Mutex::new(HashMap::new()),
             pending_incoming: Mutex::new(HashMap::new()),
             stop_tx,
@@ -112,6 +114,15 @@ impl NodeNet {
                                 // waiting pong slot if a peer combined both.
                                 (from, nonce)
                             }
+                            PunchEvent::BindingObserved { observed, nonce } => {
+                                if let Ok(mut guard) = punch_net.bindings.lock()
+                                    && let Some(sender) = guard.remove(&nonce)
+                                {
+                                    let _ = sender.send(observed);
+                                }
+                                continue;
+                            }
+                            PunchEvent::BindingRequest { .. } => continue,
                         };
                         if let Ok(mut guard) = punch_net.pongs.lock()
                             && let Some(sender) = guard.remove(&nonce)
@@ -261,6 +272,40 @@ impl NodeNet {
         }
     }
 
+    pub fn register_binding(&self, nonce: String) -> oneshot::Receiver<SocketAddr> {
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut guard) = self.bindings.lock() {
+            guard.insert(nonce, tx);
+        }
+        rx
+    }
+
+    /// Sends STUN-like binding probes to one observation point and returns
+    /// the reflexive address it reported for our shared data UDP socket.
+    pub async fn probe_binding(&self, target: SocketAddr, timeout: Duration) -> Option<SocketAddr> {
+        let nonce = vela_network::crypto::random_nonce();
+        let mut waiter = self.register_binding(nonce.clone());
+        let deadline = Instant::now() + timeout;
+        let mut last_sent: Option<Instant> = None;
+        loop {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            if last_sent.is_none_or(|sent| sent.elapsed() >= Duration::from_millis(120)) {
+                let _ = self.mux.send_bind(target, &nonce).await;
+                last_sent = Some(Instant::now());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            tokio::select! {
+                result = &mut waiter => return result.ok(),
+                _ = tokio::time::sleep(remaining.min(Duration::from_millis(80))) => {}
+            }
+        }
+    }
+
     pub async fn connect_direct(
         &self,
         peer_id: &NodeId,
@@ -376,4 +421,94 @@ pub fn candidate_socket_addrs(candidates: &[CandidateAddr]) -> Vec<SocketAddr> {
     srflx.extend(host);
     srflx.sort_by_key(|addr| addr.ip().is_loopback());
     srflx
+}
+
+/// Adds reflexive addresses learned from binding probes to the candidate list
+/// so they travel with `hello` / `peer.address_update` even when signaling
+/// itself falls back to TCP.
+pub fn merge_srflx_candidates(candidates: &mut Vec<CandidateAddr>, observed: &[String]) {
+    for addr in observed {
+        let entry = CandidateAddr {
+            kind: CandidateKind::Srflx,
+            addr: addr.clone(),
+        };
+        if !candidates.contains(&entry) {
+            candidates.push(entry);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use vela_network::crypto::{CertificateAuthority, NodeIdentity};
+    use vela_types::NetworkId;
+
+    use super::*;
+
+    async fn node_net() -> Arc<NodeNet> {
+        let ca = CertificateAuthority::generate("Vela Test CA").unwrap();
+        let identity = NodeIdentity::generate().unwrap();
+        let network_id = NetworkId::new();
+        let csr = identity.build_csr(&network_id, "tenant-a").unwrap();
+        let issued = ca
+            .issue_node_certificate(
+                &csr,
+                identity.node_id(),
+                "tenant-a",
+                Duration::from_secs(3600),
+            )
+            .unwrap();
+        NodeNet::start(
+            identity.node_id().clone(),
+            issued.cert_pem,
+            identity.key_pem().to_owned(),
+            ca.cert_pem().to_owned(),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_binding_reports_reflexive_address() {
+        let server = node_net().await;
+        let client = node_net().await;
+        let target = SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            server.listen_addr.port(),
+        );
+        let observed = client
+            .probe_binding(target, Duration::from_secs(2))
+            .await
+            .expect("binding observation");
+        assert_eq!(
+            observed,
+            SocketAddr::new(
+                std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                client.listen_addr.port()
+            )
+        );
+        client.shutdown().await;
+        server.shutdown().await;
+    }
+
+    #[test]
+    fn merges_observed_srflx_candidates_without_duplicates() {
+        let mut candidates = vec![CandidateAddr {
+            kind: CandidateKind::Host,
+            addr: "192.168.1.2:40000".to_owned(),
+        }];
+        merge_srflx_candidates(
+            &mut candidates,
+            &[
+                "203.0.113.10:51000".to_owned(),
+                "203.0.113.10:51000".to_owned(),
+            ],
+        );
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[1].kind, CandidateKind::Srflx);
+    }
 }

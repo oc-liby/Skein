@@ -120,7 +120,7 @@ vela network direct-mode auto|relay-only
 | `transport` | `TransportProtocol?` | `quic` / `udp` / `tcp` / `unknown` |
 | `direct_addr` | string? | 直连时对端地址（IP:port） |
 | `candidate_addrs` | string[] | 交换得到的候选地址（本地/反射/中继提示） |
-| `nat_type` | string? | 当前实现的启发式 NAT 类型（`cone` / `unknown`；对称 NAT 探测属 M5） |
+| `nat_type` | string? | NAT 类型：`open`（观察地址与 host 候选完全一致）/ `cone`（多观测点映射一致，或单观测点端口保持/host IP 命中）/ `symmetric`（多观测点映射不一致）/ `unknown`；由协调服务器综合本端 QUIC 观察与节点上报的多观测点 STUN 风格绑定结果判定 |
 | `metrics` | `PathMetrics` | 可选延迟 `rtt_ms`、抖动 `jitter_ms`、丢包 `packet_loss_pct`、吞吐 `throughput_tx_bps/rx_bps` |
 | `relay` | `RelayInfo?` | `server`（用户填写地址）、`relay_session_id`、`quota_used_bytes`、`quota_limit_bytes` |
 | `updated_at` | timestamp | 最近状态更新时间 |
@@ -206,7 +206,9 @@ vela network direct-mode auto|relay-only
 - 协调服务器不可达：M5 节点按主端点 + `failover_coordination_urls`（含 `hello`/`peer.sync`/`heartbeat`/`server.draining` 动态学习到的健康实例）依次尝试，遇到 `unavailable`（排水/灰度）立即降级当前端点并切换；全部不可达时进入带抖动的指数退避重连；已有直连/中继数据面在连接存活期间继续工作；CLI 状态显示 `reconnecting`/最后错误与候选端点。
 - 打洞失败：自动分配中继并发出 `direct_failed_fallback_relay`；随后后台周期性探测直连，成功则发 `relay_upgraded_to_direct`。
 - 中继不可达/配额耗尽：协调服务器签发的 `RelayAllocation` 携带 `fallback_relay_urls`；节点按分配主中继 → 备用中继 → 配置的 failover/目录端点依次尝试，全部失败后重新申请分配；配额耗尽返回 `rate_limited` + `retry_after_ms`；已建立直连不受影响；SSH 会话按重连策略处理。
-- 本地 IP/端口变化：通过 `peer.address_update` 重新交换候选地址并触发 `address_updated`；当前通过重建路径恢复，QUIC 连接迁移未实现/未验证。
+- 本地 IP/端口变化：协调服务器 UDP 端口同时提供无认证的 STUN 风格 Binding 端点（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed> <nonce>`，nonce 8–64 字符可见字符以限制放大），节点从共享数据 UDP 端口向已发现的多个协调端点并发探测，并将带 observer 标签的 `nat_observations` 随 `node.hello` / `peer.address_update` 上报；服务器据此区分 endpoint-independent（`cone`）与地址/端口相关映射（`symmetric`），旧客户端缺少该字段时回退单观测点启发式。
+- 网卡切换/地址重协商：Agent 每秒检查本机接口候选，变化时立即通知本地 peer 任务并向服务器发送 `peer.address_update`（含新候选与新观测）；`PeerMachine` 对直连执行**先建后拆**重协商（发起方用新候选建立新 QUIC 直连，成功后切换并发出 `address_updated`，旧链路在切换后关闭；中继路径则立即触发升级探测），对端收到入站新 QUIC 连接后同样切换。整个过程不重建转发监听、不丢 `outbound_rx` 队列。QUIC 服务端显式启用 active path migration（`ServerConfig::migration(true)`），NAT rebinding 由 QUIC 路径验证跟随；`vela-network` 单测验证客户端 UDP socket `rebind_abstract` 后既有 QUIC 连接继续传输（详见 `docs/network-boundaries.md` 与 `cargo test -p vela-network`）。
+- 验证边界：绑定探测、NAT 分类、socket 重绑定迁移与双节点直连/中继/升级路径已在 Windows 单机回环环境实测；真实 Wi-Fi/蜂窝/多物理网卡切换与真实公网对称 NAT 未实机验证。
 - 直连候选：多个候选地址（srflx、host 非回环、回环）按非回环优先排序，并在 `direct_timeout` 内**并发竞速** QUIC 握手，避免单个不可达候选耗尽超时；本端虚拟网段内的地址（TUN/Wintun/utun 虚拟 IP）从 underlay 候选中排除，收到对端候选时也做同样过滤，防止经由虚拟网卡/当前中继链路递归连接自身。握手早于 peer task 注册时，入站连接进入每对端最多 4 条的 pending 队列，注册后立即投递。
 - 转发端口冲突：`forward` 创建时先检查配置表（同协议/端口与通配地址重叠）再检查 OS bind；分别返回 `conflict` + `details.reason=local_port_conflict` 或 `local_port_in_use`。外部端口被占用/转发启动失败不会触发新的打洞/中继。
 - 目标策略拒绝：目标不在虚拟网段、被 `denied_cidrs/denied_ports` 命中、或未命中 `allowed_cidrs/allowed_ports` 时返回 `permission_denied`（退出码 4），`details.reason` 为稳定原因码，并写失败审计。
@@ -220,12 +222,13 @@ vela network direct-mode auto|relay-only
 | --- | --- | --- |
 | `network/node/virtual_ip/forward/service` 类型与资源命名 | 已定型 | M0 |
 | Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
-| 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过 | M3 |
+| 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过；STUN 风格多观测点 NAT 判定与 UDP socket 重绑定 QUIC 迁移单测通过 | M3 |
 | 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机适配器/IP/路由/MTU/metric/清理验收通过（跨机数据面未实机）；macOS 代码路径通过交叉检查、未实机 | M3 |
 | CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
 | 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、监听/错误/停止 `service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；内嵌节点白名单 v9 持久化并纳入 `NetworkStatus.service_proxies` 快照；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径仍未实机验证；独立 Agent 暂无反向状态通道） |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
-| 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；外部共享状态适配器（Redis/etcd 等）未实现；Docker/K8s 资产静态校验、未实机 | M5（后续补验） |
+| 横向扩展/多区域、共享弱状态（`WeakState` SQLite/内存/Redis/etcd）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；Redis/etcd 适配器经进程内假服务单测覆盖，真实外部实例、Docker/K8s 尚未实机 | M5（后续补验） |
+| NAT 探测/网卡切换与 QUIC 迁移 | 已实现：多观测点 STUN 风格 Binding、`open`/`cone`/`symmetric`/`unknown` 判定、网卡候选变化先建后拆重协商、QUIC active migration；回环/单机测试通过；真实多物理网卡/公网 NAT 未实机 | 后续增强 |
 | GUI 虚拟局域网/转发页面与节点部署入口 | 已实现 | M4 |
 | Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已完成 NSIS/GUI/Named Pipe/令牌 ACL/本机 PTY/agent-server `--no-tun` 实机验证，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows 真实 Wintun 跨机数据面/转发仍未实机；macOS 原生运行待原生环境 | M6 实机验证 |

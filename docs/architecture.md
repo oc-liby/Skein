@@ -326,7 +326,7 @@ host.import
 
 - 协调服务（`signaling_only` 或 `signaling_and_relay`）：Node CA 注册/续期/吊销、Admin CA 独立管理面、节点在线与地址交换、`cone|unknown` 启发式 NAT 标注、短期 Ed25519 中继票据、离线检测与事件流；协调与中继使用 QUIC 优先 + TLS/TCP 回退。
 - 中继服务：节点主动出站连接，验签后按会话配对并透明转发；每节点带宽/并发/时长/UTC 月字节配额、连接限流、allow/deny、认证失败封禁；Prometheus `/metrics`、`/livez`/`/readyz`/`/status` 与优雅排水。
-- M5 生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载与灰度元数据；外部后端支持 `fail` / `memory` 回退、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退。部署资产与运维手册见 `deployment.md`。
+- M5 生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载与灰度元数据；外部后端支持 `fail` / `memory` 回退、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继，并在同一 UDP 端口提供 STUN 风格绑定探测以支持多观测点 NAT 判定（`open`/`cone`/`symmetric`/`unknown`）；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退、网卡候选变化重协商与 QUIC active path migration。部署资产与运维手册见 `deployment.md`。
 - 当前已知边界：Redis/etcd 适配器已实现并由假服务单测覆盖，真实实例、Docker/K8s 与跨区域高延迟未实机验证；跨主机持久状态（`server.db`）仍需共享数据层方案。详见 `agent-relay-protocol.md` 与 `milestones.md`。
 
 ## 7. 错误处理与恢复策略

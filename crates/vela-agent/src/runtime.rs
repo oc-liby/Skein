@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock as StdRwLock};
@@ -22,9 +22,9 @@ use tokio::task::JoinHandle;
 use vela_network::crypto::{NodeIdentity, parse_certificates_pem};
 use vela_network::protocol::{
     AddressUpdateRequest, CertRenewRequest, CertRenewResponse, ClientRuntimeConfig, GoodbyeRequest,
-    HeartbeatRequest, HeartbeatResponse, HelloRequest, KNOWN_CAPABILITIES, PeerSyncRequest,
-    PeerSyncResponse, RelayServerInfo, WelcomeResponse, events as event_kinds,
-    intersect_capabilities, requests,
+    HeartbeatRequest, HeartbeatResponse, HelloRequest, KNOWN_CAPABILITIES, NatObservation,
+    PeerSyncRequest, PeerSyncResponse, RelayServerInfo, WelcomeResponse, events as event_kinds,
+    intersect_capabilities, parse_endpoint_url, requests,
 };
 use vela_network::tun::{self, DEFAULT_INTERFACE_NAME, VirtualInterface, VirtualInterfaceOptions};
 use vela_types::{
@@ -39,7 +39,7 @@ use crate::identity::{
     EnrolledState, NodeFiles, NodeMaterial, is_certificate_expired, load_enrolled, load_material,
     load_or_generate_identity, save_enrollment, save_renewed_certificate,
 };
-use crate::net::NodeNet;
+use crate::net::{NodeNet, merge_srflx_candidates};
 use crate::peer::{NodeObserver, PeerTaskRuntimeConfig, run_peer_task};
 use crate::service_proxy::RunningServiceProxies;
 use crate::signaling::{SignalingClient, enroll_node};
@@ -247,10 +247,16 @@ struct NodeRuntimeContext {
     relay_preference: Option<String>,
     coordination_candidates: StdRwLock<Vec<String>>,
     relay_candidates: Arc<StdRwLock<Vec<String>>>,
+    local_change_tx: watch::Sender<u64>,
     capabilities: Vec<String>,
 }
 
 impl NodeRuntimeContext {
+    fn notify_local_candidates_changed(&self) {
+        let next = self.local_change_tx.borrow().wrapping_add(1);
+        let _ = self.local_change_tx.send(next);
+    }
+
     fn coordination_candidates(&self) -> Vec<String> {
         self.coordination_candidates
             .read()
@@ -405,6 +411,87 @@ impl NodeRuntimeContext {
         }
         self.shared.bump();
     }
+}
+
+/// Probes every known coordination endpoint over the shared data UDP socket
+/// and returns one labelled observation per reachable observer.
+async fn probe_nat_observations(ctx: &Arc<NodeRuntimeContext>) -> Vec<NatObservation> {
+    let mut targets: Vec<(String, SocketAddr)> = Vec::new();
+    for url in ctx.coordination_candidates() {
+        let Ok((_scheme, host, port)) = parse_endpoint_url("coordination_url", &url) else {
+            continue;
+        };
+        let Ok(addresses) = crate::signaling::resolve_host_addresses(&host, port) else {
+            continue;
+        };
+        let Some(address) = addresses
+            .iter()
+            .copied()
+            .find(SocketAddr::is_ipv4)
+            .or_else(|| addresses.first().copied())
+        else {
+            continue;
+        };
+        if !targets.iter().any(|(_, existing)| *existing == address) {
+            targets.push((url, address));
+        }
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (observer, target) in targets.into_iter().take(8) {
+        let net = Arc::clone(&ctx.net);
+        set.spawn(async move {
+            let observed = net.probe_binding(target, Duration::from_millis(700)).await;
+            (observer, observed)
+        });
+    }
+    let mut observations = Vec::new();
+    while let Some(result) = set.join_next().await {
+        if let Ok((observer, Some(observed))) = result {
+            observations.push(NatObservation {
+                observer,
+                observed_addr: observed.to_string(),
+            });
+        }
+    }
+    observations.sort_by(|left, right| left.observer.cmp(&right.observer));
+    observations
+}
+
+fn candidate_snapshot(
+    base: Vec<CandidateAddr>,
+    observations: &[NatObservation],
+) -> (Vec<CandidateAddr>, Vec<String>) {
+    let observed: Vec<String> = observations
+        .iter()
+        .map(|observation| observation.observed_addr.clone())
+        .collect();
+    let mut candidates = base;
+    merge_srflx_candidates(&mut candidates, &observed);
+    (candidates, observed)
+}
+
+async fn push_address_update(
+    ctx: &Arc<NodeRuntimeContext>,
+    client: &SignalingClient,
+    observations: &[NatObservation],
+) -> Option<PeerSyncResponse> {
+    let (candidates, _) = candidate_snapshot(ctx.net.host_candidates(), observations);
+    let request = AddressUpdateRequest {
+        network_id: ctx.agent.network_id.clone(),
+        node_id: ctx.shared.node_id(),
+        candidates,
+        nat_observations: observations.to_vec(),
+        listen_port: Some(ctx.net.listen_addr.port()),
+    };
+    let value = client
+        .call(
+            requests::ADDRESS_UPDATE,
+            serde_json::to_value(&request).ok()?,
+            None,
+        )
+        .await
+        .ok()?;
+    serde_json::from_value::<PeerSyncResponse>(value).ok()
 }
 
 type PeerRoute = (u64, mpsc::Sender<Vec<u8>>);
@@ -774,6 +861,7 @@ impl PeerRegistry {
             relay_url_preference: ctx.relay_preference.clone(),
             relay_candidates: Arc::clone(&ctx.relay_candidates),
             candidates_rx,
+            local_change_rx: ctx.local_change_tx.subscribe(),
             mode_rx,
             relay_rx,
             outbound_rx,
@@ -1087,6 +1175,7 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
 
     let signaling = Arc::new(RwLock::new(None));
     let relay_candidates = Arc::new(StdRwLock::new(config.agent.server.relay_urls()));
+    let (local_change_tx, _local_change_rx) = watch::channel(0_u64);
     let ctx = Arc::new(NodeRuntimeContext {
         shared: Arc::clone(&shared),
         net: Arc::clone(&net),
@@ -1094,6 +1183,7 @@ pub async fn start_node(config: NodeRuntimeConfig) -> VelaResult<RunningNode> {
         relay_preference: config.agent.server.relay_url.clone(),
         coordination_candidates: StdRwLock::new(config.agent.server.coordination_urls()),
         relay_candidates,
+        local_change_tx,
         agent: config.agent.clone(),
         runtime: config.runtime.clone(),
         files: files.clone(),
@@ -1335,7 +1425,9 @@ async fn run_node_main(
             };
         ctx.activate_coordination_url(&active_url);
 
-        let host_candidates = ctx.net.host_candidates();
+        let observations = probe_nat_observations(&ctx).await;
+        let mut last_observations = observations.clone();
+        let (host_candidates, _) = candidate_snapshot(ctx.net.host_candidates(), &observations);
         let hello = HelloRequest {
             network_id: ctx.agent.network_id.clone(),
             node_id: ctx.shared.node_id(),
@@ -1343,6 +1435,7 @@ async fn run_node_main(
             protocol_max: AGENT_PROTOCOL_MAX,
             capabilities: ctx.capabilities.clone(),
             candidates: host_candidates,
+            nat_observations: observations,
             listen_port: Some(ctx.net.listen_addr.port()),
             agent_version: Some(VERSION.to_owned()),
             preferred_relay_url: ctx.relay_preference.clone(),
@@ -1473,6 +1566,8 @@ async fn run_node_main(
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut candidate_check = tokio::time::interval(Duration::from_secs(1));
         candidate_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut nat_check = tokio::time::interval(Duration::from_secs(30));
+        nat_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut cert_check = tokio::time::interval(Duration::from_secs(30));
         cert_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut fatal = false;
@@ -1624,19 +1719,23 @@ async fn run_node_main(
                 }
                 _ = candidate_check.tick() => {
                     if ctx.net.refresh_host_candidates() {
-                        let candidates = ctx.net.host_candidates();
-                        let request = AddressUpdateRequest {
-                            network_id: ctx.agent.network_id.clone(),
-                            node_id: ctx.shared.node_id(),
-                            candidates,
-                            listen_port: Some(ctx.net.listen_addr.port()),
-                        };
-                        if let Ok(value) = client.call(
-                            requests::ADDRESS_UPDATE,
-                            serde_json::to_value(&request).unwrap_or_default(),
-                            None,
-                        ).await
-                            && let Ok(sync) = serde_json::from_value::<PeerSyncResponse>(value)
+                        ctx.notify_local_candidates_changed();
+                        let observations = probe_nat_observations(&ctx).await;
+                        last_observations = observations.clone();
+                        if let Some(sync) =
+                            push_address_update(&ctx, &client, &observations).await
+                        {
+                            last_seq = sync.state_seq;
+                            apply_peer_sync(&ctx, &registry, &sync);
+                        }
+                    }
+                }
+                _ = nat_check.tick() => {
+                    let observations = probe_nat_observations(&ctx).await;
+                    if observations != last_observations {
+                        last_observations = observations.clone();
+                        if let Some(sync) =
+                            push_address_update(&ctx, &client, &observations).await
                         {
                             last_seq = sync.state_seq;
                             apply_peer_sync(&ctx, &registry, &sync);

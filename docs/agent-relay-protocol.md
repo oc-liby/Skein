@@ -161,8 +161,9 @@ Node                                     Coordinator
 ### 4.1 候选地址与 NAT 检测
 
 1. 节点采集本机 IPv4 接口与回环地址（`host` candidates），并通过同端口 UDP mux 绑定监听端口；协调服务器在 `node.register`、`node.hello`、`peer.address_update` 中观察源地址，生成 `srflx` 候选参与交换（`vela-agent` 与 `vela-server` 已实现）。
-2. 协调服务器基于观察地址、监听端口与 host 候选给出启发式 `nat_type`：观察地址命中 host 候选或端口保持 → `cone`，否则 `unknown`。真正的对称 NAT 多观测点探测尚未实现（M5），不依赖第三方 STUN 服务。
-3. 协调服务器通过 `peer.update` / `peer.sync` 向同网络节点交换候选地址、能力、观察地址与 NAT 类型；双方基于候选地址独立探测。
+2. 协调服务器在同一 UDP 端口响应 STUN 风格 Binding 探测（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed-addr> <nonce>`；nonce 8–64 字符、无认证、响应仅回显源地址并限制放大）。节点从共享数据 UDP 端口向已配置/学习到的多个协调端点并发探测，将 `NatObservation { observer, observed_addr }` 列表随 `node.hello` / `peer.address_update` 的 `nat_observations` 字段上报（字段可选，兼容旧客户端）。
+3. 协调服务器把本端 QUIC 观察与上报观测（按 observer 去重；若本端观察已出现在上报中则不重复计数）合并分类：多观测点映射一致 → `cone`（与 host 完全一致时为 `open`），映射不一致 → `symmetric`；只有单观测点时保留启发式（host 精确匹配 → `open`，host IP 命中或端口保持 → `cone`，否则 `unknown`）。不依赖第三方 STUN 服务。
+4. 协调服务器通过 `peer.update` / `peer.sync` 向同网络节点交换候选地址、能力、观察地址与 NAT 类型；双方基于候选地址独立探测。
 
 ### 4.2 打洞与直连
 
@@ -180,7 +181,7 @@ Node                                     Coordinator
 
 ### 4.4 连接恢复、地址变化与优雅关闭
 
-- **地址变化**：本端候选变化通过 `peer.address_update` 上报，协调服务器更新观察地址并向其他节点广播 `peer.update`，节点发出 `address_updated` 路径事件并更新探测目标；真实 Wi-Fi/蜂窝切换未在物理网卡上验证。QUIC 连接迁移未实现/未验证，地址变化通过重新交换候选并重建路径恢复。
+- **地址变化与迁移**：Agent 每秒 `refresh_host_candidates`；变化时通过 `peer.address_update` 上报新候选和重探测的 NAT 观测，协调服务器重算 `observed_addr`/`nat_type` 并向其他节点广播 `peer.update`。本地 peer 任务收到本地变化通知后：直连执行先建后拆重协商（新 QUIC 路径建立成功后切换，发出 `address_updated`；中继路径立即安排升级探测）；对端接受新的入站 QUIC 直连并切换。QUIC 服务端启用 active path migration，NAT rebinding 由 QUIC 路径验证自动跟随；`vela-network` 单测验证同一 QUIC 连接在客户端 UDP socket 重绑定后继续传输。真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。
 - **断线重连**：信令连接断线后指数退避重连（带抖动），重连后重新 mTLS 鉴权、执行 `node.hello` / `peer.sync` 恢复在线状态与对端快照；心跳默认 5 秒，协调服务器在 `rollout.node_offline_timeout_s`（默认 30 秒）后标记节点离线并通知对端。
 - **租约与恢复**：未过期的短期中继票据随 `hello`/`peer.sync`/`heartbeat` 返回，节点可复用票据恢复中继配对；不允许无认证 0-RTT 修改关键状态（当前也未启用 0-RTT）。
 - **优雅关闭**：节点发送 `node.goodbye`（可选原因）并关闭中继/直连链路，本地清理虚拟网卡与虚拟网段路由；中继收到 `goodbye` 或连接关闭后释放会话。服务器排水时停止接受新会话并等待 `drain_timeout_s`，随后强制关闭剩余转发。
@@ -240,6 +241,7 @@ Node                                     Coordinator
 | 灰度升级 | 已实现（M5）：canary 准入（确定性哈希 + 消费令牌前拒绝并返回稳定端点列表）；`rollout set-canary` 共享运行期覆盖（0 = 回滚/停止灰度）；配合排水与编排器滚动；未实现自动指标评估/promote |
 | 优雅下线 | 已实现：排水拒绝新 register/hello/relay.allocate 并返回替代端点，广播 `server.draining` 触发节点迁移；已有信令/心跳/续期/中继会话继续，等待活跃中继会话至 `drain_timeout_s` 后强制关闭；`resume` 恢复；`SIGTERM`/K8s `preStop` 触发 |
 | 多区域/多实例 | 已实现（M5 + 外部适配器）：`WeakState` 抽象（SQLite 共享/内存/Redis/etcd）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；Redis/etcd 适配器经假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证 |
+| NAT 探测与连接迁移 | 已实现：STUN 风格 Binding 端点 + 多观测点 `open`/`cone`/`symmetric`/`unknown` 判定；网卡候选变化上报与 peer 先建后拆重协商；QUIC active migration（socket 重绑定单测通过）；真实物理网卡/公网 NAT 未实测 |
 | 证书与密钥轮换 | 已实现：`cert rotate --kind server|admin-server|ticket|ca` 与 `cert ca-cutover begin/status/promote/complete/rollback`；CA 双信任下发给节点、心跳触发自动续期、在线节点 ACK 门禁、自动提升/清理与协调/中继/管理面 TLS 热加载；单实例 + 真实 agent 端到端测试通过 |
 | 发布与兼容 | 协议版本区间 `[1,1]` 与能力协商已实现；兼容性错误返回 `protocol_unsupported`；滚动升级由排水 + 多端点故障切换 + 灰度准入支持；部署资产见 `deploy/` 与 `docs/deployment.md` |
 

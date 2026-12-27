@@ -16,11 +16,16 @@ use vela_types::NodeId;
 
 const PUNCH_PREFIX: &[u8] = b"VELA-PUNCH/1 ";
 const PONG_PREFIX: &[u8] = b"VELA-PONG/1 ";
+const BIND_PREFIX: &[u8] = b"VELA-BIND/1 ";
+const BOUND_PREFIX: &[u8] = b"VELA-BOUND/1 ";
+const MAX_NONCE_LEN: usize = 64;
 
 #[derive(Debug, Clone)]
 pub enum PunchEvent {
     Request { from: SocketAddr, nonce: String },
     Response { from: SocketAddr, nonce: String },
+    BindingRequest { from: SocketAddr, nonce: String },
+    BindingObserved { observed: SocketAddr, nonce: String },
 }
 
 #[derive(Debug)]
@@ -61,6 +66,14 @@ impl UdpMuxSocket {
         let packet = format!("{} {}\n", String::from_utf8_lossy(PONG_PREFIX), nonce);
         self.io.send_to(packet.as_bytes(), target).await
     }
+
+    /// Sends a STUN-like binding probe. The receiver replies with the source
+    /// address it observed (`VELA-BOUND/1 <observed-addr> <nonce>`), which lets
+    /// nodes compare mappings across independent observation points.
+    pub async fn send_bind(&self, target: SocketAddr, nonce: &str) -> io::Result<usize> {
+        let packet = format!("{} {}\n", String::from_utf8_lossy(BIND_PREFIX), nonce);
+        self.io.send_to(packet.as_bytes(), target).await
+    }
 }
 
 fn parse_punch(body: &[u8]) -> Option<(String, String)> {
@@ -74,6 +87,28 @@ fn parse_punch(body: &[u8]) -> Option<(String, String)> {
 fn parse_pong(body: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(body).ok()?.trim();
     Some(text.split_whitespace().next()?.to_owned())
+}
+
+fn valid_nonce(nonce: &str) -> bool {
+    nonce.len() >= 8
+        && nonce.len() <= MAX_NONCE_LEN
+        && nonce
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn parse_bind(body: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(body).ok()?.trim();
+    let nonce = text.split_whitespace().next()?.to_owned();
+    valid_nonce(&nonce).then_some(nonce)
+}
+
+fn parse_bound(body: &[u8]) -> Option<(SocketAddr, String)> {
+    let text = std::str::from_utf8(body).ok()?.trim();
+    let mut parts = text.split_whitespace();
+    let observed = parts.next()?.parse::<SocketAddr>().ok()?;
+    let nonce = parts.next()?.to_owned();
+    valid_nonce(&nonce).then_some((observed, nonce))
 }
 
 impl AsyncUdpSocket for UdpMuxSocket {
@@ -132,6 +167,32 @@ impl AsyncUdpSocket for UdpMuxSocket {
                                 from: source,
                                 nonce,
                             });
+                        }
+                        continue;
+                    }
+                    if received.starts_with(BIND_PREFIX) {
+                        if let Some(nonce) = parse_bind(&received[BIND_PREFIX.len()..]) {
+                            let response = format!(
+                                "{} {} {}\n",
+                                String::from_utf8_lossy(BOUND_PREFIX),
+                                source,
+                                nonce
+                            );
+                            let _ = self.io.try_send_to(response.as_bytes(), source);
+                            let _ = self.events.send(PunchEvent::BindingRequest {
+                                from: source,
+                                nonce,
+                            });
+                        }
+                        continue;
+                    }
+                    if received.starts_with(BOUND_PREFIX) {
+                        if let Some((observed, nonce)) =
+                            parse_bound(&received[BOUND_PREFIX.len()..])
+                        {
+                            let _ = self
+                                .events
+                                .send(PunchEvent::BindingObserved { observed, nonce });
                         }
                         continue;
                     }
@@ -202,4 +263,68 @@ pub fn host_ipv4_candidates() -> Vec<IpAddr> {
 
 pub fn parse_socket_addr(value: &str) -> Option<SocketAddr> {
     value.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn drive_mux(mux: Arc<UdpMuxSocket>) {
+        let mut buffer = [0_u8; 2048];
+        loop {
+            let mut bufs = [std::io::IoSliceMut::new(&mut buffer)];
+            let mut meta = [RecvMeta {
+                addr: "0.0.0.0:0".parse().unwrap(),
+                len: 0,
+                stride: 0,
+                ecn: None,
+                dst_ip: None,
+            }];
+            if std::future::poll_fn(|cx| mux.poll_recv(cx, &mut bufs, &mut meta))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn binding_endpoint_reports_observed_source_address() {
+        let (server, _server_events) = UdpMuxSocket::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let (client, mut client_events) = UdpMuxSocket::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let server_driver = tokio::spawn(drive_mux(Arc::clone(&server)));
+        let client_driver = tokio::spawn(drive_mux(Arc::clone(&client)));
+        let client_addr = client.local_addr().unwrap();
+        client
+            .send_bind(server.local_addr().unwrap(), "probe-123")
+            .await
+            .unwrap();
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), client_events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match event {
+            PunchEvent::BindingObserved { observed, nonce } => {
+                assert_eq!(observed, client_addr);
+                assert_eq!(nonce, "probe-123");
+            }
+            other => panic!("unexpected punch event: {other:?}"),
+        }
+        server_driver.abort();
+        client_driver.abort();
+    }
+
+    #[test]
+    fn binding_nonce_validation_rejects_injection() {
+        assert!(valid_nonce("abcdef0123-_."));
+        assert!(!valid_nonce("short"));
+        assert!(!valid_nonce(""));
+        assert!(!valid_nonce("bad nonce"));
+        assert!(!valid_nonce(&"a".repeat(65)));
+    }
 }

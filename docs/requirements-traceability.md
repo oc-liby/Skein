@@ -131,7 +131,7 @@
 | 节点在线状态、虚拟 IP | 已实现并验证 | `nodes[]`/`local_node`；`network.node.list`、`vela vip list` | 在线状态依赖协调服务器心跳/TTL |
 | 每对端路径：P2P 直连/中继/不可达 | 已实现并验证 | `PeerPathState.path`（`direct`/`relayed`/`unreachable` 等）、`reason`、`updated_at`；M3/M4 测试 | 无 |
 | 当前服务器地址、服务器角色 | 已实现并验证 | `NetworkStatus.server`、`server_role`（`signaling_only`/`signaling_and_relay`） | 无 |
-| 直连地址、候选地址、NAT 类型（可选） | 已实现 | `direct_addr`/`candidate_addrs`/`nat_type`（`cone|unknown`）；M3 测试 | 真实 STUN/对称 NAT 精确探测未实现 |
+| 直连地址、候选地址、NAT 类型（可选） | 已实现（真实公网 NAT 未实机） | `direct_addr`/`candidate_addrs`/`nat_type`（`open|cone|symmetric|unknown`）；协调 UDP 端口 STUN 风格 Binding 端点；节点多观测点 `nat_observations` 上报；`classify_nat` 单测、`NodeNet::probe_binding` 单测与 `m3_runtime` 双节点测试（回环环境判定 `open`） | 真实公网对称 NAT/多物理网卡未实机；单观测点仍为端口保持/host 命中启发式 |
 | 延迟、丢包、吞吐（可选） | 已实现 | `rtt_ms`/`jitter_ms`/`loss`/吞吐统计与 `forward.traffic`；M4/M5 指标 | 为路径探测/转发统计，不等同于全链路 QoS 测量 |
 | 路径变化事件 | 已实现并验证 | `network.path.changed` 持久事件（直连建立、回退中继、升级直连、断开等），可订阅/重放；M3/M4 测试 | episodic 路径更新频繁时受事件限流影响 |
 | 中继服务器信息、中继会话 ID、配额 | 已实现并验证 | `RelayInfo`、`relay_session_id`、`relay_quota`/`node_usage`；中继票据不出现在状态中；`m3_limits.rs` | 配额按节点/UTC 月周期；跨主机共享依赖 WeakState 后端 |
@@ -155,7 +155,7 @@
 | 配置热加载、健康检查、灰度、优雅下线 | 已实现并验证 | 文件哈希+SIGHUP+mTLS admin `reload`；先绑新监听再停旧；`/readyz` 503 排水；`server.draining` 迁移；`rollout set-canary`；`drain`/`resume`；证书/票据轮换；测试 `m5_operations.rs` | 生产真实负载均衡/K8s 长时间稳定性未验证 |
 | 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；`WeakState` 支持 Redis/etcd 外部共享弱状态与不可用回退；Compose/K8s 多副本清单与 `--profile shared-state` 示例；M5 与适配器单测 | 真实 Redis/etcd 与 K8s 未实机；跨主机持久状态（`server.db`）仍需共享数据层方案 |
 | 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/vela-server` 独立 bin、`vela-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
-| 协议版本化/能力协商/QUIC 优先 TCP 回退/连接恢复/地址重协商/断线重连/优雅关闭/幂等/异步 operation/统一错误/事件流 | 已实现并验证 | Agent/Server `[1,1]` 版本/能力协商，QUIC 优先 + TCP/TLS 回退，QUIC 同端口 UDP mux，心跳/重连/故障端点，优雅排水，幂等分配/操作状态与统一错误；测试 `m3_*`/`m5_*` | QUIC 连接迁移（Wi-Fi/蜂窝切换）未在物理网卡验证 |
+| 协议版本化/能力协商/QUIC 优先 TCP 回退/连接恢复/地址重协商/断线重连/优雅关闭/幂等/异步 operation/统一错误/事件流 | 已实现并验证 | Agent/Server `[1,1]` 版本/能力协商，QUIC 优先 + TCP/TLS 回退，QUIC 同端口 UDP mux，心跳/重连/故障端点，优雅排水，幂等分配/操作状态与统一错误；新增本端候选变化通知、直连先建后拆重协商、服务端 active QUIC migration（`transport.rs` socket 重绑定迁移单测）；测试 `m3_*`/`m5_*` | 真实 Wi-Fi/蜂窝/多物理网卡切换与公网 NAT 未实机验证 |
 
 ## 8. 三个开源项目组合关系
 
@@ -213,6 +213,7 @@
 12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待所有已注册未吊销节点（含离线节点）ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；离线未确认节点阻塞自动推进并保留旧 CA，直到上线确认、吊销或人工强制；管理面 TLS 支持热替换。`m5_operations` 3 项（自动提升/清理、双信任回滚、离线节点门禁）、`ca_cutover` 外部 CA 包单测及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
 13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
 14. **外部共享状态适配器（Redis/etcd）**：`SharedStateConfig` 扩展 `url`/`key_prefix`/`username`/`password_file`/`ca_file`/连接与请求超时/`on_unavailable`；新增 Redis RESP2 与 etcd v3 HTTP/JSON 最小客户端，复用 `WeakState` 语义共享实例目录、节点在场、待配对中继与中继负载；`on_unavailable=fail` 返回 `unavailable` + `details.reason=shared_state_unavailable` 并熔断，`memory` 降级到实例内存并在 2 秒后重试外部后端；新增 `/metrics` 共享状态指标与 `/status.shared_state`，配置变更按重启项处理。`vela-server` 7 项定向单测以进程内假服务覆盖共享读写、TTL/prune、AUTH/Basic 认证、熔断与回退；真实 Redis/etcd 实例、Docker/K8s 未实机验证。
+15. **STUN 风格 NAT 探测与网卡切换/QUIC 迁移**：协调服务器 UDP 端口复用 `UdpMuxSocket` 处理 `VELA-BIND/1`/`VELA-BOUND/1` 绑定探测；节点从共享数据端口向多协调端点并发探测并上报带 observer 标签的 `nat_observations`；`classify_nat` 升级为 `open`/`cone`/`symmetric`/`unknown`（多观测点映射一致/不一致，单观测点保留启发式，旧客户端兼容）；Agent 本机候选变化时通知 peer 任务、重探测 NAT 并上报 `peer.address_update`；`PeerMachine` 直连先建后拆重协商、对端入站切换；QUIC 服务端显式开启 active migration。测试：`vela-network` binding/socket 重绑定迁移单测、`vela-agent` NodeNet 绑定探测单测、`vela-server` `classify_nat` 5 项单测、`m3_runtime` 双节点直连/中继/升级与 NAT 判定断言。**真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。**
 
 仍未补齐或明确受限：
 

@@ -33,6 +33,7 @@
 | 中继窃听/篡改 | 会话泄露 | 已实现并测试：外层 mTLS + 节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）；中继只转发密文，集成测试抓取中继可见字节断言不含明文；中继校验节点证书、吊销与票据 | 加强审计/多区域（M5） |
 | 中继滥用/放大 | 带宽消耗/被当作代理跳板 | 短期票据、节点主动出站、每节点带宽/并发/时长/UTC 月字节配额、每节点待配对上限、连接限流、allow/deny、认证失败封禁；中继不解析载荷；M5 在共享 SQLite 中按月共享用量并在会话中定期 flush/同步；弱状态另支持 Redis/etcd（`password_file` 读凭据、支持 `rediss`/`https` + `ca_file`） | 全局异常检测（后续）；真实 Redis/etcd 与跨区域部署未实机验证 |
 | 恶意注册令牌爆破 | 未授权节点入网 | 一次性短期令牌、SHA-256 哈希存储、原子消费、恒定时间比较、统一错误、每 IP 连接限流与认证失败封禁、审计；令牌不进入数据面；灰度/排水拒绝发生在消费令牌前 | 分布式限流/告警（后续） |
+| 协调 UDP 绑定端点被用于放大/探测 | 反射流量 | 绑定端点只处理 `VELA-BIND/1 <nonce>`（nonce 8–64 字符可见 ASCII），响应仅回显观察到的源地址与 nonce，无状态、不写日志/存储；最小请求/响应比约 1:2，且协调 UDP 端口同时承载 QUIC 连接限流 | 无独立按 IP 限流（后续可复用连接限流器） |
 | 节点私钥/证书泄露或滥用 | 节点身份被冒用 | Ed25519 私钥 0600/目录 0700、原子写；Node CA 与 Admin CA 分离（节点证书无法访问 Admin 面）；每次 RPC 与中继连接复查吊销；`node.revoked` 事件；M5 支持 `cert rotate` 与票据双公钥过渡 | OS Keychain/TPM 保护（后续） |
 | 管理面越权 | 任意建节点/吊销/分配 VIP/热加载/灰度/排水 | Admin 监听使用独立 Admin CA 的 mTLS 客户端证书；管理操作只在自部署服务器显式配置的端口开放；daemon/CLI 不内置官方管理端点；M5 新增 reload/drain/resume/rollout/instances/relays 均经同一 mTLS Admin 面并写审计；暂不支持按管理员角色细分权限 | 最小权限/RBAC 与审计告警增强（后续） |
 | 依赖供应链 | 后门/漏洞 | `Cargo.lock` 锁定、最小依赖、Clippy `-D warnings`；可重复生成的全平台许可证清单与 CycloneDX SBOM；CI 运行 `cargo audit` 并检查供应链文件一致性；M6 增加 `SHA256SUMS`、更新清单 Ed25519 签名验证器与 Wintun 固定哈希下载 | Windows/macOS 真实签名证书与 `cargo audit` 实跑依赖 CI/发行环境 |

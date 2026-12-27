@@ -26,15 +26,16 @@ use vela_network::crypto::{
 use vela_network::protocol::{
     AddressUpdateRequest, CertRenewRequest, CertRenewResponse, EventSubscribeRequest,
     GoodbyeRequest, HeartbeatRequest, HeartbeatResponse, HelloRequest, KNOWN_CAPABILITIES,
-    MAX_CONTROL_FRAME_BYTES, PeerSyncRequest, PeerSyncResponse, ProtocolEnvelope, ProtocolResponse,
-    RegisterRequest, RegisterResponse, RelayAllocateRequest, RelayReleaseRequest, RelayServerInfo,
-    ServerEvent, WelcomeResponse, events as event_kinds, intersect_capabilities,
+    MAX_CONTROL_FRAME_BYTES, NatObservation, PeerSyncRequest, PeerSyncResponse, ProtocolEnvelope,
+    ProtocolResponse, RegisterRequest, RegisterResponse, RelayAllocateRequest, RelayReleaseRequest,
+    RelayServerInfo, ServerEvent, WelcomeResponse, events as event_kinds, intersect_capabilities,
     negotiate_protocol, read_json_frame, requests, write_json_frame,
 };
 use vela_network::rate_limit::{ConnectionLimiter, rate_limited};
 use vela_network::transport::{
     build_quic_server_config, build_server_tls_config, certificate_from_peer_identity, tls_acceptor,
 };
+use vela_network::udp_mux::UdpMuxSocket;
 use vela_network::vip::VirtualIpPool;
 use vela_types::{
     CandidateAddr, CandidateKind, ErrorCode, NetworkConfig, NetworkId, NodeId, NodeState,
@@ -198,10 +199,23 @@ async fn spawn_coordination_listener(
         Duration::from_secs(30),
         Some(Duration::from_secs(5)),
     )?;
+    // Serve QUIC and STUN-like binding probes from the same UDP socket so the
+    // observed address is the exact mapping nodes use for direct QUIC.
+    let (mux, _binding_events) = UdpMuxSocket::bind(listen).await.map_err(|error| {
+        VelaError::unavailable(format!(
+            "cannot bind coordination QUIC listener {listen}: {error}"
+        ))
+    })?;
     let endpoint = Arc::new(
-        quinn::Endpoint::server(quic_config, listen).map_err(|error| {
+        quinn::Endpoint::new_with_abstract_socket(
+            quinn::EndpointConfig::default(),
+            Some(quic_config),
+            mux,
+            Arc::new(quinn::TokioRuntime),
+        )
+        .map_err(|error| {
             VelaError::unavailable(format!(
-                "cannot bind coordination QUIC listener {listen}: {error}"
+                "cannot create coordination QUIC endpoint for {listen}: {error}"
             ))
         })?,
     );
@@ -1391,29 +1405,61 @@ fn normalize_candidates(candidates: &[CandidateAddr]) -> Vec<CandidateAddr> {
 }
 
 fn classify_nat(
-    observed: Option<SocketAddr>,
+    own_observed: Option<SocketAddr>,
+    observations: &[NatObservation],
     candidates: &[CandidateAddr],
     listen_port: Option<u16>,
 ) -> Option<String> {
-    let observed = observed?;
-    let matches_host = candidates.iter().any(|candidate| {
-        candidate.kind == CandidateKind::Host
-            && candidate
-                .addr
-                .parse::<SocketAddr>()
-                .ok()
-                .is_some_and(|addr| addr.ip() == observed.ip())
-    });
-    if matches_host {
+    // Deduplicate by observer, then treat our own QUIC observation as an
+    // additional point only when it is not already among the reported ones.
+    let mut observed_by_observer: HashMap<&str, SocketAddr> = HashMap::new();
+    for observation in observations.iter().take(8) {
+        let Ok(addr) = observation.observed_addr.trim().parse::<SocketAddr>() else {
+            continue;
+        };
+        if addr.ip().is_unspecified() || addr.ip().is_multicast() {
+            continue;
+        }
+        observed_by_observer.insert(observation.observer.as_str(), addr);
+    }
+    let mut observed: Vec<SocketAddr> = observed_by_observer.into_values().collect();
+    if let Some(own) = own_observed
+        && !own.ip().is_unspecified()
+        && !observed.contains(&own)
+    {
+        observed.push(own);
+    }
+    if observed.is_empty() {
+        return None;
+    }
+    let host_addrs: Vec<SocketAddr> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == CandidateKind::Host)
+        .filter_map(|candidate| candidate.addr.parse::<SocketAddr>().ok())
+        .collect();
+    let host_exact = |addr: &SocketAddr| host_addrs.iter().any(|host| host == addr);
+    let host_ip_matches = |addr: &SocketAddr| host_addrs.iter().any(|host| host.ip() == addr.ip());
+    if observed.len() >= 2 {
+        let first = observed[0];
+        if observed.iter().all(|addr| *addr == first) {
+            return Some(if host_exact(&first) {
+                "open".to_owned()
+            } else {
+                "cone".to_owned()
+            });
+        }
+        return Some("symmetric".to_owned());
+    }
+    let addr = observed[0];
+    if host_exact(&addr) {
+        return Some("open".to_owned());
+    }
+    if host_ip_matches(&addr) || listen_port.is_some_and(|port| port == addr.port()) {
+        // Single-observer heuristics: port preservation or a matching local
+        // address strongly suggests endpoint-independent mapping.
         return Some("cone".to_owned());
     }
-    if listen_port.is_some_and(|port| port == observed.port()) {
-        // Endpoint-independent mapping heuristic; true symmetric detection
-        // requires multiple observation points and is deferred to M5.
-        Some("cone".to_owned())
-    } else {
-        Some("unknown".to_owned())
-    }
+    Some("unknown".to_owned())
 }
 
 fn authenticate_peer(
@@ -1880,7 +1926,7 @@ fn dispatch(
         }
         requests::ADDRESS_UPDATE => {
             let request: AddressUpdateRequest = envelope.parse_body()?;
-            to_value(inner.address_update(auth, request))
+            to_value(inner.address_update(auth, request, remote, transport))
         }
         requests::RELAY_ALLOCATE => {
             let request: RelayAllocateRequest = envelope.parse_body()?;
@@ -2091,7 +2137,12 @@ impl CoordinationInner {
                 candidates.push(entry);
             }
         }
-        let nat_type = classify_nat(observed, &candidates, request.listen_port);
+        let nat_type = classify_nat(
+            observed,
+            &request.nat_observations,
+            &candidates,
+            request.listen_port,
+        );
         let now = Utc::now();
         let node_state = NodeState {
             network_id: self.network.network_id.clone(),
@@ -2190,6 +2241,8 @@ impl CoordinationInner {
         &self,
         auth: &PeerAuth,
         request: AddressUpdateRequest,
+        remote: SocketAddr,
+        transport: TransportKind,
     ) -> VelaResult<PeerSyncResponse> {
         if request.node_id != auth.node_id || request.network_id != self.network.network_id {
             return Err(VelaError::new(
@@ -2197,7 +2250,26 @@ impl CoordinationInner {
                 "address update identity mismatch",
             ));
         }
+        let observed = match transport {
+            TransportKind::Quic => Some(remote),
+            TransportKind::Tcp => None,
+        };
         let mut candidates = normalize_candidates(&request.candidates);
+        let observed_for_node = observed.or_else(|| {
+            request
+                .nat_observations
+                .iter()
+                .find_map(|observation| observation.observed_addr.parse::<SocketAddr>().ok())
+        });
+        if let Some(observed_addr) = observed_for_node {
+            let entry = CandidateAddr {
+                kind: CandidateKind::Srflx,
+                addr: observed_addr.to_string(),
+            };
+            if !candidates.contains(&entry) {
+                candidates.push(entry);
+            }
+        }
         let mut changed = false;
         let updated_node = {
             let mut state = self
@@ -2209,27 +2281,22 @@ impl CoordinationInner {
                     "node must complete hello before address updates",
                 ));
             };
-            if let Some(observed) = &live.node.observed_addr
-                && let Ok(observed) = observed.parse::<SocketAddr>()
+            let observed_text = observed_for_node
+                .map(|addr| addr.to_string())
+                .or_else(|| live.node.observed_addr.clone());
+            let nat_type = classify_nat(
+                observed,
+                &request.nat_observations,
+                &candidates,
+                request.listen_port,
+            );
+            if live.node.candidates != candidates
+                || live.node.observed_addr != observed_text
+                || live.node.nat_type != nat_type
             {
-                let entry = CandidateAddr {
-                    kind: CandidateKind::Srflx,
-                    addr: observed.to_string(),
-                };
-                if !candidates.contains(&entry) {
-                    candidates.push(entry);
-                }
-            }
-            if live.node.candidates != candidates {
                 live.node.candidates = candidates;
-                live.node.nat_type = classify_nat(
-                    live.node
-                        .observed_addr
-                        .as_deref()
-                        .and_then(|value| value.parse().ok()),
-                    &live.node.candidates,
-                    request.listen_port,
-                );
+                live.node.observed_addr = observed_text;
+                live.node.nat_type = nat_type;
                 live.node.updated_at = Utc::now();
                 live.last_seen = Instant::now();
                 changed = true;
@@ -2702,4 +2769,115 @@ pub fn runtime_admin_status(runtime: &CoordinationRuntime) -> Value {
         "canary_traffic_percent": percent,
         "protocol_version": AGENT_PROTOCOL_MAX,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_candidate(addr: &str) -> CandidateAddr {
+        CandidateAddr {
+            kind: CandidateKind::Host,
+            addr: addr.to_owned(),
+        }
+    }
+
+    fn observation(observer: &str, addr: &str) -> NatObservation {
+        NatObservation {
+            observer: observer.to_owned(),
+            observed_addr: addr.to_owned(),
+        }
+    }
+
+    #[test]
+    fn classifies_open_and_single_observer_heuristics() {
+        let candidates = vec![host_candidate("192.168.1.10:40000")];
+        assert_eq!(
+            classify_nat(
+                Some("192.168.1.10:40000".parse().unwrap()),
+                &[],
+                &candidates,
+                Some(40000)
+            ),
+            Some("open".to_owned())
+        );
+        assert_eq!(
+            classify_nat(
+                Some("203.0.113.5:40000".parse().unwrap()),
+                &[],
+                &candidates,
+                Some(40000)
+            ),
+            Some("cone".to_owned())
+        );
+        assert_eq!(
+            classify_nat(
+                Some("203.0.113.5:51234".parse().unwrap()),
+                &[],
+                &candidates,
+                Some(40000)
+            ),
+            Some("unknown".to_owned())
+        );
+    }
+
+    #[test]
+    fn classifies_cone_and_symmetric_from_multiple_observers() {
+        let candidates = vec![host_candidate("192.168.1.10:40000")];
+        let same = vec![
+            observation("quic://coord-a:7443", "203.0.113.5:51000"),
+            observation("quic://coord-b:7443", "203.0.113.5:51000"),
+        ];
+        assert_eq!(
+            classify_nat(
+                Some("203.0.113.5:51000".parse().unwrap()),
+                &same,
+                &candidates,
+                Some(40000)
+            ),
+            Some("cone".to_owned())
+        );
+        let different = vec![
+            observation("quic://coord-a:7443", "203.0.113.5:51000"),
+            observation("quic://coord-b:7443", "203.0.113.5:51001"),
+        ];
+        assert_eq!(
+            classify_nat(
+                Some("203.0.113.5:51000".parse().unwrap()),
+                &different,
+                &candidates,
+                Some(40000)
+            ),
+            Some("symmetric".to_owned())
+        );
+    }
+
+    #[test]
+    fn self_observation_does_not_fake_multiple_observation_points() {
+        let candidates = vec![host_candidate("192.168.1.10:40000")];
+        let reported = vec![observation("quic://coord-a:7443", "203.0.113.5:51234")];
+        assert_eq!(
+            classify_nat(
+                Some("203.0.113.5:51234".parse().unwrap()),
+                &reported,
+                &candidates,
+                Some(40000)
+            ),
+            Some("unknown".to_owned())
+        );
+    }
+
+    #[test]
+    fn tcp_fallback_can_classify_with_reported_observations() {
+        let candidates = vec![host_candidate("192.168.1.10:40000")];
+        let reported = vec![
+            observation("quic://coord-a:7443", "203.0.113.5:51000"),
+            observation("quic://coord-b:7443", "203.0.113.5:51000"),
+        ];
+        assert_eq!(
+            classify_nat(None, &reported, &candidates, Some(40000)),
+            Some("cone".to_owned())
+        );
+        assert_eq!(classify_nat(None, &[], &candidates, Some(40000)), None);
+    }
 }

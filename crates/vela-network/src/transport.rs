@@ -138,6 +138,9 @@ pub fn build_quic_server_config(
         max_idle_timeout,
         keep_alive_interval,
     )?);
+    // Keep QUIC active path migration enabled so a peer can follow NAT
+    // rebinding or an interface switch without tearing down the E2E stream.
+    config.migration(true);
     Ok(config)
 }
 
@@ -286,6 +289,7 @@ pub fn tls_connector(config: Arc<ClientConfig>) -> TlsConnector {
 mod tests {
     use super::*;
     use crate::crypto::CertificateAuthority;
+    use crate::udp_mux::UdpMuxSocket;
 
     #[test]
     fn builds_tls_and_quic_configs_from_issued_certificates() {
@@ -309,5 +313,92 @@ mod tests {
 
         let client_tls = build_client_tls_config(ca.cert_pem(), None, &[b"vela-agent/1"]).unwrap();
         build_quic_client_config(client_tls, Duration::from_secs(10), None).unwrap();
+    }
+
+    #[tokio::test]
+    async fn quic_connection_survives_udp_socket_rebind() {
+        let ca = CertificateAuthority::generate("Vela Test CA").unwrap();
+        let server = ca
+            .issue_server_certificate(
+                &["localhost".to_owned()],
+                &["127.0.0.1".parse().unwrap()],
+                7,
+            )
+            .unwrap();
+        let server_tls = build_server_tls_config(
+            &server.cert_pem,
+            server.key_pem.as_deref().unwrap(),
+            Some(ca.cert_pem()),
+            &[b"vela-test/1"],
+            true,
+        )
+        .unwrap();
+        let server_config =
+            build_quic_server_config(server_tls, Duration::from_secs(10), None).unwrap();
+        let server_endpoint =
+            quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let server_addr = server_endpoint.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let incoming = server_endpoint.accept().await.unwrap();
+            let connection = incoming.await.unwrap();
+            let first_remote = connection.remote_address();
+            let (mut send_first, mut recv_first) = connection.accept_bi().await.unwrap();
+            let mut first = [0_u8; 3];
+            recv_first.read_exact(&mut first).await.unwrap();
+            assert_eq!(&first, b"one");
+            let _ = send_first.finish();
+            let (_send_second, mut recv_second) = connection.accept_bi().await.unwrap();
+            let mut second = [0_u8; 3];
+            recv_second.read_exact(&mut second).await.unwrap();
+            assert_eq!(&second, b"two");
+            (first_remote, connection.remote_address())
+        });
+
+        let client_tls = build_client_tls_config(ca.cert_pem(), None, &[b"vela-test/1"]).unwrap();
+        let client_config =
+            build_quic_client_config(client_tls, Duration::from_secs(10), None).unwrap();
+        let (mux, _events) = UdpMuxSocket::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let client_endpoint = Arc::new(
+            quinn::Endpoint::new_with_abstract_socket(
+                quinn::EndpointConfig::default(),
+                None,
+                mux,
+                Arc::new(quinn::TokioRuntime),
+            )
+            .unwrap(),
+        );
+        let connection = connect_quic(
+            &client_endpoint,
+            server_addr,
+            "localhost",
+            client_config,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let (mut first_send, _first_recv) = connection.open_bi().await.unwrap();
+        first_send.write_all(b"one").await.unwrap();
+        first_send.finish().unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let (rebound_mux, _rebound_events) = UdpMuxSocket::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let rebound_addr = rebound_mux.local_addr().unwrap();
+        client_endpoint.rebind_abstract(rebound_mux).unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let (mut second_send, _second_recv) = connection.open_bi().await.unwrap();
+        second_send.write_all(b"two").await.unwrap();
+        second_send.finish().unwrap();
+
+        let (first_remote, migrated_remote) =
+            tokio::time::timeout(Duration::from_secs(5), server_task)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_ne!(first_remote, migrated_remote);
+        assert_eq!(migrated_remote.port(), rebound_addr.port());
     }
 }

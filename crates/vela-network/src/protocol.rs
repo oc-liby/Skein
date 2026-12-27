@@ -256,6 +256,11 @@ pub struct HelloRequest {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub candidates: Vec<CandidateAddr>,
+    /// STUN-like binding observations collected from multiple coordination
+    /// endpoints. Each entry names the observer so the server can distinguish
+    /// independent observation points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nat_observations: Vec<NatObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,8 +345,21 @@ pub struct AddressUpdateRequest {
     pub network_id: NetworkId,
     pub node_id: NodeId,
     pub candidates: Vec<CandidateAddr>,
+    /// STUN-like binding observations from multiple coordination endpoints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nat_observations: Vec<NatObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen_port: Option<u16>,
+}
+
+/// One NAT mapping observation returned by a STUN-like binding endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NatObservation {
+    /// Stable label of the observation point (for example the coordination
+    /// endpoint URL that answered the binding probe).
+    pub observer: String,
+    /// Reflexive `ip:port` observed by that endpoint.
+    pub observed_addr: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
