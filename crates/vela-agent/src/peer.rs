@@ -75,6 +75,11 @@ enum LinkEnd {
     UpgradedDirect(DirectAttempt),
 }
 
+enum DirectLoopEnd {
+    Shutdown,
+    Lost,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WaitOutcome {
     Retry,
@@ -113,7 +118,7 @@ pub async fn run_peer_task(config: PeerTaskRuntimeConfig) {
         incoming_rx,
         candidates: Vec::new(),
         local_epoch: initial_local_epoch,
-        local_change_pending: false,
+        renegotiate_pending: false,
         mode: DirectMode::Auto,
         peer_online: true,
         nat_type: None,
@@ -146,7 +151,7 @@ struct PeerMachine {
     incoming_rx: mpsc::Receiver<quinn::Connection>,
     candidates: Vec<vela_types::CandidateAddr>,
     local_epoch: u64,
-    local_change_pending: bool,
+    renegotiate_pending: bool,
     mode: DirectMode,
     peer_online: bool,
     nat_type: Option<String>,
@@ -256,42 +261,18 @@ impl PeerMachine {
                 && Instant::now() >= self.direct_cooldown_until
                 && let Some(attempt) = self.try_direct_establish().await
             {
-                let mut previous = self.last_emitted_path;
-                let mut change = if previous == PathKind::Relayed {
+                let previous = self.last_emitted_path;
+                let change = if previous == PathKind::Relayed {
                     PathChangeKind::RelayUpgradedToDirect
                 } else {
                     PathChangeKind::DirectEstablished
                 };
-                let mut direct_attempt = attempt;
-                loop {
-                    let addr = direct_attempt.addr.clone();
-                    let detail = if change == PathChangeKind::AddressUpdated {
-                        format!("direct quic renegotiated {addr}")
-                    } else {
-                        format!("direct quic {addr} {}", self.transport_meta())
-                    };
-                    self.become_direct(&direct_attempt, previous, change, detail.trim());
-                    let DirectAttempt {
-                        half, connection, ..
-                    } = direct_attempt;
-                    let mut link = self.spawn_peer_link(half, Some(connection), true);
-                    let end = self.maintain_active(&mut link, PathKind::Direct).await;
-                    link.close();
-                    match end {
-                        LinkEnd::Shutdown => {
-                            self.shutdown_peer();
-                            return;
-                        }
-                        LinkEnd::UpgradedDirect(next) => {
-                            direct_attempt = next;
-                            previous = PathKind::Direct;
-                            change = PathChangeKind::AddressUpdated;
-                        }
-                        LinkEnd::Closed | LinkEnd::Degraded | LinkEnd::ModeChanged => {
-                            self.mark_direct_lost();
-                            break;
-                        }
-                    }
+                if matches!(
+                    self.drive_direct_link(attempt, previous, change, None)
+                        .await,
+                    DirectLoopEnd::Shutdown
+                ) {
+                    return;
                 }
             }
 
@@ -318,40 +299,14 @@ impl PeerMachine {
                         return;
                     }
                     LinkEnd::UpgradedDirect(attempt) => {
-                        link.close();
-                        let mut previous = self.last_emitted_path;
-                        let mut change = PathChangeKind::RelayUpgradedToDirect;
-                        let mut direct_attempt = attempt;
-                        loop {
-                            let addr = direct_attempt.addr.clone();
-                            let detail = if change == PathChangeKind::AddressUpdated {
-                                format!("direct quic renegotiated {addr}")
-                            } else {
-                                format!("direct quic {addr}")
-                            };
-                            self.become_direct(&direct_attempt, previous, change, detail.trim());
-                            let DirectAttempt {
-                                half, connection, ..
-                            } = direct_attempt;
-                            let mut direct = self.spawn_peer_link(half, Some(connection), true);
-                            let direct_end =
-                                self.maintain_active(&mut direct, PathKind::Direct).await;
-                            direct.close();
-                            match direct_end {
-                                LinkEnd::Shutdown => {
-                                    self.shutdown_peer();
-                                    return;
-                                }
-                                LinkEnd::UpgradedDirect(next) => {
-                                    direct_attempt = next;
-                                    previous = PathKind::Direct;
-                                    change = PathChangeKind::AddressUpdated;
-                                }
-                                _ => {
-                                    self.mark_direct_lost();
-                                    break;
-                                }
-                            }
+                        let previous = self.last_emitted_path;
+                        let change = PathChangeKind::RelayUpgradedToDirect;
+                        if matches!(
+                            self.drive_direct_link(attempt, previous, change, Some(link))
+                                .await,
+                            DirectLoopEnd::Shutdown
+                        ) {
+                            return;
                         }
                     }
                     LinkEnd::Closed | LinkEnd::Degraded | LinkEnd::ModeChanged => {
@@ -400,6 +355,54 @@ impl PeerMachine {
         }
     }
 
+    async fn drive_direct_link(
+        &mut self,
+        mut attempt: DirectAttempt,
+        mut previous: PathKind,
+        mut change: PathChangeKind,
+        mut stale_link: Option<LinkHandle>,
+    ) -> DirectLoopEnd {
+        loop {
+            let addr = attempt.addr.clone();
+            let detail = if change == PathChangeKind::AddressUpdated {
+                format!("direct quic renegotiated {addr}")
+            } else if change == PathChangeKind::RelayUpgradedToDirect {
+                format!("direct quic {addr}")
+            } else {
+                format!("direct quic {addr} {}", self.transport_meta())
+            };
+            self.become_direct(&attempt, previous, change, detail.trim());
+            let DirectAttempt {
+                half, connection, ..
+            } = attempt;
+            let mut link = self.spawn_peer_link(half, Some(connection), true);
+            // Make-before-break: the replacement QUIC path is already
+            // established before the previous link is closed.
+            if let Some(mut old) = stale_link.take() {
+                old.close();
+            }
+            let end = self.maintain_active(&mut link, PathKind::Direct).await;
+            match end {
+                LinkEnd::Shutdown => {
+                    link.close();
+                    self.shutdown_peer();
+                    return DirectLoopEnd::Shutdown;
+                }
+                LinkEnd::UpgradedDirect(next) => {
+                    stale_link = Some(link);
+                    attempt = next;
+                    previous = PathKind::Direct;
+                    change = PathChangeKind::AddressUpdated;
+                }
+                LinkEnd::Closed | LinkEnd::Degraded | LinkEnd::ModeChanged => {
+                    link.close();
+                    self.mark_direct_lost();
+                    return DirectLoopEnd::Lost;
+                }
+            }
+        }
+    }
+
     fn become_direct(
         &mut self,
         attempt: &DirectAttempt,
@@ -415,7 +418,7 @@ impl PeerMachine {
         self.direct_streak = 0;
         self.probe = ProbeTracker::default();
         self.pings_since_pong = 0;
-        self.local_change_pending = false;
+        self.renegotiate_pending = false;
         self.emit_change(previous, PathKind::Direct, change, Some(detail.to_owned()));
     }
 
@@ -702,6 +705,8 @@ impl PeerMachine {
                     let next = self.cfg.candidates_rx.borrow().clone();
                     if next != self.candidates {
                         self.candidates = next;
+                        self.renegotiate_pending = true;
+                        next_upgrade_at = Instant::now();
                         let current = self.active_kind.unwrap_or(kind);
                         if self.last_emitted_path != PathKind::Connecting {
                             self.last_emitted_path = current;
@@ -724,7 +729,7 @@ impl PeerMachine {
                     let epoch = *self.cfg.local_change_rx.borrow();
                     if epoch != self.local_epoch {
                         self.local_epoch = epoch;
-                        self.local_change_pending = true;
+                        self.renegotiate_pending = true;
                         self.direct_streak = 0;
                         next_upgrade_at = Instant::now();
                         let current = self.active_kind.unwrap_or(kind);
@@ -766,9 +771,7 @@ impl PeerMachine {
                 MaintainEvent::Packet(None) => {}
                 MaintainEvent::Incoming(Some(connection)) => {
                     let accept_swap = self.mode == DirectMode::Auto
-                        && self.cfg.own_node_id > self.cfg.peer.node_id
-                        && (kind == PathKind::Relayed
-                            || (kind == PathKind::Direct && self.local_change_pending));
+                        && self.cfg.own_node_id > self.cfg.peer.node_id;
                     if accept_swap {
                         let accept =
                             tokio::time::timeout(Duration::from_secs(1), connection.accept_bi())
@@ -876,12 +879,12 @@ impl PeerMachine {
                         }
                     }
                     if kind == PathKind::Direct
-                        && self.local_change_pending
+                        && self.renegotiate_pending
                         && self.mode == DirectMode::Auto
                         && !bg_in_flight
                         && self.cfg.own_node_id < self.cfg.peer.node_id
                     {
-                        self.local_change_pending = false;
+                        self.renegotiate_pending = false;
                         let net = Arc::clone(&self.cfg.net);
                         let candidates = self.candidates.clone();
                         let tx = bg_tx.clone();
@@ -935,7 +938,6 @@ impl PeerMachine {
                 }
                 MaintainEvent::Background(Some(BackgroundResult::Direct(result))) => {
                     bg_in_flight = false;
-                    self.local_change_pending = false;
                     if let Some(attempt) = result {
                         return LinkEnd::UpgradedDirect(attempt);
                     }
@@ -964,7 +966,7 @@ impl PeerMachine {
             }
             _ = self.cfg.local_change_rx.changed() => {
                 self.local_epoch = *self.cfg.local_change_rx.borrow();
-                self.local_change_pending = true;
+                self.renegotiate_pending = true;
                 WaitOutcome::Retry
             }
             changed = self.cfg.mode_rx.changed() => {

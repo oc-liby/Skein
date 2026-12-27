@@ -21,6 +21,26 @@ use vela_network::transport::{
 use vela_network::udp_mux::{PunchEvent, UdpMuxSocket, host_ipv4_candidates};
 use vela_types::{CandidateAddr, CandidateKind, NodeId, VelaError, VelaResult};
 
+const BINDING_TTL: Duration = Duration::from_secs(15);
+
+struct BindingWaiter {
+    sender: oneshot::Sender<SocketAddr>,
+    created_at: Instant,
+}
+
+struct BindingGuard<'a> {
+    bindings: &'a Mutex<HashMap<String, BindingWaiter>>,
+    nonce: String,
+}
+
+impl Drop for BindingGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.bindings.lock() {
+            guard.remove(&self.nonce);
+        }
+    }
+}
+
 pub struct NodeNet {
     pub node_id: NodeId,
     pub endpoint: Arc<quinn::Endpoint>,
@@ -32,7 +52,7 @@ pub struct NodeNet {
     host_candidates: RwLock<Vec<CandidateAddr>>,
     virtual_cidr: Option<IpNet>,
     pongs: Mutex<HashMap<String, oneshot::Sender<SocketAddr>>>,
-    bindings: Mutex<HashMap<String, oneshot::Sender<SocketAddr>>>,
+    bindings: Mutex<HashMap<String, BindingWaiter>>,
     peer_incoming: Mutex<HashMap<NodeId, mpsc::Sender<quinn::Connection>>>,
     pending_incoming: Mutex<HashMap<NodeId, Vec<quinn::Connection>>>,
     stop_tx: watch::Sender<bool>,
@@ -116,9 +136,9 @@ impl NodeNet {
                             }
                             PunchEvent::BindingObserved { observed, nonce } => {
                                 if let Ok(mut guard) = punch_net.bindings.lock()
-                                    && let Some(sender) = guard.remove(&nonce)
+                                    && let Some(waiter) = guard.remove(&nonce)
                                 {
-                                    let _ = sender.send(observed);
+                                    let _ = waiter.sender.send(observed);
                                 }
                                 continue;
                             }
@@ -275,7 +295,16 @@ impl NodeNet {
     pub fn register_binding(&self, nonce: String) -> oneshot::Receiver<SocketAddr> {
         let (tx, rx) = oneshot::channel();
         if let Ok(mut guard) = self.bindings.lock() {
-            guard.insert(nonce, tx);
+            let now = Instant::now();
+            guard
+                .retain(|_, waiter| now.saturating_duration_since(waiter.created_at) < BINDING_TTL);
+            guard.insert(
+                nonce,
+                BindingWaiter {
+                    sender: tx,
+                    created_at: now,
+                },
+            );
         }
         rx
     }
@@ -285,6 +314,10 @@ impl NodeNet {
     pub async fn probe_binding(&self, target: SocketAddr, timeout: Duration) -> Option<SocketAddr> {
         let nonce = vela_network::crypto::random_nonce();
         let mut waiter = self.register_binding(nonce.clone());
+        let _guard = BindingGuard {
+            bindings: &self.bindings,
+            nonce: nonce.clone(),
+        };
         let deadline = Instant::now() + timeout;
         let mut last_sent: Option<Instant> = None;
         loop {
@@ -440,6 +473,7 @@ pub fn merge_srflx_candidates(candidates: &mut Vec<CandidateAddr>, observed: &[S
 
 #[cfg(test)]
 mod tests {
+    use std::net::UdpSocket;
     use std::time::Duration;
 
     use vela_network::crypto::{CertificateAuthority, NodeIdentity};
@@ -493,6 +527,46 @@ mod tests {
         );
         client.shutdown().await;
         server.shutdown().await;
+        assert!(
+            client.bindings.lock().unwrap().is_empty(),
+            "successful binding probes must not leave pending waiters"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_binding_timeout_removes_pending_entry() {
+        let client = node_net().await;
+        let blackhole = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let observed = client
+            .probe_binding(blackhole.local_addr().unwrap(), Duration::from_millis(120))
+            .await;
+        assert!(observed.is_none());
+        assert!(
+            client.bindings.lock().unwrap().is_empty(),
+            "timed-out binding probes must not leak waiters"
+        );
+        client.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn register_binding_prunes_expired_waiters() {
+        let net = node_net().await;
+        let (sender, _receiver) = oneshot::channel();
+        net.bindings.lock().unwrap().insert(
+            "stale".to_owned(),
+            BindingWaiter {
+                sender,
+                created_at: Instant::now() - BINDING_TTL - Duration::from_secs(1),
+            },
+        );
+        let _fresh = net.register_binding("fresh-nonce".to_owned());
+        {
+            let guard = net.bindings.lock().unwrap();
+            assert!(!guard.contains_key("stale"));
+            assert!(guard.contains_key("fresh-nonce"));
+        }
+        net.bindings.lock().unwrap().remove("fresh-nonce");
+        net.shutdown().await;
     }
 
     #[test]

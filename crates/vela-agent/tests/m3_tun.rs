@@ -243,7 +243,7 @@ async fn linux_tun_route_kernel_icmp_address_update_and_cleanup() {
         failover_coordination_urls: Vec::new(),
         failover_relay_urls: Vec::new(),
     };
-    let (events_a_tx, _events_a_rx) = mpsc::unbounded_channel::<NodeEvent>();
+    let (events_a_tx, mut events_a_rx) = mpsc::unbounded_channel::<NodeEvent>();
     let (events_b_tx, mut events_b_rx) = mpsc::unbounded_channel::<NodeEvent>();
     let (packets_b_tx, mut packets_b_rx) = mpsc::unbounded_channel();
     let dir_a = temp.path().join("node-a");
@@ -367,6 +367,8 @@ async fn linux_tun_route_kernel_icmp_address_update_and_cleanup() {
         let _guard = AddressGuard {
             address: alias.to_owned(),
         };
+        while events_a_rx.try_recv().is_ok() {}
+        while events_b_rx.try_recv().is_ok() {}
         let port_a = node_a.net_listen_addr().port();
         let expected_candidate = format!("127.0.0.2:{port_a}");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
@@ -388,16 +390,96 @@ async fn linux_tun_route_kernel_icmp_address_update_and_cleanup() {
             saw_candidate,
             "peer did not receive updated candidate {expected_candidate}"
         );
-        let mut saw_address_updated = false;
-        while let Ok(event) = events_b_rx.try_recv() {
-            if let NodeEvent::PathChanged(event) = event
-                && event.change == PathChangeKind::AddressUpdated
-                && event.node_id == node_a_id
-            {
-                saw_address_updated = true;
+
+        // Only node A's local candidate set changed. Both peers must still
+        // complete a make-before-break renegotiation and stay on the direct
+        // path without falling back to the relay.
+        let renegotiate_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut renegotiated_a = false;
+        let mut renegotiated_b = false;
+        let mut fell_back_to_relay = false;
+        while tokio::time::Instant::now() < renegotiate_deadline
+            && !(renegotiated_a && renegotiated_b)
+        {
+            while let Ok(event) = events_a_rx.try_recv() {
+                if let NodeEvent::PathChanged(event) = event
+                    && event.node_id == node_b_id
+                {
+                    if event.current == PathKind::Relayed {
+                        fell_back_to_relay = true;
+                    }
+                    if event.change == PathChangeKind::AddressUpdated
+                        && event
+                            .detail
+                            .as_deref()
+                            .is_some_and(|detail| detail.contains("renegotiated"))
+                    {
+                        renegotiated_a = true;
+                    }
+                }
             }
+            while let Ok(event) = events_b_rx.try_recv() {
+                if let NodeEvent::PathChanged(event) = event
+                    && event.node_id == node_a_id
+                {
+                    if event.current == PathKind::Relayed {
+                        fell_back_to_relay = true;
+                    }
+                    if event.change == PathChangeKind::AddressUpdated
+                        && event
+                            .detail
+                            .as_deref()
+                            .is_some_and(|detail| detail.contains("renegotiated"))
+                    {
+                        renegotiated_b = true;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(saw_address_updated, "expected AddressUpdated path event");
+        assert!(
+            renegotiated_a && renegotiated_b,
+            "single-sided candidate change did not renegotiate on both peers \
+             (a={renegotiated_a}, b={renegotiated_b})"
+        );
+        assert!(
+            !fell_back_to_relay,
+            "one-sided renegotiation unexpectedly fell back to the relay"
+        );
+        assert_eq!(
+            node_a
+                .status()
+                .peers
+                .into_iter()
+                .find(|peer| peer.node_id == node_b_id)
+                .map(|peer| peer.path),
+            Some(PathKind::Direct)
+        );
+        assert_eq!(
+            node_b
+                .status()
+                .peers
+                .into_iter()
+                .find(|peer| peer.node_id == node_a_id)
+                .map(|peer| peer.path),
+            Some(PathKind::Direct)
+        );
+
+        // Data continues over the renegotiated direct link.
+        let request = icmp_echo_request(vip_b, vip_a, 0x4242, 8);
+        node_b.inject_packet(vip_a, request).unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(5), packets_b_rx.recv())
+            .await
+            .expect("timed out waiting for ICMP reply after renegotiation")
+            .expect("packet channel closed");
+        let (from, packet) = reply;
+        assert_eq!(from, node_a_id);
+        assert_eq!(
+            packet[20], 0,
+            "expected ICMP echo reply after renegotiation"
+        );
+        assert_eq!(&packet[26..28], &8_u16.to_be_bytes());
+        assert!(packet.ends_with(b"vela-tun-real-ping"));
     } else {
         eprintln!(
             "skipping address-update assertion: could not add loopback alias: {}",
