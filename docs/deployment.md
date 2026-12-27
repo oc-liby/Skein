@@ -114,8 +114,8 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 
 - `sqlite`（默认）：使用与节点注册/VIP 分配相同的 SQLite 数据库（WAL + busy timeout），适合单机多实例或同区域共享卷；
 - `memory`：仅单实例/测试使用，进程退出即丢失；
-- `redis`：使用 `redis://` 或 `rediss://` 端点，把四类弱状态写入 `{key_prefix}instances`、`{key_prefix}presence`、`{key_prefix}pending_relays`、`{key_prefix}relay_load` 四个 Hash（字段为记录 ID，值为 JSON）；
-- `etcd`：使用 etcd v3 HTTP/JSON gateway（`http://` 或 `https://`，默认端口 2379），键为 `{key_prefix}{collection}/{id}`，列表走前缀 range。
+- `redis`：使用 `redis://` 或 `rediss://` 端点，把弱状态写入 `{key_prefix}instances`、`{key_prefix}presence`、`{key_prefix}pending_relays`、`{key_prefix}relay_load` 四个 Hash（字段为记录 ID，值为 JSON），并用 `{key_prefix}node_usage` Hash 的 `{node_id}:{period}:in|out` 字段通过 `HINCRBY` 原子累计月度配额；
+- `etcd`：使用 etcd v3 HTTP/JSON gateway（`http://` 或 `https://`，默认端口 2379），键为 `{key_prefix}{collection}/{id}`，列表走前缀 range；月度用量键为 `{key_prefix}node_usage/{node_id}/{period}`，通过 `/v3/kv/txn`（VERSION 比较）原子更新。
 
 弱状态包含：
 
@@ -126,20 +126,20 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 - `node_usage_periods`：按 UTC 自然月分桶的节点流量配额；
 - `server_meta`：运行期灰度覆盖（`rollout:<instance_id>`）。
 
-票据本身是短期 Ed25519 自验证令牌，不依赖协调实例内存；节点可连接任意健康协调实例并通过 `peer.sync` 恢复状态。外部后端存储的是与 SQLite 相同的在线状态、待配对中继与实例目录；节点注册、VIP、令牌哈希、月度用量与审计仍在各实例共享的 `server.db` 中。跨主机部署时，多实例仍需共享相同的 CA/票据密钥与节点持久状态（或通过共享卷/集中式数据库方案），不能只共享弱状态。
+票据本身是短期 Ed25519 自验证令牌，不依赖协调实例内存；节点可连接任意健康协调实例并通过 `peer.sync` 恢复状态。外部后端存储的是与 SQLite 相同的在线状态、待配对中继、实例目录与**月度用量/配额计数**（relay 的 `node_usage_counter`/`SessionMeter::flush`/`sync_shared_usage` 全部经 `WeakState`，不再直接读写各自 `server.db`）；节点注册、VIP、令牌哈希与审计仍在各实例共享的 `server.db` 中。跨主机部署时，多实例仍需共享相同的 CA/票据密钥与节点持久状态（或通过共享卷/集中式数据库方案），不能只共享弱状态。
 
 **外部后端配置与凭据**：
 
 - `shared_state.url` 必填，必须显式带 scheme，且不得在 URL 中内嵌 `user:pass@`；账号写入 `shared_state.username`，密码只从 `shared_state.password_file` 读取（启动时读取，不写入日志/状态/指标）。
 - `rediss://` 与 `https://` 必须配置 `shared_state.ca_file`（PEM 证书包），使用 TLS 1.2/1.3。
 - `shared_state.key_prefix` 默认 `vela/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。
-- `shared_state.connect_timeout_ms` 与 `shared_state.request_timeout_ms` 限制每次连接/操作耗时；每个外部适配器使用独立工作线程与有界通道，不会在异步运行时内死锁阻塞。
-- API 采用自实现的最小协议客户端（Redis RESP2 的 `AUTH/SELECT/PING/HGET/HSET/HDEL/HGETALL`；etcd `/v3/kv/put|range|deleterange`），没有引入额外 Redis/etcd 依赖。
+- `shared_state.request_timeout_ms` 是单次弱状态操作的**全往返预算**：覆盖有界通道排队（满队列时 `try_send` 截止感知重试，不在计时器之外阻塞）、连接/握手、请求写入与响应读取；`connect_timeout_ms` 只作为其中连接阶段的子预算，实际总耗时仍受 `request_timeout_ms` 限制。每个外部适配器使用独立工作线程与有界通道，不会在异步运行时内死锁阻塞；超时后丢弃连接，避免半读响应污染后续请求。
+- API 采用自实现的最小协议客户端（Redis RESP2 的 `AUTH/SELECT/PING/HGET/HSET/HDEL/HGETALL/HINCRBY/HMGET`；etcd `/v3/kv/put|range|deleterange|txn`），没有引入额外 Redis/etcd 依赖。
 
 **不可用语义与回退**：
 
-- `on_unavailable = "fail"`（默认）：启动时外部后端不可达则 `vela-server run` 以 `unavailable` 失败退出；运行中失联时相关弱状态读写返回 `unavailable`，`details.reason = "shared_state_unavailable"`、`details.backend = "redis|etcd"`、`details.degraded = false`，并进入 2 秒熔断退避（避免每次请求都等待超时）。不静默切换本地内存，避免多实例状态分裂。
-- `on_unavailable = "memory"`：启动时不可达仍可启动，降级到实例本地内存存储并在 2 秒后重试外部后端；运行中失联同样降级。降级期间 `/metrics` 的 `vela_server_shared_state_degraded` 为 1、`vela_server_shared_state_up` 为 0、`vela_server_shared_state_errors_total` 递增，`/status` 的 `shared_state` 显示 `degraded: true` 与后端名；外部恢复后自动切回，但降级期间写入本地内存的弱状态不会迁移到外部后端（跨实例一致性在降级窗口内暂停，适用于 presence/relay_load/pending_relays 这类可重建弱状态）。
+- `on_unavailable = "fail"`（默认）：启动时外部后端不可达则 `vela-server run` 以 `unavailable` 失败退出；运行中失联时相关弱状态读写（含配额查询/flush）返回 `unavailable`，`details.reason = "shared_state_unavailable"`、`details.backend = "redis|etcd"`、`details.degraded = false`，并进入 2 秒熔断退避（避免每次请求都等待超时）。不静默切换本地存储，避免多实例状态分裂。
+- `on_unavailable = "memory"`：启动时不可达仍可启动，普通弱状态降级到实例本地内存，**月度用量/配额读写降级到本地 `server.db` 的 `node_usage_periods` 表**（持久化本地回退），并在 2 秒后重试外部后端；运行中失联同样降级。降级期间 `/metrics` 的 `vela_server_shared_state_degraded` 为 1、`vela_server_shared_state_up` 为 0、`vela_server_shared_state_errors_total` 递增，`/status` 的 `shared_state` 显示 `degraded: true` 与后端名；外部恢复后自动切回，但降级窗口内写入本地内存/本地 SQLite 的记录不会自动合并回外部后端（跨实例一致性与全局配额在降级窗口内暂停：配额由各实例本地计量，外部恢复后以外部计数为准，需运维知悉可能短暂少计）。
 - 每次外部操作失败都计入 `vela_server_shared_state_errors_total`；`/metrics` 与 `/status` 不暴露密码、URL 凭据或记录内容。
 
 示例配置见 `deploy/examples/shared-state-redis.coordination.json`、`deploy/examples/shared-state-etcd.coordination.json`；Compose 可用 `--profile shared-state` 启动本地 Redis（`127.0.0.1:16379`）或 etcd（`127.0.0.1:12379`）。
@@ -147,8 +147,8 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 **部署边界（重要）**：
 
 - 单机多实例或共享卷（NFS/CephFS 等支持 POSIX 锁的 RWX 卷）可直接共享同一 SQLite 文件（同区域小规模）。
-- 跨主机/跨区域使用 Redis/etcd 共享弱状态；但仍建议各区域实例共享同一套持久状态（`server.db` 或统一的数据目录方案），否则 node 注册/VIP/月度配额仍不跨实例一致。当前 SQLite 持久状态未做远程化，跨主机大面积部署仍需评估数据层方案。
-- 验证范围：Redis/etcd 适配器已用进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、AUTH/Basic 认证、熔断、`fail`/`memory` 两种不可用策略；**尚未连接真实 Redis/etcd 实例验证**（本机与 WSL 未安装对应服务），Compose 的 `shared-state` profile 也未实机拉起。
+- 跨主机/跨区域使用 Redis/etcd 共享弱状态与月度配额；但仍建议各区域实例共享同一套节点持久状态（`server.db` 或统一的数据目录方案），否则 node 注册/VIP/令牌哈希/审计仍不跨实例一致。月度配额计数不再要求共享 `server.db`；SQLite 持久状态（节点/VIP/审计）尚未远程化，跨主机大面积部署仍需评估数据层方案。
+- 验证范围：Redis/etcd 适配器已用进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、AUTH/Basic 认证、熔断、`fail`/`memory` 两种不可用策略、`HINCRBY`/CAS 事务月度用量并发原子性、`request_timeout_ms` 全往返与队列超时、`fetch_max` 跨实例同步；**尚未连接真实 Redis/etcd 实例验证**（本机与 WSL 未安装对应服务），Compose 的 `shared-state` profile 也未实机拉起。
 
 ### 4.2 区域感知中继调度
 

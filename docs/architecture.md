@@ -166,7 +166,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 
 - **`vela-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封（含心跳 CA 轮换 ACK）、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、macOS utun、Windows Wintun 实现。
 - **`vela-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
-- **`vela-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`ca_cutover`（dual_trust/promoted/complete 状态机、rollover/previous CA、自动提升与清理）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、CA ACK 门禁、离线检测、吊销、灰度准入、区域中继调度、弱状态集成）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水）、`cluster`（`WeakState` SQLite 共享/内存后端与区域/负载调度器）、`shared_state`（Redis RESP2 / etcd v3 HTTP JSON 外部弱状态适配器、熔断与不可用回退）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面与 TLS 热加载：token/node/vip、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、CA 切换监控、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert` 含 `ca-cutover`）。
+- **`vela-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`ca_cutover`（dual_trust/promoted/complete 状态机、rollover/previous CA、自动提升与清理）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、CA ACK 门禁、离线检测、吊销、灰度准入、区域中继调度、弱状态集成）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水；月度用量经 `WeakState`）、`cluster`（`WeakState` SQLite 共享/内存后端与区域/负载调度器）、`shared_state`（Redis RESP2 / etcd v3 HTTP JSON 外部弱状态与月度配额适配器、全往返超时、熔断与不可用回退）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面与 TLS 热加载：token/node/vip、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、CA 切换监控、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert` 含 `ca-cutover`）。
 ### 4.8 `vela-gui`
 
 - Tauri 2 桌面壳：单窗口、系统托盘、托盘菜单（显示窗口/重新连接守护进程/重置窗口位置/退出）、关闭到托盘、基于私有目录锁与激活信号的单实例激活，以及 `gui-window-state.json` 窗口尺寸/位置/最大化持久化。
@@ -327,8 +327,8 @@ host.import
 
 - 协调服务（`signaling_only` 或 `signaling_and_relay`）：Node CA 注册/续期/吊销、Admin CA 独立管理面、节点在线与地址交换、`cone|unknown` 启发式 NAT 标注、短期 Ed25519 中继票据、离线检测与事件流；协调与中继使用 QUIC 优先 + TLS/TCP 回退。
 - 中继服务：节点主动出站连接，验签后按会话配对并透明转发；每节点带宽/并发/时长/UTC 月字节配额、连接限流、allow/deny、认证失败封禁；Prometheus `/metrics`、`/livez`/`/readyz`/`/status` 与优雅排水。
-- M5 生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载与灰度元数据；外部后端支持 `fail` / `memory` 回退、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继，并在同一 UDP 端口提供 STUN 风格绑定探测以支持多观测点 NAT 判定（`open`/`cone`/`symmetric`/`unknown`）；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退、网卡候选变化重协商与 QUIC active path migration。部署资产与运维手册见 `deployment.md`。
-- 当前已知边界：Redis/etcd 适配器已实现并由假服务单测覆盖，真实实例、Docker/K8s 与跨区域高延迟未实机验证；跨主机持久状态（`server.db`）仍需共享数据层方案。详见 `agent-relay-protocol.md` 与 `milestones.md`。
+- M5 生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载、月度用量/配额与灰度元数据；外部后端支持 `fail` / `memory` 回退（`memory` 时月度用量回退本地 `server.db`）、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继，并在同一 UDP 端口提供 STUN 风格绑定探测以支持多观测点 NAT 判定（`open`/`cone`/`symmetric`/`unknown`）；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退、本端或对端候选变化触发的 make-before-break 重协商与 QUIC active path migration。部署资产与运维手册见 `deployment.md`。
+- 当前已知边界：Redis/etcd 适配器（含共享月度配额与全往返超时）已实现并由假服务单测覆盖，真实实例、Docker/K8s 与跨区域高延迟未实机验证；跨主机持久状态（`server.db`：节点/VIP/令牌/审计）仍需共享数据层方案，月度配额不再要求共享 `server.db`。详见 `agent-relay-protocol.md` 与 `milestones.md`。
 
 ## 7. 错误处理与恢复策略
 
@@ -370,5 +370,5 @@ host.import
 | 节点身份 | Ed25519 + Node CA 签发 X.509 + 一次性短期令牌 | 长期身份为本机私钥，短期令牌只用于准入；Admin CA 独立隔离管理面 |
 | 端到端加密 | 外层 mTLS/QUIC + 中继路径内层 TLS 1.3 mTLS | 复用 rustls/quinn 成熟实现；中继只做透明字节转发，测试断言不可见明文 |
 | 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
-| 服务器状态（M3/M5） | SQLite 持久状态 + `WeakState` 共享弱状态（默认共享 SQLite，可选内存/Redis/etcd）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；已实现多实例弱状态共享、Redis/etcd 外部适配器（假服务验证）、热加载、灰度与区域调度；真实外部实例待验证 |
+| 服务器状态（M3/M5） | SQLite 持久状态 + `WeakState` 共享弱状态与月度配额（默认共享 SQLite，可选内存/Redis/etcd）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；已实现多实例弱状态与配额共享、Redis/etcd 外部适配器（含共享配额/全往返超时，假服务验证）、热加载、灰度与区域调度；真实外部实例待验证 |
 | 参考项目 | 只借鉴架构，不复制 GPL/AGPL 源码 | 许可兼容与 Rust 统一技术栈 |

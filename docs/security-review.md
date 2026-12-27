@@ -109,7 +109,7 @@
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
 3. 真实 OS Keychain 桌面环境端到端验证与版本化账号 KEK 轮换（无头环境使用加密文件后备）；
 4. DEK/KEK 轮换与跨机加密迁移已完成代码、文档与加密文件后端端到端测试；未声称在真实 OS Keychain 桌面环境完成轮换验收；
-5. 外部共享状态适配器（Redis/etcd）、跨主机高并发多实例；
+5. 真实外部共享状态实例（Redis/etcd；适配器、共享月度配额、全往返超时与 `fail`/`memory` 回退已由进程内假服务单测覆盖）与跨主机高并发多实例；
 6. Docker/K8s 实际拉起与滚动升级；
 7. 本机 `cargo audit` 真实扫描（CI 已配置，本地网络受限）；
 8. 真实对称 NAT、Wi-Fi/蜂窝切换与 QUIC 连接迁移；

@@ -23,7 +23,7 @@
 
 当前实现（M3 + M5）：
 
-- 持久状态位于 SQLite（`server.db`：`enrollment_tokens`、`nodes`、`vip_allocations`、`server_audit`、`server_idempotency`、`node_usage`/`node_usage_periods`）；活动状态部分位于内存（本地在线节点、候选地址、事件订阅者），弱状态通过 `WeakState` 共享（`server_instances`、`node_presence`、`pending_relays`、`relay_load`、`server_meta`）；
+- 持久状态位于 SQLite（`server.db`：`enrollment_tokens`、`nodes`、`vip_allocations`、`server_audit`、`server_idempotency`、兼容旧版的 `node_usage`）；活动状态部分位于内存（本地在线节点、候选地址、事件订阅者），弱状态与月度配额通过 `WeakState` 共享（`server_instances`、`node_presence`、`pending_relays`、`relay_load`、`node_usage_periods`、`server_meta`）；
 - `pending_relays` 与 `relay_idempotency` 带 TTL 清理；`relay_allocate` 使用串行分配锁并合并跨实例共享 `pending_relays`，避免两端同时申请时生成两个无法配对的会话；
 - M5 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
 - 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 可看到其他实例的在线节点与待配对中继；实例停止只清理自己持有的 presence；
@@ -32,7 +32,7 @@
 
 后续（非 M5 已验证范围）：
 
-- 通过 `WeakState` 的 Redis/etcd 适配器支持跨主机共享弱状态；Redis 以 `{key_prefix}{instances|presence|pending_relays|relay_load}` Hash 保存 JSON 记录，etcd 以 `{key_prefix}{collection}/{id}` 保存并经 v3 HTTP JSON gateway 读写；SQLite 后端仍适用于单机多实例或支持 POSIX 锁的同区域共享卷；
+- 通过 `WeakState` 的 Redis/etcd 适配器支持跨主机共享弱状态与月度配额；Redis 以 `{key_prefix}{instances|presence|pending_relays|relay_load}` Hash 保存 JSON 记录、以 `{key_prefix}node_usage` Hash 的 `HINCRBY` 原子累计用量，etcd 以 `{key_prefix}{collection}/{id}` 保存并经 v3 HTTP JSON gateway 读写（用量使用 `/v3/kv/txn` VERSION 比较的 CAS 更新）；SQLite 后端仍适用于单机多实例或支持 POSIX 锁的同区域共享卷；
 - 由 DNS/全局负载均衡在协调端点间做地理路由；节点侧的候选端点故障切换与重连已实现。
 
 ### 1.2 中继服务器（Relay）
@@ -181,7 +181,7 @@ Node                                     Coordinator
 
 ### 4.4 连接恢复、地址变化与优雅关闭
 
-- **地址变化与迁移**：Agent 每秒 `refresh_host_candidates`；变化时通过 `peer.address_update` 上报新候选和重探测的 NAT 观测，协调服务器重算 `observed_addr`/`nat_type` 并向其他节点广播 `peer.update`。本地 peer 任务收到本地变化通知后：直连执行先建后拆重协商（新 QUIC 路径建立成功后切换，发出 `address_updated`；中继路径立即安排升级探测）；对端接受新的入站 QUIC 直连并切换。QUIC 服务端启用 active path migration，NAT rebinding 由 QUIC 路径验证自动跟随；`vela-network` 单测验证同一 QUIC 连接在客户端 UDP socket 重绑定后继续传输。真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。
+- **地址变化与迁移**：Agent 每秒 `refresh_host_candidates`；变化时通过 `peer.address_update` 上报新候选和重探测的 NAT 观测，协调服务器重算 `observed_addr`/`nat_type` 并向其他节点广播 `peer.update`。本地 peer 任务在**本端候选变化或对端 `candidates_rx` 变化时均标记重协商**：直连路径下由 `node_id` 字典序较小侧发起新 QUIC 直连，较大侧在 Auto 模式接受该节点的入站新连接；新路径建立并切换成功（`address_updated`，完成后才关闭旧链路，make-before-break）后再释放旧链路；中继路径立即安排升级探测。QUIC 服务端启用 active path migration，NAT rebinding 由 QUIC 路径验证自动跟随；`vela-network` 单测验证同一 QUIC 连接在客户端 UDP socket 重绑定后继续传输；`m3_tun` 真实 TUN 测试验证仅单侧地址变化时双向重协商、不回落中继且数据继续。真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。
 - **断线重连**：信令连接断线后指数退避重连（带抖动），重连后重新 mTLS 鉴权、执行 `node.hello` / `peer.sync` 恢复在线状态与对端快照；心跳默认 5 秒，协调服务器在 `rollout.node_offline_timeout_s`（默认 30 秒）后标记节点离线并通知对端。
 - **租约与恢复**：未过期的短期中继票据随 `hello`/`peer.sync`/`heartbeat` 返回，节点可复用票据恢复中继配对；不允许无认证 0-RTT 修改关键状态（当前也未启用 0-RTT）。
 - **优雅关闭**：节点发送 `node.goodbye`（可选原因）并关闭中继/直连链路，本地清理虚拟网卡与虚拟网段路由；中继收到 `goodbye` 或连接关闭后释放会话。服务器排水时停止接受新会话并等待 `drain_timeout_s`，随后强制关闭剩余转发。
@@ -205,13 +205,13 @@ Node                                     Coordinator
 | 节点带宽 | 中继按 `per_node_bandwidth_bps` 为每节点维护令牌桶（burst = max(2×带宽, 64 KiB)）；超限等待配额恢复 |
 | 并发会话数 | `per_node_max_sessions`（每节点）、`per_node_max_pending_sessions`（待配对）与 `relay.max_sessions`（实例）；超限返回 `rate_limited` + `retry_after_ms` |
 | 会话时长 | `per_node_max_session_duration_s`；到期关闭会话并计入配额拒绝 |
-| 流量配额 | `per_node_max_monthly_bytes` 同时作为会话字节上限与节点 UTC 自然月配额（SQLite `node_usage_periods` 按月分桶）；会话每 500 ms/结束时 flush 到共享存储并同步其他实例已 flush 用量；耗尽返回 `rate_limited` + 到下一 UTC 月初的 `retry_after_ms`（封顶 31 天） |
+| 流量配额 | `per_node_max_monthly_bytes` 同时作为会话字节上限与节点 UTC 自然月配额（`WeakState` 月度分桶：SQLite `node_usage_periods`、Redis `HINCRBY`、etcd CAS 事务）；会话每 500 ms/结束时经 `WeakState::add_node_usage` flush，并每秒 `get_node_usage` 同步其他实例已 flush 用量；耗尽返回 `rate_limited` + 到下一 UTC 月初的 `retry_after_ms`（封顶 31 天） |
 | 连接速率 | `max_connections_per_ip_per_minute`：协调与中继各自按来源 IP 60 秒窗口限制；超限返回带 `retry_after_ms` 的 `rate_limited` |
 | 黑白名单 | `allowlist`/`denylist` 精确匹配 `node_id`、`tenant_id` 或 `network_id`；denylist 优先，空 allowlist 表示全部允许；M5 支持热加载 |
 | 异常检测 | 认证失败按来源 IP 计数（阈值 10 次），触发 60 秒临时封禁；拒绝次数计入指标 |
 | 数据面保护 | 中继仅接受有效签名票据（当前与可选 previous 公钥）的主动出站连接；拒绝未配对、重复配对、排水期新会话与超配额会话；控制帧上限 4 MiB、数据帧 payload 上限 65,535 字节；中继不解析内层载荷 |
 
-限流/配额拒绝统一返回 `rate_limited`（retryable=true）并带 `retry_after_ms`；黑名单/封禁返回 `auth_failed`（不可重试），不泄露内部策略细节。M5 已实现月周期滚动、每节点待配对上限与跨实例共享配额（共享 SQLite 下按 flush/1 秒同步窗口近似一致，最终准确）；跨主机高并发建议使用外部共享存储适配器（接口已预留，具体后端未实现）。租户级精细策略表尚未拆分。
+限流/配额拒绝统一返回 `rate_limited`（retryable=true）并带 `retry_after_ms`；黑名单/封禁返回 `auth_failed`（不可重试），不泄露内部策略细节。M5 已实现月周期滚动、每节点待配对上限与跨实例共享配额（SQLite 共享卷或 Redis/etcd 原子计数下按 flush/1 秒同步窗口近似一致，最终准确；`on_unavailable=memory` 降级时月度用量回退本地 `server.db`，跨实例一致性在降级窗口内暂停）。Redis/etcd 适配器由假服务单测覆盖，真实外部实例未实机验证；租户级精细策略表尚未拆分。
 
 ## 7. 可观测性
 

@@ -66,7 +66,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - **M6 桌面与系统服务**：`vela-gui` 探测/启动 daemon、托盘状态、开机自启；`deploy/systemd/*`、`deploy/launchd/*`、`deploy/windows/vela-daemon-service.xml`；脚本支持安装/卸载/状态/幂等与临时 unit 目录验证
 - **M6 打包发布**：Tauri bundle 正式配置（Linux deb/rpm、Windows NSIS/MSI + WebView2 引导 + Wintun 安装、macOS dmg/pkg + LaunchAgent）；Linux `.deb`/`.tar.gz` 与 Windows NSIS/便携 zip 已实际构建、安装/运行验证；Windows MSI 已构建，2026-12-27 管理员验收通过干净 `perMachine` 安装到 `C:\Program Files\Vela`、WinSW 服务生命周期与 Wintun 单机实网卡（`SUMMARY: overall=PASS pass=28 fail=0 skip=0`）；Windows 产物未签名（Authenticode 需证书）；macOS 打包与签名/公证脚本及 `.github/workflows/release.yml` 已提供
 - **M6 更新与供应链**：`vela.update.v1` 签署清单、Ed25519 校验器（`scripts/verify-update.py`）、SHA-256/校验和、默认关闭自动安装、无官方服务器、回滚文档；Wintun 下载固定 ZIP/DLL SHA-256
-- **后续增强（本批）**：`vela-server` 新增 Redis/etcd `WeakState` 适配器（配置/回退/熔断与假服务单测，真实实例未实机）；协调 UDP 端口新增 STUN 风格 Binding 与多观测点 `open|cone|symmetric|unknown` NAT 判定，Agent 网卡候选变化先建后拆重协商，QUIC 启用 active migration 并通过 socket 重绑定单测（真实物理网卡/公网 NAT 未实机）；daemon 新增转发流量历史（v10、周期采样/查询/保留策略/CLI/GUI）与仅回环只读 Prometheus `/metrics`
+- **后续增强（本批）**：`vela-server` 新增 Redis/etcd `WeakState` 适配器与共享月度配额（HINCRBY/CAS、全往返超时、配置/回退/熔断与假服务单测，真实实例未实机）；协调 UDP 端口新增 STUN 风格 Binding 与多观测点 `open|cone|symmetric|unknown` NAT 判定，Agent 本端或对端网卡候选变化执行 make-before-break 重协商并清理超时 binding，QUIC 启用 active migration 并通过 socket 重绑定单测（真实物理网卡/公网 NAT 未实机）；daemon 新增转发流量历史（v10、周期采样/查询/保留策略/CLI/GUI）与仅回环只读 Prometheus `/metrics`
 
 尚未实现（已在里程碑中明确，不表述为已完成）：
 

@@ -164,8 +164,8 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 ### 已知限制与后续（历史记录；M4/M5 已交付补记）
 
 - 虚拟局域网当前仅虚拟 IPv4；NAT 类型为基于观察地址的 `cone`/`unknown` 启发式，不是完整 NAT 行为探测；QUIC 连接迁移与 0-RTT 未验证/未启用，地址变化通过重新交换候选与重连恢复。
-- 协调与中继当时为单实例 SQLite 弱状态；共享弱状态/多区域/热加载/灰度/OTel/Docker/K8s 资产已在 M5 交付（外部共享状态适配器未实现，Docker/K8s 未实机）。
-- 当时每节点流量配额按节点累计、无月周期；M5 已增加 UTC 月周期滚动与共享配额（跨主机外部后端待后续）。
+- 协调与中继当时为单实例 SQLite 弱状态；共享弱状态/多区域/热加载/灰度/OTel/Docker/K8s 资产已在 M5 交付（外部共享状态适配器在 M5 时未实现，后续批次已补齐 Redis/etcd 适配器、共享月度配额与全往返超时并由假服务单测覆盖，真实外部实例与 Docker/K8s 未实机）。
+- 当时每节点流量配额按节点累计、无月周期；M5 已增加 UTC 月周期滚动与共享配额，后续批次已支持 Redis/etcd 共享配额（真实外部实例未实机）。
 - 证书续期后新信令连接使用新证书；已建立数据面 QUIC 的内层证书轮换需重连，未实现无中断热轮换。
 - M3 当时 Windows/macOS 虚拟网卡与部署路径仅交叉编译通过；后续 Windows Wintun 打包/加载、路由冲突检查与单机网卡/IP/路由/MTU/metric/清理已于 2026-12-27 管理员验收通过（Windows 跨机 Wintun 数据面仍待实机验证）、Windows `vela-agent`/`vela-server`/daemon `--no-tun` 已原生运行；macOS 仍未实机。`node.deploy` 面向 POSIX SSH 目标（systemd/user_process/files_only），远程 Windows SSH 部署尚未实现（安装命令模板支持 Windows）。
 - M4 已在后续阶段交付端口/服务转发、`vela forward`/`vela service` 与 GUI 虚拟局域网/转发页面；M3 遗留的 M4 项不再阻塞。
@@ -206,14 +206,14 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M5：生产级协调服务器与中继服务器（已交付，含明确未验证项）
 
-> **当前状态**：在 M3 的单实例协调/中继数据面、mTLS、Node CA/Admin CA、一次性令牌、短期票据、配额/限流/黑白名单、基础指标、健康检查与排水之上，M5 已交付共享弱状态抽象与 SQLite 共享实现、区域感知中继调度、实例与节点在线弱状态、UTC 月周期配额、配置热加载（含监听地址与 TLS 证书无中断重绑定）、实例排水/恢复、灰度准入与回滚控制、证书/票据/CA 滚动轮换、Prometheus 延迟/错误/配额/路径信号指标、OTLP/HTTP JSON 追踪导出（默认关闭、脱敏）、节点多协调端点故障切换与中继回退、Docker/Compose/systemd/K8s 资产、压测/故障演练脚本、三平台 CI 与许可证/SBOM/审计基线。未在本环境实机验证的 Docker/K8s、`cargo audit`、Windows/macOS 原生运行与跨主机外部共享状态适配器在验收与已知限制中明确标注。
+> **当前状态**：在 M3 的单实例协调/中继数据面、mTLS、Node CA/Admin CA、一次性令牌、短期票据、配额/限流/黑白名单、基础指标、健康检查与排水之上，M5 已交付共享弱状态抽象与 SQLite 共享实现、区域感知中继调度、实例与节点在线弱状态、UTC 月周期配额、配置热加载（含监听地址与 TLS 证书无中断重绑定）、实例排水/恢复、灰度准入与回滚控制、证书/票据/CA 滚动轮换、Prometheus 延迟/错误/配额/路径信号指标、OTLP/HTTP JSON 追踪导出（默认关闭、脱敏）、节点多协调端点故障切换与中继回退、Docker/Compose/systemd/K8s 资产、压测/故障演练脚本、三平台 CI 与许可证/SBOM/审计基线；后续批次已补齐 Redis/etcd 外部适配器（共享弱状态与月度配额、全往返超时、假服务单测覆盖）。未在本环境实机验证的 Docker/K8s、`cargo audit`、Windows/macOS 原生运行与真实外部共享状态实例在验收与已知限制中明确标注。
 
 ### 交付
 
 - [x] 独立二进制/模式：Coordination（`signaling_only`）与 Relay（`signaling_and_relay`）分离部署；合并模式仅作便利；
 - [x] 完整 mTLS、Node CA/Admin CA 分离、证书续期/吊销、一次性短期注册令牌、短期自验证中继票据；M5 增加票据双公钥过渡与证书滚动；
-- [x] 配额/限流/黑白名单/异常检测与封禁：M5 增加 UTC 自然月周期配额（`node_usage_periods`）、跨实例用量 flush/同步、每节点待配对会话上限与带 `retry_after_ms` 的统一拒绝；
-- [x] 多区域、多实例与水平扩展：`WeakState` 抽象（SQLite 共享/内存）、实例注册与心跳、节点在场共享、跨实例待配对中继、区域/优先级/负载/权重中继调度、中继目录（静态 + 动态心跳）与容量拒绝；
+- [x] 配额/限流/黑白名单/异常检测与封禁：M5 增加 UTC 自然月周期配额（`node_usage_periods`）、跨实例用量 flush/同步、每节点待配对会话上限与带 `retry_after_ms` 的统一拒绝；后续批次已把月度配额读写统一经 `WeakState`（SQLite/内存/Redis/etcd，假服务单测覆盖）；
+- [x] 多区域、多实例与水平扩展：`WeakState` 抽象（SQLite 共享/内存）、实例注册与心跳、节点在场共享、跨实例待配对中继、区域/优先级/负载/权重中继调度、中继目录（静态 + 动态心跳）与容量拒绝；后续批次增加 Redis/etcd 外部适配器与共享月度配额；
 - [x] 节点故障切换：Agent 支持主/备协调端点与中继回退；`hello`/`peer.sync`/`heartbeat`/`server.draining` 下发健康实例与中继目录；实例停止只清理自己的 presence；
 - [x] 配置热加载：`rollout.hot_reload` 文件哈希监听、Unix SIGHUP、mTLS admin `reload`；可热更 limits/observability/rollout/relays/relay 容量/TLS 证书/票据密钥/shared 心跳；监听地址变化时先绑定新监听器再停止旧 accept（已有连接保持）；非法配置/应用失败保留旧配置并回滚；`restart_required` 明确列出不可热更项；
 - [x] 健康/就绪检查：`/livez`、`/readyz`（排水/未就绪 503）、`/status` JSON（M5）；
@@ -246,13 +246,13 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 - Kubernetes 实际 apply/滚动升级/探针/PDB 行为（环境无 kubectl/集群）；
 - `cargo audit` 真实 advisory 扫描（CI 已集成；本机 crates.io 镜像 502/504 且 GitHub 预编译包下载超时）；
 - Windows/macOS 原生运行时（历史 M5 Linux 记录；Windows 非管理员范围后续已原生验证，见 `docs/operations/windows-acceptance.md`；macOS 仍未原生验证）；
-- 跨主机/跨区域共享 SQLite 与外部 `WeakState` 适配器（未实现外部适配器）；
+- 跨主机/跨区域共享 SQLite（未实现跨主机共享）与外部 `WeakState` 适配器的真实实例（适配器已实现并由进程内假服务覆盖共享读写、共享月度配额、全往返超时与回退，本机/WSL 无 Redis/etcd 与 Docker/K8s 运行时，真实实例未实机）；
 - 真实公网带宽/丢包/大规模节点基准（仅本机 loopback 小样本）。
 
 ### 风险
 
-- 弱状态一致性、共享 SQLite 锁竞争与重连风暴 → TTL/幂等缓存、抖动退避、容量预留；跨机高并发需外部共享状态适配器；
-- 中继带宽成本与滥用 → 短期票据/月配额/限流/黑白名单；多实例共享 SQLite 的配额同步存在 flush 窗口（当前 500 ms/会话结束），更大规模应使用外部共享存储并进一步缩小同步窗口；
+- 弱状态一致性、共享 SQLite 锁竞争与重连风暴 → TTL/幂等缓存、抖动退避、容量预留；跨机高并发使用 Redis/etcd 外部共享状态适配器（真实外部实例未实机）；
+- 中继带宽成本与滥用 → 短期票据/月配额/限流/黑白名单；多实例共享 SQLite 或 Redis/etcd 的配额同步存在 flush/1 秒同步窗口，更大规模接入真实外部存储后仍需验证并进一步缩小同步窗口；
 - 证书/密钥管理 → 备份/双公钥/自动双 CA 双信任切换已实现并由服务器/agent 集成测试覆盖；多实例共享同一 rollover 文件仍建议预生产演练；
 - 配置热加载与监听重绑定 → 新监听绑定失败会回滚并保留旧配置；已通过单元/集成测试，但尚未在真实 K8s Service/负载均衡环境下做长时间稳定性验证。
 

@@ -328,7 +328,7 @@ CREATE TABLE network_configs (
 - 迁移 v9 新增 `service_proxies_json`，保存 daemon 内嵌节点的显式 `LoopbackServiceProxy[]` 白名单；`auto_connect` 恢复连接时一并传回 Agent 运行时，启用项要求 TUN。`NetworkStatus.service_proxies` 是运行时快照，不从此表伪造。
 - **不保存**注册令牌、节点私钥、密码或中继票据；`relay_url` 可为空（用户可仅配置协调服务器）。`ca_cert_pem` 仅在用户显式提供 PEM 时保存，对应 CA 文件内容也写入 `<data_dir>/network/ca.crt`。
 - 节点身份与注册结果保存在文件系统：`<data_dir>/network/{node.key,node.crt,ca.crt,enrolled.json,node.lock}`（目录 `0700`，私钥/证书/状态 `0600`）；`enrolled.json` 只含 `node_id`、网络与 VIP、证书到期时间，不含令牌。
-- 自部署 `vela-server` 的节点/租户/VIP/令牌/用量/弱状态位于服务器自己的 SQLite（默认 `<server_data_dir>/server.db`），与本地 daemon 的 `vela.db` 及本机节点私钥完全分离。服务器表见 §3.13。
+- 自部署 `vela-server` 的节点/租户/VIP/令牌哈希/审计位于服务器自己的 SQLite（默认 `<server_data_dir>/server.db`），与本地 daemon 的 `vela.db` 及本机节点私钥完全分离；实例目录、节点在场、待配对中继、中继负载与月度配额/用量属于 `WeakState`，在 `sqlite` 后端落同一 `server.db`，在 `redis`/`etcd` 后端存于外部共享存储。服务器表见 §3.13。
 
 `network.set_direct_mode` 更新 `network_configs.direct_mode`；运行中节点的 `NetworkStatus.direct_mode` 取自内存 watch 值并同步落库，重启后保持。
 
@@ -440,14 +440,14 @@ CREATE INDEX idx_forward_traffic_samples_time
 | `server_audit` | 服务器侧审计（注册、续期、中继分配、吊销、token/VIP、配置热加载、排水、灰度），不含令牌/私钥/票据 |
 | `server_idempotency` | 中继分配幂等缓存（带 TTL） |
 | `node_usage` | 兼容旧版的节点累计用量（M5 新逻辑不再依赖） |
-| `node_usage_periods` | M5：按 UTC 自然月分桶的节点流量（`node_id + period` 主键），供多实例共享配额与月滚动 |
+| `node_usage_periods` | SQLite `WeakState` 后端的按 UTC 自然月分桶节点流量（`node_id + period` 主键），供多实例共享配额与滚动；`redis`/`etcd` 后端以原子 `HINCRBY`/CAS 事务保存同一计数，relay 统一经 `WeakState` 访问 |
 | `server_instances` | M5：实例目录（region、role、version、advertise URL、canary、状态、容量/负载、心跳） |
 | `node_presence` | M5：节点在线弱状态与 TTL；迁移到新实例时覆盖，实例停止只清理自己的记录 |
 | `pending_relays` | M5：跨实例共享的待配对中继会话、票据与备用中继 URL（带过期时间） |
 | `relay_load` | M5：中继实例心跳（relay_id/region/url/max_sessions/active_sessions/weight/priority/status） |
 | `server_meta` | M5：共享运行期元数据（`rollout:<instance_id>` 灰度覆盖） |
 
-`server_instances`/`node_presence`/`pending_relays`/`relay_load` 为弱状态（可过期/重新心跳恢复）；`nodes`/`vip_allocations`/`enrollment_tokens`/`node_usage_periods` 为需要一致性的持久状态。多实例共享同一 SQLite 文件时要求支持 POSIX 锁的共享卷；跨主机/大规模部署可通过 `WeakState` 抽象替换为外部存储适配器（当前未实现）。
+`server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` 由 `WeakState` 承载：前四类为可重建弱状态，月度用量在 `sqlite` 后端的 `node_usage_periods` 表或外部 `redis`/`etcd` 的原子计数中维护，`relay` 的注册检查、`SessionMeter::flush` 与 `sync_shared_usage` 均只调用 `WeakState`；`on_unavailable=memory` 时月度用量回退到本地 `server.db` 的 `node_usage_periods`，降级窗口内跨实例配额一致性暂停且恢复后不自动合并。`nodes`/`vip_allocations`/`enrollment_tokens`/`server_audit` 仍是需要跨实例共享 `server.db`（或统一数据目录）的持久状态。多实例共享同一 SQLite 文件时要求支持 POSIX 锁的共享卷；跨主机弱状态与配额使用已实现的 Redis/etcd 适配器，真实外部实例与跨区域部署尚未实机验证。
 
 ### 3.14 `sessions`（M6 新增）
 
@@ -552,7 +552,7 @@ CREATE TABLE sessions (
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*`；转发流量另以 `forward_traffic_samples` 周期落库并可查询 | 归档/压缩与哈希链（后续） |
 | 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/用量/弱状态（SQLite/内存/Redis/etcd，后者假服务验证）/月度配额在 `server.db` 或外部弱状态存储 | 多网络聚合；真实外部弱状态实例与跨区域验证 |
+| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。
