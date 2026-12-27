@@ -173,6 +173,21 @@ impl RunningNode {
         self.registry.set_mode(mode);
     }
 
+    /// Test hook: overrides the local candidate provider used by the runtime's
+    /// periodic host-candidate refresh (`None` restores OS interface
+    /// enumeration). The change is picked up on the next refresh tick.
+    #[doc(hidden)]
+    pub fn set_test_host_candidates(&self, candidates: Option<Vec<CandidateAddr>>) {
+        self.net.set_candidate_override(candidates);
+    }
+
+    /// Test hook: returns the candidates currently produced by the local
+    /// candidate provider (override if set, otherwise OS interface enumeration).
+    #[doc(hidden)]
+    pub fn test_host_candidates(&self) -> Vec<CandidateAddr> {
+        self.net.host_candidates()
+    }
+
     pub fn inject_packet(&self, destination: Ipv4Addr, packet: Vec<u8>) -> VelaResult<()> {
         let Some((_, sender)) = self.shared.route_for(destination) else {
             return Err(VelaError::not_found(format!(

@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
 //! Real Linux TUN integration: interface/route setup, kernel ICMP round trip
-//! through the encrypted peer data plane, address renegotiation, and cleanup.
+//! through the encrypted peer data plane, single-sided candidate renegotiation,
+//! and cleanup.
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
@@ -18,7 +19,10 @@ use vela_network::protocol::ClientRuntimeConfig;
 use vela_server::bootstrap::ServerPaths;
 use vela_server::store::{EnrollmentTokenRecord, ServerStore};
 use vela_server::{ServerInitOptions, ServerRuntime, init_server, load_config};
-use vela_types::{AgentConfig, DirectMode, PathChangeKind, PathKind, ServerEndpoints, ServerRole};
+use vela_types::{
+    AgentConfig, CandidateAddr, CandidateKind, DirectMode, NodeId, PathChangeKind, PathKind,
+    ServerEndpoints, ServerRole,
+};
 
 static ALLOCATED_PORTS: LazyLock<Mutex<HashSet<u16>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -100,13 +104,30 @@ fn icmp_echo_request(src: Ipv4Addr, dst: Ipv4Addr, id: u16, seq: u16) -> Vec<u8>
     packet
 }
 
-struct AddressGuard {
-    address: String,
-}
-
-impl Drop for AddressGuard {
-    fn drop(&mut self) {
-        let _ = ip_command(&["addr", "del", &self.address, "dev", "lo"]);
+fn record_path_events(
+    rx: &mut mpsc::UnboundedReceiver<NodeEvent>,
+    peer_id: &NodeId,
+    renegotiated: &mut bool,
+    fell_back_to_relay: &mut bool,
+) {
+    while let Ok(event) = rx.try_recv() {
+        let NodeEvent::PathChanged(event) = event else {
+            continue;
+        };
+        if event.node_id != *peer_id {
+            continue;
+        }
+        if event.current == PathKind::Relayed {
+            *fell_back_to_relay = true;
+        }
+        if event.change == PathChangeKind::AddressUpdated
+            && event
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("renegotiated"))
+        {
+            *renegotiated = true;
+        }
     }
 }
 
@@ -139,7 +160,7 @@ fn agent_config(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn linux_tun_route_kernel_icmp_address_update_and_cleanup() {
+async fn linux_tun_route_kernel_icmp_single_sided_candidate_renegotiation_and_cleanup() {
     let uid = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
     assert_eq!(uid.trim(), "0", "real TUN test requires root");
     assert!(
@@ -359,133 +380,197 @@ async fn linux_tun_route_kernel_icmp_address_update_and_cleanup() {
     assert_eq!(&packet[26..28], &7_u16.to_be_bytes());
     assert!(packet.ends_with(b"vela-tun-real-ping"));
 
-    // Address update: a new local interface address is advertised, reaches
-    // the peer through signaling, and emits AddressUpdated + NodeState Updated.
-    let alias = "127.0.0.2/8";
-    let added = ip_command(&["addr", "add", alias, "dev", "lo"]);
-    if added.status.success() {
-        let _guard = AddressGuard {
-            address: alias.to_owned(),
-        };
-        while events_a_rx.try_recv().is_ok() {}
-        while events_b_rx.try_recv().is_ok() {}
-        let port_a = node_a.net_listen_addr().port();
-        let expected_candidate = format!("127.0.0.2:{port_a}");
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-        let mut saw_candidate = false;
-        while tokio::time::Instant::now() < deadline {
-            let status_b = node_b.status();
-            if let Some(node_a_state) = status_b.nodes.iter().find(|node| node.node_id == node_a_id)
-                && node_a_state
-                    .candidates
-                    .iter()
-                    .any(|candidate| candidate.addr == expected_candidate)
-            {
-                saw_candidate = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert!(
-            saw_candidate,
-            "peer did not receive updated candidate {expected_candidate}"
-        );
-
-        // Only node A's local candidate set changed. Both peers must still
-        // complete a make-before-break renegotiation and stay on the direct
-        // path without falling back to the relay.
-        let renegotiate_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        let mut renegotiated_a = false;
-        let mut renegotiated_b = false;
-        let mut fell_back_to_relay = false;
-        while tokio::time::Instant::now() < renegotiate_deadline
-            && !(renegotiated_a && renegotiated_b)
-        {
-            while let Ok(event) = events_a_rx.try_recv() {
-                if let NodeEvent::PathChanged(event) = event
-                    && event.node_id == node_b_id
-                {
-                    if event.current == PathKind::Relayed {
-                        fell_back_to_relay = true;
-                    }
-                    if event.change == PathChangeKind::AddressUpdated
-                        && event
-                            .detail
-                            .as_deref()
-                            .is_some_and(|detail| detail.contains("renegotiated"))
-                    {
-                        renegotiated_a = true;
-                    }
-                }
-            }
-            while let Ok(event) = events_b_rx.try_recv() {
-                if let NodeEvent::PathChanged(event) = event
-                    && event.node_id == node_a_id
-                {
-                    if event.current == PathKind::Relayed {
-                        fell_back_to_relay = true;
-                    }
-                    if event.change == PathChangeKind::AddressUpdated
-                        && event
-                            .detail
-                            .as_deref()
-                            .is_some_and(|detail| detail.contains("renegotiated"))
-                    {
-                        renegotiated_b = true;
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(
-            renegotiated_a && renegotiated_b,
-            "single-sided candidate change did not renegotiate on both peers \
-             (a={renegotiated_a}, b={renegotiated_b})"
-        );
-        assert!(
-            !fell_back_to_relay,
-            "one-sided renegotiation unexpectedly fell back to the relay"
-        );
-        assert_eq!(
-            node_a
-                .status()
-                .peers
-                .into_iter()
-                .find(|peer| peer.node_id == node_b_id)
-                .map(|peer| peer.path),
-            Some(PathKind::Direct)
-        );
-        assert_eq!(
-            node_b
-                .status()
-                .peers
-                .into_iter()
-                .find(|peer| peer.node_id == node_a_id)
-                .map(|peer| peer.path),
-            Some(PathKind::Direct)
-        );
-
-        // Data continues over the renegotiated direct link.
-        let request = icmp_echo_request(vip_b, vip_a, 0x4242, 8);
-        node_b.inject_packet(vip_a, request).unwrap();
-        let reply = tokio::time::timeout(Duration::from_secs(5), packets_b_rx.recv())
-            .await
-            .expect("timed out waiting for ICMP reply after renegotiation")
-            .expect("packet channel closed");
-        let (from, packet) = reply;
-        assert_eq!(from, node_a_id);
-        assert_eq!(
-            packet[20], 0,
-            "expected ICMP echo reply after renegotiation"
-        );
-        assert_eq!(&packet[26..28], &8_u16.to_be_bytes());
-        assert!(packet.ends_with(b"vela-tun-real-ping"));
+    // Single-sided candidate change. `peer.rs` only initiates a direct
+    // renegotiation from the lower node_id side, so make that side the only
+    // one whose candidate provider changes; the other side keeps its
+    // OS-enumerated baseline and must accept the replacement path learned
+    // solely through signaling.
+    let (changed, unchanged, changed_id, unchanged_id) = if node_a_id < node_b_id {
+        (&node_a, &node_b, &node_a_id, &node_b_id)
     } else {
-        eprintln!(
-            "skipping address-update assertion: could not add loopback alias: {}",
-            String::from_utf8_lossy(&added.stderr)
-        );
+        (&node_b, &node_a, &node_b_id, &node_a_id)
+    };
+    let changed_local_before = changed.test_host_candidates();
+    let unchanged_local_before = unchanged.test_host_candidates();
+    let unchanged_advertised_before = unchanged
+        .status()
+        .local_node
+        .as_ref()
+        .expect("unchanged node local state")
+        .candidates
+        .clone();
+    let port = changed.net_listen_addr().port();
+    let injected = format!("127.0.0.2:{port}");
+    assert!(
+        changed_local_before
+            .iter()
+            .chain(unchanged_local_before.iter())
+            .all(|candidate| candidate.addr != injected),
+        "host candidate baseline already contains {injected}"
+    );
+    let mut injected_list = changed_local_before.clone();
+    injected_list.push(CandidateAddr {
+        kind: CandidateKind::Host,
+        addr: injected.clone(),
+    });
+    while events_a_rx.try_recv().is_ok() {}
+    while events_b_rx.try_recv().is_ok() {}
+    changed.set_test_host_candidates(Some(injected_list));
+
+    // The changed node's periodic `refresh_host_candidates` tick notices the
+    // new provider list, notifies its peer task, and advertises the candidate
+    // through `peer.address_update`.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut local_refreshed = false;
+    let mut advertised = false;
+    while tokio::time::Instant::now() < deadline {
+        local_refreshed |= changed
+            .test_host_candidates()
+            .iter()
+            .any(|candidate| candidate.addr == injected);
+        advertised = changed
+            .status()
+            .local_node
+            .as_ref()
+            .is_some_and(|local| local.candidates.iter().any(|c| c.addr == injected));
+        if local_refreshed && advertised {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(
+        local_refreshed,
+        "changed node's candidate provider did not observe {injected}"
+    );
+    assert!(
+        advertised,
+        "changed node did not advertise {injected} through peer.address_update"
+    );
+
+    // The unchanged peer must learn the new candidate through signaling only;
+    // its own provider and advertised local candidates stay at the OS baseline.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut saw_candidate = false;
+    while tokio::time::Instant::now() < deadline {
+        let status = unchanged.status();
+        if let Some(node) = status.nodes.iter().find(|node| &node.node_id == changed_id)
+            && node
+                .candidates
+                .iter()
+                .any(|candidate| candidate.addr == injected)
+        {
+            saw_candidate = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        saw_candidate,
+        "unchanged peer {unchanged_id} did not receive {injected} for {changed_id} via signaling"
+    );
+    assert_eq!(
+        unchanged.test_host_candidates(),
+        unchanged_local_before,
+        "unchanged peer's local candidate provider must keep its OS interface baseline"
+    );
+    let unchanged_advertised_after = unchanged
+        .status()
+        .local_node
+        .as_ref()
+        .expect("unchanged node local state")
+        .candidates
+        .clone();
+    assert_eq!(
+        unchanged_advertised_after, unchanged_advertised_before,
+        "unchanged peer must not advertise a changed local candidate list"
+    );
+    assert!(
+        unchanged_advertised_after
+            .iter()
+            .all(|candidate| candidate.addr != injected),
+        "unchanged peer must not contain {injected} as a local candidate"
+    );
+
+    // Only the changed (initiator) side's candidates changed; the accepting
+    // peer never saw a local candidate change. Both peers must still complete
+    // a make-before-break renegotiation and stay on the direct path without
+    // falling back to the relay.
+    let renegotiate_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut renegotiated_a = false;
+    let mut renegotiated_b = false;
+    let mut fell_back_to_relay = false;
+    while tokio::time::Instant::now() < renegotiate_deadline && !(renegotiated_a && renegotiated_b)
+    {
+        record_path_events(
+            &mut events_a_rx,
+            &node_b_id,
+            &mut renegotiated_a,
+            &mut fell_back_to_relay,
+        );
+        record_path_events(
+            &mut events_b_rx,
+            &node_a_id,
+            &mut renegotiated_b,
+            &mut fell_back_to_relay,
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    record_path_events(
+        &mut events_a_rx,
+        &node_b_id,
+        &mut renegotiated_a,
+        &mut fell_back_to_relay,
+    );
+    record_path_events(
+        &mut events_b_rx,
+        &node_a_id,
+        &mut renegotiated_b,
+        &mut fell_back_to_relay,
+    );
+    assert!(
+        renegotiated_a && renegotiated_b,
+        "single-sided candidate change did not renegotiate on both peers \
+         (a={renegotiated_a}, b={renegotiated_b})"
+    );
+    assert!(
+        !fell_back_to_relay,
+        "one-sided renegotiation unexpectedly fell back to the relay"
+    );
+    assert_eq!(
+        node_a
+            .status()
+            .peers
+            .into_iter()
+            .find(|peer| peer.node_id == node_b_id)
+            .map(|peer| peer.path),
+        Some(PathKind::Direct)
+    );
+    assert_eq!(
+        node_b
+            .status()
+            .peers
+            .into_iter()
+            .find(|peer| peer.node_id == node_a_id)
+            .map(|peer| peer.path),
+        Some(PathKind::Direct)
+    );
+
+    // Data continues over the renegotiated direct link.
+    let request = icmp_echo_request(vip_b, vip_a, 0x4242, 8);
+    node_b.inject_packet(vip_a, request).unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(5), packets_b_rx.recv())
+        .await
+        .expect("timed out waiting for ICMP reply after renegotiation")
+        .expect("packet channel closed");
+    let (from, packet) = reply;
+    assert_eq!(from, node_a_id);
+    assert_eq!(
+        packet[20], 0,
+        "expected ICMP echo reply after renegotiation"
+    );
+    assert_eq!(&packet[26..28], &8_u16.to_be_bytes());
+    assert!(packet.ends_with(b"vela-tun-real-ping"));
+    changed.set_test_host_candidates(None);
 
     node_b.shutdown().await;
     node_a.shutdown().await;

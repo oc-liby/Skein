@@ -50,6 +50,7 @@ pub struct NodeNet {
     node_cert_pem: String,
     node_key_pem: String,
     host_candidates: RwLock<Vec<CandidateAddr>>,
+    candidate_override: RwLock<Option<Vec<CandidateAddr>>>,
     virtual_cidr: Option<IpNet>,
     pongs: Mutex<HashMap<String, oneshot::Sender<SocketAddr>>>,
     bindings: Mutex<HashMap<String, BindingWaiter>>,
@@ -108,6 +109,7 @@ impl NodeNet {
             node_cert_pem,
             node_key_pem,
             host_candidates: RwLock::new(host_candidates),
+            candidate_override: RwLock::new(None),
             virtual_cidr,
             pongs: Mutex::new(HashMap::new()),
             bindings: Mutex::new(HashMap::new()),
@@ -244,7 +246,14 @@ impl NodeNet {
     /// Recomputes local interface candidates; returns true when the list
     /// changed (for example after switching networks).
     pub fn refresh_host_candidates(&self) -> bool {
-        let next = build_host_candidates(self.listen_addr.port(), self.virtual_cidr.as_ref());
+        let next = self
+            .candidate_override
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| {
+                build_host_candidates(self.listen_addr.port(), self.virtual_cidr.as_ref())
+            });
         if let Ok(mut guard) = self.host_candidates.write()
             && *guard != next
         {
@@ -252,6 +261,15 @@ impl NodeNet {
             return true;
         }
         false
+    }
+
+    /// Test hook: overrides the host candidate provider used by the runtime's
+    /// periodic refresh; `None` restores OS interface enumeration.
+    #[doc(hidden)]
+    pub fn set_candidate_override(&self, candidates: Option<Vec<CandidateAddr>>) {
+        if let Ok(mut guard) = self.candidate_override.write() {
+            *guard = candidates;
+        }
     }
 
     pub fn usable_candidate_addrs(&self, candidates: &[CandidateAddr]) -> Vec<SocketAddr> {
