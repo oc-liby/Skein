@@ -416,14 +416,13 @@ impl ExternalWeakState {
                 None
             }
         };
-        if cached.is_some() {
+        if let Some(message) = cached {
             return if let Some(memory) = &self.fallback {
                 self.metrics
                     .shared_state_degraded
                     .store(true, Ordering::Relaxed);
                 local_store(&self.store).or_else(|_| memory_fallback(memory))
             } else {
-                let message = cached.unwrap();
                 Err(self.unavailable_error(&VelaError::unavailable(message)))
             };
         }
