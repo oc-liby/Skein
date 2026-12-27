@@ -258,7 +258,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M6：完整桌面产品、打包与发布
 
-> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（当前基线 161 项可运行 Rust + 45 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
+> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（当前基线 201 项可运行 Rust + 16 个文件 / 53 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
 
 ### 交付
 
