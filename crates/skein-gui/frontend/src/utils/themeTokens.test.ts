@@ -87,19 +87,25 @@ describe("theme tokens", () => {
     expect(contrastRatio(surface, accent)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(surface, text)).toBeGreaterThanOrEqual(12);
     expect(contrastRatio(surface, muted)).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        tokenValue(light, "--danger"),
+        tokenValue(light, "--danger-contrast"),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("uses a soft cool canvas, blue accent, and readable semantic pills", () => {
+  it("uses a cool neutral canvas, a single indigo accent, and readable semantic hints", () => {
     const light = selectorBlock('[data-theme="light"]');
     const surface = tokenValue(light, "--surface");
     const canvas = tokenValue(light, "--bg");
     const accentRgb = hexChannels(tokenValue(light, "--accent"));
 
-    expect(canvas).not.toBe("#ffffff");
+    expect(canvas).toBe("#f6f7f9");
     expect(relativeLuminance(canvas)).toBeGreaterThan(0.85);
     expect(relativeLuminance(canvas)).toBeLessThan(0.96);
+    expect(accentRgb[2]).toBeGreaterThan(accentRgb[0]);
     expect(accentRgb[2]).toBeGreaterThan(accentRgb[1]);
-    expect(accentRgb[1]).toBeGreaterThan(accentRgb[0]);
 
     const pills = [
       ["--accent", "--accent-soft"],
@@ -116,6 +122,68 @@ describe("theme tokens", () => {
         `${foreground} on ${background}`,
       ).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it("defines flat v2 surfaces and system typography tokens in both themes", () => {
+    const dark = selectorBlock(":root");
+    const light = selectorBlock('[data-theme="light"]');
+    const transparentTokens = [
+      "--sidebar-glow",
+      "--glow-one",
+      "--glow-two",
+    ];
+    const flatShadowTokens = [
+      "--brand-mark-shadow",
+      "--status-online-shadow",
+      "--status-offline-shadow",
+      "--shadow-sm",
+      "--tab-shadow",
+      "--segment-shadow",
+    ];
+    for (const name of transparentTokens) {
+      expect(tokenValue(dark, name), `dark ${name}`).toBe("transparent");
+      expect(tokenValue(light, name), `light ${name}`).toBe("transparent");
+    }
+    for (const name of flatShadowTokens) {
+      expect(tokenValue(dark, name), `dark ${name}`).toBe("none");
+      expect(tokenValue(light, name), `light ${name}`).toBe("none");
+    }
+    expect(css).not.toMatch(/gradient\(/);
+    expect(css).toContain('"Segoe UI Variable Text"');
+    expect(css).toContain('"Microsoft YaHei UI"');
+    expect(css).toContain('"Cascadia Mono"');
+    expect(tokenValue(dark, "--radius-lg")).toBe("10px");
+    expect(tokenValue(dark, "--sidebar-width")).toBe("212px");
+    expect(tokenValue(dark, "--bg")).toBe("#0f1115");
+    expect(tokenValue(dark, "--accent")).toBe("#8590ff");
+    expect(tokenValue(light, "--bg")).toBe("#f6f7f9");
+    expect(tokenValue(light, "--accent")).toBe("#4f46e5");
+  });
+
+  it("keeps dark surfaces, sidebar text and accent readable", () => {
+    const dark = selectorBlock(":root");
+    const surface = tokenValue(dark, "--surface");
+    const sidebar = tokenValue(dark, "--sidebar-bg");
+    const text = tokenValue(dark, "--text");
+    const muted = tokenValue(dark, "--text-muted");
+    const accent = tokenValue(dark, "--accent");
+    const accentContrast = tokenValue(dark, "--accent-contrast");
+
+    expect(relativeLuminance(surface)).toBeLessThan(0.05);
+    expect(contrastRatio(surface, text)).toBeGreaterThanOrEqual(12);
+    expect(contrastRatio(surface, muted)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(surface, accent)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(accent, accentContrast)).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        tokenValue(dark, "--danger"),
+        tokenValue(dark, "--danger-contrast"),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(sidebar, text)).toBeGreaterThanOrEqual(10);
+    expect(
+      contrastRatio(sidebar, tokenValue(dark, "--sidebar-muted")),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it("defines theme-dependent sidebar and status tokens in both themes", () => {
@@ -170,7 +238,5 @@ describe("theme tokens", () => {
     expect(relativeLuminance(tokenValue(dark, "--sidebar-bg"))).toBeLessThan(
       0.05,
     );
-    expect(tokenValue(dark, "--bg")).toBe("#07111a");
-    expect(tokenValue(dark, "--accent")).toBe("#35d6c4");
   });
 });

@@ -50,9 +50,9 @@ export function TerminalView({
       cursorBlink: true,
       cursorStyle: "block",
       fontFamily:
-        '"JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
-      fontSize: 13.5,
-      lineHeight: 1.22,
+        '"Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", "Liberation Mono", monospace',
+      fontSize: 13,
+      lineHeight: 1.3,
       scrollback: 6000,
       convertEol: false,
       disableStdin: sessionRef.current.status !== "connected",
