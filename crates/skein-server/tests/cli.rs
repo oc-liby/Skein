@@ -178,3 +178,148 @@ fn init_token_status_node_and_vip_cli_flow() {
     let status_after = run_json(&["--json", "status", "--config", &config_path]);
     assert_eq!(status_after["result"]["active_enrollment_tokens"], 0);
 }
+
+#[test]
+fn quickstart_cli_json_reuses_state_and_force_rebuilds() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("quickstart-data");
+    let data_dir_arg = data_dir.to_str().unwrap();
+    let first = run_json(&[
+        "--json",
+        "quickstart",
+        "--init-only",
+        "--data-dir",
+        data_dir_arg,
+    ]);
+    assert_eq!(first["ok"], true);
+    let first_result = &first["result"];
+    assert_eq!(first_result["initialized"], true);
+    assert_eq!(first_result["already_initialized"], false);
+    assert_eq!(first_result["role"], "signaling_and_relay");
+    assert_eq!(first_result["coordination_listen"], "0.0.0.0:7443");
+    assert_eq!(first_result["relay_listen"], "0.0.0.0:7444");
+    assert_eq!(first_result["admin_listen"], "127.0.0.1:7445");
+    assert_eq!(first_result["health_listen"], "127.0.0.1:8080");
+    assert_eq!(first_result["metrics_listen"], "127.0.0.1:9100");
+    let coordination_url = first_result["coordination_url"].as_str().unwrap();
+    assert!(
+        coordination_url.starts_with("quic://") && coordination_url.ends_with(":7443"),
+        "unexpected coordination URL: {coordination_url}"
+    );
+    let relay_url = first_result["relay_url"].as_str().unwrap();
+    assert!(
+        relay_url.starts_with("quic://") && relay_url.ends_with(":7444"),
+        "unexpected relay URL: {relay_url}"
+    );
+    let dns_names: Vec<&str> = first_result["dns_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    for expected in ["localhost", "skein.local", "vela.local"] {
+        assert!(
+            dns_names.contains(&expected),
+            "missing DNS SAN {expected}: {dns_names:?}"
+        );
+    }
+    let ip_addresses: Vec<&str> = first_result["ip_addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(ip_addresses.contains(&"127.0.0.1"));
+    let fingerprint = first_result["server_cert_sha256"].as_str().unwrap();
+    assert_eq!(fingerprint.len(), 64);
+    let config_path = first_result["config_path"].as_str().unwrap().to_owned();
+    let config = std::fs::read_to_string(&config_path).unwrap();
+    assert!(config.contains("\"signaling_and_relay\""));
+    assert!(config.contains("\"advertise_coordination_url\": \"quic://"));
+
+    let token = run_json(&[
+        "--json",
+        "token",
+        "create",
+        "--config",
+        &config_path,
+        "--ttl-seconds",
+        "300",
+    ]);
+    let token_id = token["result"]["token_id"].as_str().unwrap().to_owned();
+
+    let second = run_json(&[
+        "--json",
+        "quickstart",
+        "--init-only",
+        "--data-dir",
+        data_dir_arg,
+    ]);
+    assert_eq!(second["result"]["initialized"], false);
+    assert_eq!(second["result"]["already_initialized"], true);
+    assert_eq!(second["result"]["instance_id"], first_result["instance_id"]);
+    assert_eq!(second["result"]["server_cert_sha256"], fingerprint);
+    let tokens = run_json(&["--json", "token", "list", "--config", &config_path]);
+    assert!(
+        tokens["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["token_id"] == token_id)
+    );
+
+    let forced = run_json(&[
+        "--json",
+        "quickstart",
+        "--init-only",
+        "--force",
+        "--data-dir",
+        data_dir_arg,
+    ]);
+    assert_eq!(forced["result"]["initialized"], true);
+    assert_eq!(forced["result"]["already_initialized"], false);
+    assert_ne!(forced["result"]["server_cert_sha256"], fingerprint);
+}
+
+#[test]
+fn quickstart_cli_requires_force_for_incomplete_existing_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().join("partial-data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(data_dir.join("ca.key"), b"partial").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_skein-server"))
+        .args(["--json", "quickstart", "--init-only", "--data-dir"])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let parsed: Value =
+        serde_json::from_slice(&output.stdout).expect("quickstart error stdout must be JSON");
+    assert_eq!(parsed["ok"], false);
+    let message = parsed["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("--force"),
+        "unexpected quickstart error: {message}"
+    );
+
+    let forced = Command::new(env!("CARGO_BIN_EXE_skein-server"))
+        .args([
+            "--json",
+            "quickstart",
+            "--init-only",
+            "--force",
+            "--data-dir",
+        ])
+        .arg(&data_dir)
+        .output()
+        .unwrap();
+    assert!(
+        forced.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&forced.stdout),
+        String::from_utf8_lossy(&forced.stderr)
+    );
+    let forced_json: Value = serde_json::from_slice(&forced.stdout).unwrap();
+    assert_eq!(forced_json["result"]["initialized"], true);
+}

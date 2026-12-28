@@ -13,9 +13,10 @@ use skein_server::config::load_config;
 use skein_server::store::{EnrollmentTokenRecord, ServerStore};
 use skein_server::{
     AdminClient, CertRotateOptions, CertRotationKind, DEFAULT_CA_CUTOVER_GRACE_SECONDS,
-    ServerConfig, ServerInitOptions, ServerRuntime, begin_ca_cutover, ca_cutover_status,
-    complete_ca_cutover, effective_plan, example_config, init_server, promote_ca_cutover,
-    rollback_ca_cutover, rotate_certificate,
+    QuickstartOptions, QuickstartReport, ServerConfig, ServerInitOptions, ServerRuntime,
+    begin_ca_cutover, ca_cutover_status, complete_ca_cutover, effective_plan, example_config,
+    init_server, prepare_quickstart, promote_ca_cutover, rollback_ca_cutover, rotate_certificate,
+    spawn_background_server,
 };
 use skein_types::{
     NetworkId, NodeId, ServerRole, SkeinError, SkeinResult, version::AGENT_PROTOCOL_MAX,
@@ -49,6 +50,9 @@ enum Command {
     ExampleConfig,
     /// Generate CA, server/admin certificates, relay ticket keys, and config.
     Init(InitArgs),
+    /// Zero-argument setup: generate optimal defaults, reuse valid state, and start.
+    #[command(alias = "install")]
+    Quickstart(QuickstartArgs),
     /// Run coordination, relay, admin, health, and metrics listeners.
     Run(RunArgs),
     /// Manage short-lived one-time node enrollment tokens.
@@ -136,6 +140,70 @@ struct InitArgs {
     /// Re-initialize an existing data directory (invalidates existing nodes).
     #[arg(long)]
     force: bool,
+}
+
+#[derive(Debug, Parser)]
+struct QuickstartArgs {
+    /// Data directory (default: platform-specific writable directory).
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    /// Path for server.json (default: <data-dir>/server.json).
+    #[arg(long = "config-out")]
+    config_path: Option<PathBuf>,
+    /// Public hostname or IP used in advertised QUIC URLs and TLS SANs.
+    #[arg(long)]
+    public_host: Option<String>,
+    /// Full coordination listen address (overrides --port).
+    #[arg(long)]
+    listen: Option<SocketAddr>,
+    /// Coordination port shortcut (default: 7443).
+    #[arg(long)]
+    port: Option<u16>,
+    /// Full relay listen address (overrides --relay-port).
+    #[arg(long)]
+    relay_listen: Option<SocketAddr>,
+    /// Relay port shortcut (default: 7444).
+    #[arg(long)]
+    relay_port: Option<u16>,
+    /// Admin listen address (default: 127.0.0.1:7445).
+    #[arg(long)]
+    admin_listen: Option<SocketAddr>,
+    /// Health listen address (default: 127.0.0.1:8080).
+    #[arg(long)]
+    health_listen: Option<SocketAddr>,
+    /// Metrics listen address (default: 127.0.0.1:9100).
+    #[arg(long)]
+    metrics_listen: Option<SocketAddr>,
+    #[arg(long, default_value = "local")]
+    region: String,
+    /// Additional TLS server name/SAN (repeatable).
+    #[arg(long = "server-name")]
+    server_names: Vec<String>,
+    #[arg(long)]
+    network_id: Option<NetworkId>,
+    #[arg(long, default_value = "default")]
+    network_name: String,
+    #[arg(long, default_value = "10.88.0.0/24")]
+    cidr: String,
+    #[arg(long, default_value_t = 1380)]
+    mtu: u16,
+    #[arg(long, default_value_t = 5300)]
+    metric: u32,
+    #[arg(long, default_value_t = 86_400)]
+    cert_ttl_s: u64,
+    #[arg(long, default_value_t = 60)]
+    relay_ticket_ttl_s: u64,
+    #[arg(long, default_value_t = 30)]
+    node_offline_timeout_s: u64,
+    /// Re-initialize existing config/keys (invalidates existing nodes).
+    #[arg(long)]
+    force: bool,
+    /// Detach and keep running in the background; logs go to <data-dir>/skein-server.log.
+    #[arg(long)]
+    background: bool,
+    /// Initialize/reuse configuration and print the summary without starting.
+    #[arg(long, conflicts_with = "background")]
+    init_only: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -427,6 +495,7 @@ fn run(args: Args) -> i32 {
             Err(error) => emit_error(args.json, error),
         },
         Command::Init(init) => run_init(args.json, init),
+        Command::Quickstart(quickstart) => run_quickstart(args.json, quickstart),
         Command::Run(run_args) => run_server(run_args),
         Command::Token(token) => run_token(args.json, token),
         Command::Node(node) => run_node(args.json, node),
@@ -531,6 +600,181 @@ fn run_init(json_output: bool, init: InitArgs) -> i32 {
             0
         }
         Err(error) => emit_error(json_output, error),
+    }
+}
+
+fn run_quickstart(json_output: bool, args: QuickstartArgs) -> i32 {
+    let options = QuickstartOptions {
+        data_dir: args.data_dir.clone(),
+        config_path: args.config_path.clone(),
+        public_host: args.public_host.clone(),
+        listen: args.listen,
+        relay_listen: args.relay_listen,
+        port: args.port,
+        relay_port: args.relay_port,
+        admin_listen: args.admin_listen,
+        health_listen: args.health_listen,
+        metrics_listen: args.metrics_listen,
+        region: args.region.clone(),
+        server_names: args.server_names.clone(),
+        network_id: args.network_id.clone(),
+        network_name: args.network_name.clone(),
+        cidr: args.cidr.clone(),
+        mtu: args.mtu,
+        interface_metric: args.metric,
+        cert_ttl_s: args.cert_ttl_s,
+        relay_ticket_ttl_s: args.relay_ticket_ttl_s,
+        node_offline_timeout_s: args.node_offline_timeout_s,
+        force: args.force,
+    };
+    let mut report = match prepare_quickstart(options) {
+        Ok(report) => report,
+        Err(error) => return emit_error(json_output, error),
+    };
+    if args.init_only {
+        emit_quickstart_summary(json_output, &report, &args);
+        return 0;
+    }
+    if args.background {
+        match spawn_background_server(
+            Path::new(&report.config_path),
+            Path::new(&report.data_dir),
+            None,
+        ) {
+            Ok(launch) => {
+                report.background = true;
+                report.pid = Some(launch.pid);
+                report.log_file = Some(launch.log_file);
+                report.ready = Some(launch.ready);
+                emit_quickstart_summary(json_output, &report, &args);
+                0
+            }
+            Err(error) => emit_error(json_output, error),
+        }
+    } else {
+        serve_quickstart(json_output, &report, &args)
+    }
+}
+
+fn serve_quickstart(json_output: bool, report: &QuickstartReport, args: &QuickstartArgs) -> i32 {
+    let config_path = Path::new(&report.config_path);
+    let data_dir = Path::new(&report.data_dir);
+    let config = match load_config(config_path, true) {
+        Ok(config) => config,
+        Err(error) => return emit_error(json_output, error),
+    };
+    init_tracing(&config);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            return emit_error(
+                json_output,
+                SkeinError::unavailable(format!("cannot create async runtime: {error}")),
+            );
+        }
+    };
+    runtime.block_on(async move {
+        let server = match ServerRuntime::start(config, Some(config_path), Some(data_dir)).await {
+            Ok(server) => server,
+            Err(error) => return emit_error(json_output, error),
+        };
+        emit_quickstart_summary(json_output, report, args);
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        wait_for_signal().await;
+        tracing::info!("shutdown signal received; draining");
+        server.shutdown().await;
+        0
+    })
+}
+
+fn emit_quickstart_summary(json_output: bool, report: &QuickstartReport, args: &QuickstartArgs) {
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "ok": true, "result": report })).unwrap()
+        );
+        return;
+    }
+    let status = if report.initialized {
+        "initialized"
+    } else {
+        "reused existing configuration"
+    };
+    println!("Skein server ready ({status}).");
+    println!("  Data dir: {}", report.data_dir);
+    println!("  Config: {}", report.config_path);
+    println!("  Role: {}", server_role_label(report.role));
+    println!(
+        "  Coordination: {} (advertise {})",
+        report.coordination_listen, report.coordination_url
+    );
+    match (&report.relay_listen, &report.relay_url) {
+        (Some(listen), Some(url)) => println!("  Relay: {listen} (advertise {url})"),
+        _ => println!("  Relay: (none)"),
+    }
+    println!(
+        "  Admin (local only): {}",
+        report.admin_listen.as_deref().unwrap_or("(none)")
+    );
+    println!(
+        "  Health: {}",
+        report
+            .health_listen
+            .as_deref()
+            .map(|listen| format!("http://{listen}/readyz"))
+            .unwrap_or_else(|| "(disabled)".to_owned())
+    );
+    println!(
+        "  Metrics: {}",
+        report
+            .metrics_listen
+            .as_deref()
+            .map(|listen| format!("http://{listen}/metrics"))
+            .unwrap_or_else(|| "(disabled)".to_owned())
+    );
+    println!("  CA certificate: {}", report.ca_cert_file);
+    println!("  Certificate SHA-256: {}", report.server_cert_sha256);
+    println!(
+        "  Network: {} (DNS SANs: {}; IP SANs: {})",
+        report.network_id,
+        report.dns_names.join(", "),
+        report.ip_addresses.join(", ")
+    );
+    if let Some(pid) = report.pid {
+        println!("  Background PID: {pid}");
+    }
+    if let Some(log_file) = &report.log_file {
+        println!("  Log file: {log_file}");
+    }
+    if args.init_only {
+        println!(
+            "  Not started. Start later with: skein-server run --config \"{}\"",
+            report.config_path
+        );
+    } else if args.background {
+        match report.ready {
+            Some(true) => println!("  Running in the background (readiness confirmed)."),
+            Some(false) => println!(
+                "  Background process started, but readiness was not confirmed within 5s; check the log."
+            ),
+            None => println!("  Running in the background."),
+        }
+    } else {
+        println!("  Running in the foreground. Press Ctrl+C to stop (use --background to detach).");
+    }
+    println!("  Next steps:");
+    for (index, step) in report.next_steps.iter().enumerate() {
+        println!("    {}. {step}", index + 1);
+    }
+}
+
+fn server_role_label(role: ServerRole) -> &'static str {
+    match role {
+        ServerRole::SignalingOnly => "signaling_only",
+        ServerRole::SignalingAndRelay => "signaling_and_relay",
     }
 }
 
@@ -1309,4 +1553,73 @@ fn emit_error(json_output: bool, error: SkeinError) -> i32 {
         }
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quickstart_parses_with_zero_arguments() {
+        let args = Args::try_parse_from(["skein-server", "quickstart"]).unwrap();
+        assert!(!args.json);
+        let Command::Quickstart(quickstart) = args.command else {
+            panic!("expected quickstart command");
+        };
+        assert!(quickstart.data_dir.is_none());
+        assert!(quickstart.config_path.is_none());
+        assert!(quickstart.public_host.is_none());
+        assert!(quickstart.listen.is_none());
+        assert!(quickstart.relay_listen.is_none());
+        assert!(quickstart.port.is_none());
+        assert!(quickstart.relay_port.is_none());
+        assert!(quickstart.admin_listen.is_none());
+        assert!(quickstart.health_listen.is_none());
+        assert!(quickstart.metrics_listen.is_none());
+        assert_eq!(quickstart.region, "local");
+        assert_eq!(quickstart.network_name, "default");
+        assert_eq!(quickstart.cidr, "10.88.0.0/24");
+        assert_eq!(quickstart.mtu, 1380);
+        assert_eq!(quickstart.metric, 5300);
+        assert_eq!(quickstart.cert_ttl_s, 86_400);
+        assert_eq!(quickstart.relay_ticket_ttl_s, 60);
+        assert_eq!(quickstart.node_offline_timeout_s, 30);
+        assert!(!quickstart.force);
+        assert!(!quickstart.background);
+        assert!(!quickstart.init_only);
+    }
+
+    #[test]
+    fn install_alias_accepts_json_and_optional_overrides() {
+        let args = Args::try_parse_from([
+            "skein-server",
+            "--json",
+            "install",
+            "--data-dir",
+            "D:\\skein-test",
+            "--public-host",
+            "vpn.example.com",
+            "--port",
+            "9443",
+            "--background",
+        ])
+        .unwrap();
+        assert!(args.json);
+        let Command::Quickstart(quickstart) = args.command else {
+            panic!("expected quickstart command");
+        };
+        assert_eq!(quickstart.data_dir, Some(PathBuf::from("D:\\skein-test")));
+        assert_eq!(quickstart.public_host.as_deref(), Some("vpn.example.com"));
+        assert_eq!(quickstart.port, Some(9443));
+        assert!(quickstart.background);
+        assert!(!quickstart.init_only);
+    }
+
+    #[test]
+    fn quickstart_background_and_init_only_conflict() {
+        assert!(
+            Args::try_parse_from(["skein-server", "quickstart", "--background", "--init-only"])
+                .is_err()
+        );
+    }
 }
