@@ -159,10 +159,9 @@ fn alternate_local_server_name(server_name: &ServerName<'_>) -> Option<ServerNam
         _ => {
             let (prefix, target_suffix) = if let Some(prefix) = text.strip_suffix(".skein.local") {
                 (prefix, "vela.local")
-            } else if let Some(prefix) = text.strip_suffix(".vela.local") {
-                (prefix, "skein.local")
             } else {
-                return None;
+                let prefix = text.strip_suffix(".vela.local")?;
+                (prefix, "skein.local")
             };
             if prefix.is_empty() {
                 return None;
