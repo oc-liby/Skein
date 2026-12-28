@@ -1,18 +1,23 @@
 //! Windows Wintun virtual interface code path.
 //!
-//! `wintun.dll` is loaded dynamically so the workspace compiles without
-//! shipping a proprietary import library. Runtime verification requires a
-//! Windows host with the Wintun driver; see `docs/platform-compatibility.md`.
+//! `wintun.dll` is embedded at build time when staged via
+//! `scripts/fetch-wintun.ps1` (or `SKEIN_WINTUN_DLL`). On first TUN use the
+//! verified DLL bytes are extracted to `<data-dir>/runtime/wintun-<hash>.dll`
+//! and loaded from that absolute path, so a single `skein-agent.exe` works
+//! without a sidecar DLL. Debug builds without staged DLL fall back to a
+//! sibling/search-path DLL for development only.
 
 use std::ffi::c_void;
 use std::net::Ipv4Addr;
 use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use async_trait::async_trait;
 use ipnet::Ipv4Net;
+use sha2::{Digest, Sha256};
 use skein_types::{ErrorCode, SkeinError, SkeinResult, network::VirtualInterfaceState};
 use tokio::sync::mpsc;
 
@@ -23,6 +28,21 @@ const WAIT_OBJECT_0: u32 = 0;
 const WINTUN_SESSION_CAPACITY: u32 = 0x10_0000;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const POWERSHELL_UTF8_PREAMBLE: &str = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; ";
+
+mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/wintun_embedded.rs"));
+}
+
+fn embedded_wintun_bytes() -> Option<&'static [u8]> {
+    if !embedded::WINTUN_EMBEDDED {
+        return None;
+    }
+    let payload = embedded::WINTUN_BLOB.strip_prefix(super::WINTUN_EMBEDDED_MARKER)?;
+    if payload.len() < 64 || &payload[..2] != b"MZ" {
+        return None;
+    }
+    Some(payload)
+}
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -88,12 +108,13 @@ macro_rules! load_symbol {
     }};
 }
 
-fn load_wintun() -> SkeinResult<Arc<WintunApi>> {
-    let library_name: Vec<u16> = std::ffi::OsStr::new("wintun.dll")
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let module = unsafe { LoadLibraryW(library_name.as_ptr()) };
+fn load_wintun(runtime_dir: &Path) -> SkeinResult<Arc<WintunApi>> {
+    let module = if let Some(bytes) = embedded_wintun_bytes() {
+        let dll_path = release_wintun_dll(runtime_dir, bytes)?;
+        load_library_absolute(&dll_path)?
+    } else {
+        load_development_wintun()?
+    };
     if module.is_null() {
         return Err(SkeinError::unavailable(format!(
             "cannot load wintun.dll (GetLastError={})",
@@ -124,8 +145,100 @@ fn load_wintun() -> SkeinResult<Arc<WintunApi>> {
     }))
 }
 
+fn release_wintun_dll(runtime_dir: &Path, bytes: &[u8]) -> SkeinResult<PathBuf> {
+    if bytes.len() < 64 || &bytes[..2] != b"MZ" {
+        return Err(SkeinError::internal(
+            "embedded wintun.dll is not a valid Windows PE image",
+        ));
+    }
+    let base = std::path::absolute(runtime_dir).map_err(|error| {
+        SkeinError::unavailable(format!(
+            "cannot resolve Wintun runtime directory {}: {error}",
+            runtime_dir.display()
+        ))
+    })?;
+    let directory = base.join("runtime");
+    std::fs::create_dir_all(&directory).map_err(|error| {
+        SkeinError::unavailable(format!(
+            "cannot create Wintun runtime directory {}: {error}",
+            directory.display()
+        ))
+    })?;
+    let digest = Sha256::digest(bytes);
+    let short = hex::encode(&digest[..8]);
+    let target = directory.join(format!("wintun-{short}.dll"));
+    if std::fs::read(&target).ok().as_deref() != Some(bytes) {
+        let temp = directory.join(format!("wintun-{short}.dll.tmp-{}", std::process::id()));
+        std::fs::write(&temp, bytes).map_err(|error| {
+            SkeinError::unavailable(format!(
+                "cannot write embedded wintun.dll to {}: {error}",
+                temp.display()
+            ))
+        })?;
+        if let Err(error) = std::fs::rename(&temp, &target) {
+            let existing_matches = std::fs::read(&target).ok().as_deref() == Some(bytes);
+            let _ = std::fs::remove_file(&temp);
+            if !existing_matches {
+                return Err(SkeinError::unavailable(format!(
+                    "cannot install embedded wintun.dll at {}: {error}",
+                    target.display()
+                )));
+            }
+        }
+    }
+    Ok(target)
+}
+
+fn widen_library_path(path: &Path) -> SkeinResult<Vec<u16>> {
+    let absolute = std::path::absolute(path).map_err(|error| {
+        SkeinError::unavailable(format!(
+            "cannot resolve Wintun DLL path {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(absolute
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect())
+}
+
+fn load_library_absolute(path: &Path) -> SkeinResult<Handle> {
+    let wide = widen_library_path(path)?;
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        return Err(SkeinError::unavailable(format!(
+            "cannot load wintun.dll from {} (GetLastError={})",
+            path.display(),
+            unsafe { GetLastError() }
+        )));
+    }
+    Ok(module)
+}
+
+fn load_development_wintun() -> SkeinResult<Handle> {
+    if let Ok(current) = std::env::current_exe()
+        && let Some(sibling) = current.parent().map(|parent| parent.join("wintun.dll"))
+        && sibling.is_file()
+    {
+        return load_library_absolute(&sibling);
+    }
+    let library_name: Vec<u16> = std::ffi::OsStr::new("wintun.dll")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let module = unsafe { LoadLibraryW(library_name.as_ptr()) };
+    if module.is_null() {
+        return Err(SkeinError::unavailable(format!(
+            "this build does not embed wintun.dll and no wintun.dll was loadable (GetLastError={}); rebuild with wintun.dll staged via scripts/fetch-wintun.ps1 or SKEIN_WINTUN_DLL",
+            unsafe { GetLastError() }
+        )));
+    }
+    Ok(module)
+}
+
 pub async fn create(options: VirtualInterfaceOptions) -> SkeinResult<Arc<dyn VirtualInterface>> {
-    let api = load_wintun()?;
+    let api = load_wintun(&options.runtime_dir)?;
     ensure_no_conflicting_route(&options.interface_name, &options.cidr).await?;
     // Store native handles as integers so they do not make the async state
     // machine non-Send across the PowerShell route/interface await points.
@@ -473,7 +586,65 @@ mod tests {
             cidr: "10.233.0.0/24".parse().expect("test cidr"),
             mtu: 1380,
             metric: 5300,
+            runtime_dir: std::env::temp_dir().join("skein-wintun-test"),
         }
+    }
+
+    fn test_pe_bytes() -> Vec<u8> {
+        let mut bytes = vec![0_u8; 512];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+        bytes
+    }
+
+    #[test]
+    fn embedded_wintun_releases_to_data_runtime_dir_without_exe_sidecar() {
+        let directory = tempfile::tempdir().unwrap();
+        let bytes = test_pe_bytes();
+        let first = release_wintun_dll(directory.path(), &bytes).unwrap();
+        assert!(first.is_absolute());
+        let expected_dir = std::path::absolute(directory.path())
+            .unwrap()
+            .join("runtime");
+        assert_eq!(first.parent(), Some(expected_dir.as_path()));
+        assert_eq!(std::fs::read(&first).unwrap(), bytes);
+        let second = release_wintun_dll(directory.path(), &bytes).unwrap();
+        assert_eq!(second, first, "same embedded DLL must reuse its path");
+    }
+
+    #[test]
+    fn embedded_wintun_load_path_is_absolute_and_null_terminated() {
+        let directory = tempfile::tempdir().unwrap();
+        let dll_path = release_wintun_dll(directory.path(), &test_pe_bytes()).unwrap();
+        let wide = widen_library_path(&dll_path).unwrap();
+        assert_eq!(wide.last().copied(), Some(0));
+        let decoded = String::from_utf16(&wide[..wide.len() - 1]).unwrap();
+        let decoded_path = PathBuf::from(decoded);
+        assert!(decoded_path.is_absolute());
+        assert_eq!(decoded_path, std::path::absolute(&dll_path).unwrap());
+    }
+
+    #[test]
+    fn missing_embedded_wintun_bytes_fail_explicitly() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = release_wintun_dll(directory.path(), &[]).unwrap_err();
+        assert!(error.message.contains("wintun"));
+    }
+
+    #[test]
+    fn staged_embedded_wintun_blob_is_extracted_from_the_binary() {
+        let Some(bytes) = embedded_wintun_bytes() else {
+            return;
+        };
+        assert!(bytes.len() > 100_000, "unexpected embedded Wintun size");
+        assert_eq!(&bytes[..2], b"MZ");
+        let directory = tempfile::tempdir().unwrap();
+        let released = release_wintun_dll(directory.path(), bytes).unwrap();
+        assert_eq!(std::fs::read(&released).unwrap(), bytes);
+        let mut blob = crate::tun::WINTUN_EMBEDDED_MARKER.to_vec();
+        blob.extend_from_slice(bytes);
+        assert!(crate::tun::binary_contains_embedded_wintun(&blob));
     }
 
     #[test]

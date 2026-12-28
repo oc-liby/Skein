@@ -1135,6 +1135,7 @@ pub async fn start_node(config: NodeRuntimeConfig) -> SkeinResult<RunningNode> {
             cidr,
             mtu: material.enrolled.network.mtu,
             metric: material.enrolled.network.interface_metric,
+            runtime_dir: config.data_dir.clone(),
         })
         .await?;
         if has_enabled_proxies {

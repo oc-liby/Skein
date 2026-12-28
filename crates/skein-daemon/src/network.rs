@@ -596,6 +596,12 @@ impl NetworkManager {
         }
         let source_binary_path =
             crate::deploy::locate_agent_binary(params.agent_binary_path.as_deref())?;
+        if platform == "windows" && !crate::deploy::binary_embeds_wintun(&source_binary_path)? {
+            return Err(SkeinError::validation(format!(
+                "skein-agent binary {} does not embed wintun.dll; Windows single-file export requires a self-contained build (run scripts/fetch-wintun.ps1 or set SKEIN_WINTUN_DLL before building skein-agent)",
+                source_binary_path.display()
+            )));
+        }
         let resolved_ca_file = params
             .ca_file
             .as_deref()
@@ -754,7 +760,7 @@ impl NetworkManager {
                 "Stop the background Agent with `{}` (or `skein-agent stop` with the default data directory).",
                 plan.stop_command_hint
             ),
-            "Remote SSH one-click deployment supports Linux/macOS targets; Windows targets should copy this single executable and run the start command."
+            "Remote SSH one-click deployment supports only a Linux Agent from a Linux host onto a Linux target; Windows/macOS targets should copy this single executable and run the start command."
                 .to_owned(),
         ];
         Ok(NodeAgentExportResult {

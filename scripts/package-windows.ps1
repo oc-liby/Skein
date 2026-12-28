@@ -35,34 +35,14 @@ if ([string]::IsNullOrWhiteSpace($env:VCTOOLS_REDIST_DIR)) {
     }
 }
 
-if (-not $SkipBuild) {
-    $Frontend = Join-Path $RootDir "crates\skein-gui\frontend"
-    if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
-        npm ci --prefix $Frontend
-        if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
-    }
-    npm run build --prefix $Frontend
-    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-    cargo build --release --locked -p skein-gui -p skein-daemon -p skein-cli -p skein-agent -p skein-server
-    if ($LASTEXITCODE -ne 0) { throw "cargo release build failed" }
-}
-
-$Target = ((& rustc -vV) | Where-Object { $_ -like "host:*" } | Select-Object -First 1).Substring(5).Trim()
-if ([string]::IsNullOrWhiteSpace($Target)) { throw "cannot determine Rust host target triple" }
-
-$BinariesDir = Join-Path $RootDir "crates\skein-gui\binaries"
-New-Item -ItemType Directory -Force -Path $BinariesDir | Out-Null
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-daemon.exe") `
-    -Destination (Join-Path $BinariesDir "skein-daemon-$Target.exe")
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein.exe") `
-    -Destination (Join-Path $BinariesDir "skein-$Target.exe")
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-agent.exe") `
-    -Destination (Join-Path $BinariesDir "skein-agent-$Target.exe")
-
+$ResourceDir = Join-Path $RootDir "crates\skein-gui\tauri-resources"
 $WintunStaged = $false
 $WintunLicenseStaged = $false
-if (-not $SkipWintun) {
-    $ResourceDir = Join-Path $RootDir "crates\skein-gui\tauri-resources"
+if ($SkipWintun) {
+    if (-not $SkipBuild) {
+        throw "Windows release builds now embed wintun.dll in skein-agent.exe; remove -SkipWintun or stage wintun.dll with scripts\fetch-wintun.ps1"
+    }
+} else {
     if (-not [string]::IsNullOrWhiteSpace($WintunDll)) {
         if (-not (Test-Path -LiteralPath $WintunDll)) {
             throw "WintunDll not found: $WintunDll"
@@ -79,7 +59,44 @@ if (-not $SkipWintun) {
     }
     $WintunStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun.dll")
     $WintunLicenseStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun-LICENSE.txt")
+    if (-not $WintunStaged) {
+        throw "wintun.dll staging failed; Windows release cannot build a self-contained skein-agent.exe"
+    }
+    $env:SKEIN_WINTUN_DLL = Join-Path $ResourceDir "wintun.dll"
 }
+
+if (-not $SkipBuild) {
+    $Frontend = Join-Path $RootDir "crates\skein-gui\frontend"
+    if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
+        npm ci --prefix $Frontend
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+    }
+    npm run build --prefix $Frontend
+    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+    cargo build --release --locked -p skein-gui -p skein-daemon -p skein-cli -p skein-agent -p skein-server
+    if ($LASTEXITCODE -ne 0) { throw "cargo release build failed" }
+}
+
+$ReleaseAgentPath = Join-Path $RootDir "target\release\skein-agent.exe"
+if (-not (Test-Path -LiteralPath $ReleaseAgentPath -PathType Leaf)) {
+    throw "target\release\skein-agent.exe is missing; build release binaries or remove -SkipBuild"
+}
+$agentBytes = [System.IO.File]::ReadAllBytes($ReleaseAgentPath)
+if (-not [System.Text.Encoding]::ASCII.GetString($agentBytes).Contains("SKEIN-WINTUN-EMBEDDED-V1")) {
+    throw "target\release\skein-agent.exe does not contain embedded wintun.dll; refusing to package a non-self-contained Agent"
+}
+
+$Target = ((& rustc -vV) | Where-Object { $_ -like "host:*" } | Select-Object -First 1).Substring(5).Trim()
+if ([string]::IsNullOrWhiteSpace($Target)) { throw "cannot determine Rust host target triple" }
+
+$BinariesDir = Join-Path $RootDir "crates\skein-gui\binaries"
+New-Item -ItemType Directory -Force -Path $BinariesDir | Out-Null
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-daemon.exe") `
+    -Destination (Join-Path $BinariesDir "skein-daemon-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein.exe") `
+    -Destination (Join-Path $BinariesDir "skein-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-agent.exe") `
+    -Destination (Join-Path $BinariesDir "skein-agent-$Target.exe")
 
 $OverridePath = Join-Path $RootDir "target\tauri.windows.override.json"
 $Override = @{

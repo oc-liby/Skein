@@ -74,6 +74,13 @@ fn export_args<'a>(
     ]
 }
 
+fn fake_agent_binary() -> Vec<u8> {
+    let mut bytes = b"SKEIN-WINTUN-EMBEDDED-V1\n".to_vec();
+    bytes.extend_from_slice(b"MZ");
+    bytes.extend_from_slice(b"fake-single-binary-payload");
+    bytes
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn network_test_and_single_binary_agent_export_contract() {
     let root = TempDir::new().unwrap();
@@ -205,7 +212,7 @@ async fn network_test_and_single_binary_agent_export_contract() {
     );
 
     let fake_binary: PathBuf = root.path().join("fixture-agent");
-    std::fs::write(&fake_binary, b"fake-single-binary-payload").unwrap();
+    std::fs::write(&fake_binary, fake_agent_binary()).unwrap();
     let export_dir = root.path().join("exports");
     let export_dir_text = export_dir.display().to_string();
     let fake_binary_text = fake_binary.display().to_string();
@@ -245,10 +252,7 @@ async fn network_test_and_single_binary_agent_export_contract() {
     assert_eq!(result["network_id"], network_id);
     let binary_path = PathBuf::from(result["binary_path"].as_str().unwrap());
     assert!(binary_path.is_file());
-    assert_eq!(
-        std::fs::read(&binary_path).unwrap(),
-        b"fake-single-binary-payload"
-    );
+    assert_eq!(std::fs::read(&binary_path).unwrap(), fake_agent_binary());
     assert_eq!(result["binary_sha256"].as_str().unwrap().len(), 64);
     assert!(
         result["default_data_dir"]
@@ -288,6 +292,37 @@ async fn network_test_and_single_binary_agent_export_contract() {
         !result["notes"].to_string().contains(token),
         "notes must never echo the token"
     );
+
+    #[cfg(windows)]
+    {
+        let bad_binary = root.path().join("fixture-agent-without-wintun.exe");
+        std::fs::write(&bad_binary, b"MZfake-agent-without-embedded-wintun").unwrap();
+        let bad_export_dir = root.path().join("exports-without-wintun");
+        let mut bad_args = vec!["--json"];
+        bad_args.extend(export_args(
+            &network_id,
+            &coord_url,
+            &ca_file,
+            bad_binary.to_str().unwrap(),
+            bad_export_dir.to_str().unwrap(),
+            token,
+        ));
+        let rejected = run_cli(&daemon_dir, &bad_args, None).await;
+        assert_eq!(rejected.code, Some(2));
+        let error = &rejected.json.as_ref().unwrap()["error"];
+        assert_eq!(error["code"], "validation_failed");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("does not embed wintun.dll"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !bad_export_dir.exists(),
+            "rejected Windows export must not write files"
+        );
+    }
 
     let mut retry_args = vec!["--json", "--idempotency-key", "retry-export"];
     retry_args.extend(export_args(

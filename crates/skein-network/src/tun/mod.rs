@@ -5,6 +5,7 @@
 //! uses utun. No implementation ever installs a default route.
 
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -24,6 +25,17 @@ pub const DEFAULT_INTERFACE_NAME: &str = "skein0";
 pub const DEFAULT_MTU: u16 = 1380;
 pub const DEFAULT_INTERFACE_METRIC: u32 = 5300;
 pub const MAX_INTERFACE_NAME_LEN: usize = 15;
+/// Marker written immediately before the embedded `wintun.dll` bytes. The
+/// daemon checks the exported Agent binary for this marker before allowing a
+/// Windows single-file export.
+pub const WINTUN_EMBEDDED_MARKER: &[u8] = b"SKEIN-WINTUN-EMBEDDED-V1\n";
+
+pub fn binary_contains_embedded_wintun(bytes: &[u8]) -> bool {
+    let marker_len = WINTUN_EMBEDDED_MARKER.len();
+    bytes.windows(marker_len + 2).any(|window| {
+        window.starts_with(WINTUN_EMBEDDED_MARKER) && &window[marker_len..marker_len + 2] == b"MZ"
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct VirtualInterfaceOptions {
@@ -32,6 +44,9 @@ pub struct VirtualInterfaceOptions {
     pub cidr: Ipv4Net,
     pub mtu: u16,
     pub metric: u32,
+    /// Per-node data directory used for runtime-extracted platform assets
+    /// (currently the embedded Wintun DLL on Windows).
+    pub runtime_dir: PathBuf,
 }
 
 impl VirtualInterfaceOptions {
@@ -116,5 +131,22 @@ pub fn tun_available() -> bool {
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_embedded_wintun_marker_blob() {
+        let mut blob = WINTUN_EMBEDDED_MARKER.to_vec();
+        blob.extend_from_slice(b"MZ");
+        blob.extend_from_slice(&[0_u8; 128]);
+        assert!(binary_contains_embedded_wintun(&blob));
+        assert!(!binary_contains_embedded_wintun(b"plain-agent-binary"));
+        let mut wrong = WINTUN_EMBEDDED_MARKER.to_vec();
+        wrong.extend_from_slice(b"XX");
+        assert!(!binary_contains_embedded_wintun(&wrong));
     }
 }
