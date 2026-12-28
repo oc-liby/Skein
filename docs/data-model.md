@@ -37,6 +37,7 @@ CREATE TABLE schema_migrations (
   2. 对未应用迁移：在事务中执行 SQL、写入 `schema_migrations`、更新 `PRAGMA user_version`、提交。
   3. 校验最终版本等于编译期 `CURRENT_SCHEMA_VERSION`。
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
+- 迁移 SQL 保持原文以兼容旧库：产品由 Vela 更名为 Skein 时，已发布迁移保留 `f5c12dc` 的原始字节（含 `-- Vela schema vN` 注释）与 LF 行尾，不随产品名调整；校验同时兼容旧 Windows 构建的 CRLF 行尾校验和，但历史迁移文件本身不得修改。
 
 ## 3. 当前 schema（v10）
 
