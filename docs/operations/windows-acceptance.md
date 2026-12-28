@@ -190,6 +190,13 @@ Set-Location <仓库根目录>
 - `TerminalView` 浅色调色板抽为 `utils/terminalTheme.ts` 并调整为白底深字+协调强调色；深色终端配色不变；
 - 自动化：Vitest 新增终端调色板 2 项与主题 token 对比度 2 项测试（浅色侧边栏亮度/对比度、浅色强调色/次级文字 ≥ 4.5:1、双主题 token 完整性），前端合计 **11 个文件 / 32 项测试**通过，`typecheck` 与 `build` 通过；Windows 原生 GUI 浅色窗口视觉截图未单独验收。
 
+### GUI 交互与浅色主题重做（2026-12-28，未实机复验）
+
+- Windows 下 `vela-gui` 调用的 `reg.exe`/`sc.exe` 统一经隐藏控制台 helper 设置 `CREATE_NO_WINDOW`，覆盖服务探测、启动服务、自启查询/写入/删除；更新安装器启动保留安装器自身窗口；daemon 直接拉起仍使用独立后台进程标志；
+- `window_state.rs` 在最小化时跳过几何捕获，保留最小化前尺寸/位置；`apply()` 校验保存位置在任一显示器工作区内有足够可见区域，否则调用居中回退；`show_main_window()` 顺序改为 `unminimize()` → `show()` → `set_focus()`；
+- 浅色主题重做为浅灰蓝画布（`#f4f6fa`）、白色圆角卡片与轻阴影、蓝色主强调（`#3f5fe0`）、深灰正文（`#1f2329`）/柔和次级灰（`#646a73`）、浅色 pill 徽标与浅色终端（`#f9fbff`），深色主题不变；
+- 本轮自动化校验：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（207 项可运行测试通过；Linux 专属测试在 Windows 为空）与前端 `npm test`（16 个文件 / 55 项）、`npm run typecheck`、`npm run build` 全部通过；**未运行** `scripts\package-windows.ps1` / `scripts\verify-windows-admin.ps1`，也**未在打包后的 Windows GUI 上实机复验**托盘/任务栏点击、闪窗与浅色视觉；第 15 节 28 PASS / 0 FAIL 结论保持不变，不由此轮替代。
+
 ## 14. 后续功能增补（2026-12-26）
 
 本分支补齐远端 SFTP 目录浏览与目标节点侧 `127.0.0.1` 服务代理；管理员三项验证状态在 2026-12-27 后续更新，见第 15 节：

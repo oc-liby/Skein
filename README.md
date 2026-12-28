@@ -36,9 +36,9 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - 桌面 GUI（阶段四）：Tauri 2 + Vite 8 + React 19 + TypeScript + xterm.js，全部本地打包、不依赖 CDN；构建产物由 `frontendDist`（`crates/vela-gui/frontend/dist`）加载
 - GUI 本地桥接：共享长连接 RPC（只读方法可安全重连重试，写操作仅在带幂等键时重试）、独立事件长连接（订阅 + 游标 `event.replay` 补齐 + 缺口 resync 通知 + 退避重连）、统一错误模型与 daemon 离线提示
 - GUI 页面：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板链、SOCKS5/HTTP 代理、主机密钥/算法/重连、连通性测试、导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（输出订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 远端目录浏览器与上传/下载（进入目录/上级/面包屑/路径/刷新/选文件下载/上传到当前目录、加载/空/错误态、演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；虚拟局域网（网卡/路由/服务器角色/节点/对端路径与指标/中继配额/路径事件、连接与自动/仅中继切换、注册令牌/安装命令/从 SSH 部署、目标侧 127.0.0.1 服务代理白名单）；P2P 端口转发（服务/转发 CRUD、启停、目标绑定 `virtual_ip`/`loopback_proxy`、状态/路径/连接数/流量/事件）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断
-- GUI 体验：中/英切换、浅色/深色/跟随系统、单实例激活（二次启动显示已有窗口）、关闭到托盘、托盘状态与菜单（状态、显示窗口、启动守护进程、重新连接、开机自启、重置窗口位置、退出）、窗口尺寸/位置/最大化持久化
-- 桌面生命周期（M6）：GUI 检测 daemon/系统服务/可执行文件，离线时提供“启动守护进程”并自动重连；开机自启开关（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）默认以 `--minimized` 进入托盘；提供 systemd user/system、launchd、WinSW 模板与 `install-daemon.sh`/`.ps1`
-- 前端测试：Vitest + Testing Library 共 **16 个文件 / 53 项**，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、SFTP 目录导航、目标侧代理规格解析、浅色终端调色板与主题 token 对比度；Rust 可运行测试在 Windows 全 workspace 运行全绿（当前 201 项，`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空），并在 WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns M4 loopback 代理集成测试
+- GUI 体验：中/英切换、浅色/深色/跟随系统（浅色为浅灰蓝画布、白色圆角卡片、蓝色主强调与浅色终端）、单实例激活（二次启动显示已有窗口）、关闭到托盘、托盘状态与菜单（状态、显示窗口、启动守护进程、重新连接、开机自启、重置窗口位置、退出）、窗口尺寸/位置/最大化持久化（最小化不覆盖几何，屏外位置回退居中，托盘/单实例激活会还原并聚焦窗口）
+- 桌面生命周期（M6）：GUI 检测 daemon/系统服务/可执行文件，离线时提供“启动守护进程”并自动重连；开机自启开关（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）默认以 `--minimized` 进入托盘；提供 systemd user/system、launchd、WinSW 模板与 `install-daemon.sh`/`.ps1`；Windows 下 GUI 调用 `reg.exe`/`sc.exe` 探测与自启时使用 `CREATE_NO_WINDOW`，不弹出控制台窗口
+- 前端测试：Vitest + Testing Library 共 **16 个文件 / 55 项**，覆盖格式化、主机表单/PATCH/校验、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、SFTP 目录导航、目标侧代理规格解析、浅色终端调色板与主题 token 对比度；Rust 可运行测试在 Windows 全 workspace 运行全绿（当前 207 项，`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空），并在 WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns M4 loopback 代理集成测试
 - 无头 GUI 冒烟（Linux Xvfb + D-Bus）：真实启动 daemon 与 GUI，验证 IPC 连接、CLI 写入后 GUI 实时同步、主机 CRUD 与连通性测试、凭据单向写入且数据库/保险库无明文、真实 `sshd` 终端交互与 resize、SFTP 512 KiB 上传及 SHA-256 校验、事件/审计展示、主题与语言切换、单实例与窗口状态保持
 - **M3 节点身份与准入**：Ed25519 节点密钥、CSR + PoP、Node CA 与 Admin CA 分离、证书签发/续期/吊销；一次性短期注册令牌（SHA-256 哈希存储、原子消费、恒定时间比较、统一错误）；自建服务器由 `vela-server init` 生成 CA/证书/票据密钥
 - **M3 协调服务器**：`vela-server` 的 `signaling_only` / `signaling_and_relay` 角色；QUIC 优先 + TLS/TCP 回退；注册后强制 mTLS；地址交换、`cone|unknown` 启发式 NAT 标注、能力/版本 `[1,1]` 协商、短期 Ed25519 中继票据、离线检测、吊销通知、独立 Admin CA 管理面
@@ -77,7 +77,7 @@ Vela 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，�
 - 本机 `cargo audit` 结果：CI 已配置；本机受 crates.io 镜像 502/504 与 GitHub 下载超时限制未完成（见 `docs/operations/benchmarks.md`）
 - 真实 Wi-Fi/蜂窝/多物理网卡切换、公网对称 NAT 与真实 Redis/etcd 实例尚未实机验证（对应代码/假服务/回环测试已通过）
 - Windows 管理员项已于 2026-12-27 实测通过（Wintun 单机网卡/IP/路由/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载，28 PASS / 0 FAIL / 0 SKIP，见 `docs/operations/windows-acceptance.md` 第 15 节）；仍未验证：Windows 真实 Wintun 跨机转发/跨机 loopback 代理、WebView2 引导安装、Authenticode 签名、远程 Windows SSH 部署（安装命令模板支持 Windows）与 macOS 原生桌面/安装/utun/签名公证
-- Windows 10 原生（非管理员 + 2026-12-27 管理员）已实测：构建/测试（当前基线 201 项可运行 Rust + 16 文件 / 53 项前端）、SFTP 目录列表契约/前端目录浏览、目标侧 127.0.0.1 代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`、MSI `perMachine`、WinSW 服务、Wintun 单机网卡/IP/路由/清理；WSL Kali Linux（root）已补充实测真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；仍未实测：Windows 真实 Wintun 跨机转发、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
+- Windows 10 原生（非管理员 + 2026-12-27 管理员）已实测：构建/测试（2026-12-27 打包基线 201 项可运行 Rust + 16 文件 / 53 项前端；2026-12-28 修复后自动化基线 207 项 + 16 文件 / 55 项，尚未重新打包实机复验）、SFTP 目录列表契约/前端目录浏览、目标侧 127.0.0.1 代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/单实例/自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun`、MSI `perMachine`、WinSW 服务、Wintun 单机网卡/IP/路由/清理；WSL Kali Linux（root）已补充实测真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；仍未实测：Windows 真实 Wintun 跨机转发、WebView2 引导安装、Authenticode 签名与 macOS 原生桌面/安装/utun/签名公证
 - 本机 Linux 只实际构建并验证了 deb/tar.gz；RPM/AppImage 的配置与 CI 入口已提供，但本机无 `rpmbuild`/`appimagetool`，未实际产出
 - 自动更新仅交付方案、签署清单与本地验证器；默认关闭、没有官方更新源，自动下载/安装 UI 未启用
 - 进程崩溃后的会话恢复只重建 SSH/PTY 连接，不恢复远端 shell 进程与历史输出；本机 PTY 会话不写检查点、不跨 daemon 重启恢复
@@ -170,7 +170,7 @@ $VELA diagnose --json
 VELA_DATA_DIR=/tmp/vela-demo ./target/debug/vela-gui
 ```
 
-GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例而不是打开第二个窗口。会话页支持 SSH 主机与本机终端切换（本机 shell 由 daemon 运行账户执行并显示权限提示）；浅色主题使用完整浅色侧边栏/表面/状态色/终端调色板，深色与跟随系统保持不变。文件页支持远端 SFTP 目录浏览、选文件下载与上传到当前目录；导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
+GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；关闭窗口默认隐藏到托盘，托盘菜单可显示窗口、查看连接状态、启动守护进程、立即重连 daemon、切换开机自启、重置窗口位置或退出；再次启动 GUI 会激活已有实例并还原、聚焦已有窗口而不是打开第二个窗口。最小化事件不会覆盖已保存的窗口几何；启动时若保存的位置不在任一显示器工作区内则回退居中。会话页支持 SSH 主机与本机终端切换（本机 shell 由 daemon 运行账户执行并显示权限提示）；浅色主题采用浅灰蓝画布（`#f4f6fa`）、白色圆角卡片、蓝色主强调（`#3f5fe0`）、深灰正文与柔和次级灰、浅色 pill 徽标和浅色终端，深色与跟随系统保持不变。文件页支持远端 SFTP 目录浏览、选文件下载与上传到当前目录；导出 JSON/NDJSON 由 Tauri 后端写入系统下载目录（不可用时回退到应用数据目录）、自动避免覆盖同名文件，并在提示中返回实际落盘路径。
 
 桌面生命周期、系统服务与打包说明见 `docs/installation.md`、`docs/release-process.md`；CLI/AI 用法见 `docs/cli-ai-guide.md`；崩溃恢复与验收记录见 `docs/operations/m6-acceptance.md`。
 
