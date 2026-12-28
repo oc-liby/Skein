@@ -325,12 +325,14 @@ selected_protocol_version_be16
 | `network.connect` | `NetworkConnectParams`（含可选 `service_proxies` 白名单） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含 `requires_enrollment` 与 `service_proxies`） | 异步连接本地内嵌节点；校验 URL/令牌/CA/代理白名单；启用代理时要求 TUN；白名单持久化到 `network_configs`（v9）并随 `auto_connect` 恢复；支持 `--service-proxy`/`--relay-only`/`--no-tun`/`--auto-connect` |
 | `network.disconnect` | `{}` | `NetworkStatus` | 不支持 | 支持（返回当前快照 + `dry_run`） | 停止节点、清理虚拟网卡/路由并清除 `auto_connect` |
 | `network.set_direct_mode` | `NetworkDirectModeParams { mode: "auto"\|"relay_only" }` | `NetworkStatus` | 支持 | 支持（返回当前快照 + `dry_run`/`requested_direct_mode`） | 切换并持久化本地 peer 路径策略；`relay_only` 关闭直连并强制中继，`auto` 允许探测/升级直连 |
+| `network.test` | `NetworkTestParams`（`coordination_url`、可选 `relay_url`/failover/`ca_file`/`ca_cert_pem`/`network_id`/`timeout_ms` 1000–30000） | `NetworkTestResult` | 不支持 | 支持（仅校验 URL/CA/超时，不访问网络） | 匿名连接协调服务器调用 `server.info`，验证可达性、协议兼容并返回 `network_id`/`network_name`/角色/版本/延迟；支持主备端点轮询，`network_id` 不匹配返回 `validation_failed`；中继地址仅校验语法 |
 | `network.node.list` | `NodeListQuery` | `NetworkNodeList` | 不支持 | 忽略 | 本地节点与已知对端（离线时返回持久化快照） |
 | `network.token.create` | `NetworkTokenCreateParams` | `NetworkTokenCreateResult` | 不支持 | 支持（预览不含 token） | 经 Admin mTLS 端点创建一次性短期令牌；禁止出现在 `batch`；响应含 token，不落库/审计/日志 |
 | `network.vip.list` | `{}` | `VirtualIpList` | 不支持 | 忽略 | 当前网络已知节点及其虚拟 IP |
 | `node.enroll` | `NodeEnrollParams` | `NodeEnrollResult` | 不支持 | 支持 | 本机一次性入网（不启动数据面）；写入 `network/` 材料（0600） |
-| `node.deploy` | `NodeDeployParams`（含可选 `service_proxies` 白名单） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含二进制大小与 SHA-256） | 通过已知 SSH 主机 SFTP 部署并启动 Agent；异步、可取消、审计无令牌；`service_proxies` 写入目标 Agent 显式 `127.0.0.1` 代理白名单 |
+| `node.deploy` | `NodeDeployParams`（可选 `ca_cert_pem` 或 `ca_file`、`single_binary`、`service_proxies` 等） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含二进制大小、SHA-256 与 `single_binary`） | 通过已知 SSH 主机 SFTP 部署并启动 Agent；默认上传二进制/配置/CA/令牌文件，`single_binary=true` 时只上传二进制并通过 SSH stdin 传令牌、执行 `run --token-stdin ... --background`；异步、可取消、审计无令牌 |
 | `node.install_command` | `NodeInstallCommandParams`（含可选 `service_proxies`） | `NodeInstallCommandResult` | 不支持 | 支持 | 生成正规 Agent 安装命令/服务单元/卸载命令（Linux/macOS/Windows 模板）；白名单写入生成配置 |
+| `node.agent.export` | `NodeAgentExportParams`（令牌、端点、可选 CA/`agent_binary_path`/`output_dir`/`service_proxies`） | `NodeAgentExportResult` | 不支持 | 支持（预览含目标路径/大小/SHA-256，不含令牌与命令） | 导出单个 `skein-agent`/`skein-agent.exe` 到指定绝对目录或默认下载目录并返回含一次性令牌的 `start_command`；不生成 zip/config/script；响应含令牌，**不接受幂等键、禁止进入 batch**，不写 DB/审计/日志/事件；单文件后台运行与日志/停止提示随结果返回 |
 | `node.revoke` | `NodeRevokeParams` | `NodeRevokeResult` | 支持 | 支持 | 经 Admin mTLS 吊销节点；吊销后拒绝续期/新连接并通知在线节点 |
 | `service.list` | `{}` | `ServiceList` | 不支持 | 忽略 | 列出服务定义（按名称、ID 排序） |
 | `service.get` | `ServiceIdParams { id }` | `ServiceSpec` | 不支持 | 忽略 | 不存在返回 `not_found` |
@@ -377,7 +379,7 @@ selected_protocol_version_be16
 - 单个 IPC 帧上限 16 MiB；单请求 JSON 解析失败或超限会返回错误并关闭连接（帧边界已不可信）。
 - 大输出/大文件不突破单帧限制：`exec` 捕获的 stdout+stderr 合计上限最大 2 MiB；`session.read` 单次最多 1 MiB；`session.output` 事件按 16 KiB 原始块合并限流；`session.send` 编码后输入上限 1 MiB；SFTP 按 4 KiB–4 MiB 分块流式读写，不把文件内容放入单个 IPC 帧。
 - `event.replay` 每页最多 5000 条；`audit.list/export` 每页最多 5000 条；`batch.execute` 最多 100 项；每连接最多 32 个在途请求，满额时排队等待最多 10 秒后返回 `rate_limited`（不关闭连接）。
-- `network.connect`、`node.deploy` 以 operation 形式运行，不占用长请求；`network.token.create`、`credential.import`、`event.subscribe/unsubscribe` 与嵌套 `batch.execute` 被 `batch.execute` 拒绝（前者携带秘密，后两者为连接级或嵌套方法）。
+- `network.connect`、`node.deploy` 以 operation 形式运行，不占用长请求；`network.token.create`、`node.agent.export`、`credential.import`、`event.subscribe/unsubscribe` 与嵌套 `batch.execute` 被 `batch.execute` 拒绝（前者携带秘密，后两者为连接级或嵌套方法）。`node.agent.export` 与 `network.token.create` 同理不接受 `idempotency_key`，避免把含令牌结果写入幂等缓存。
 - 本地转发监听仅在 daemon 进程内持有；单条转发并发上限 1–4096（UDP 为客户端会话数），空闲超时 1 秒–24 小时，建连超时 10 秒；daemon 退出/端口释放由内核回收套接字。转发数据面不承载 IPC 帧，不受 16 MiB JSON 限制。
 - 普通请求服务端硬超时 150 秒；`operation.wait` 按等待超时 + 10 秒宽限；出站响应/事件队列上限 256，满时背压等待。
 - 客户端发送 `Goodbye` 或关闭连接后，服务端中止该连接的在途请求任务并清理事件订阅。
@@ -392,7 +394,7 @@ selected_protocol_version_be16
 - `host.import` 的导出行同样使用 `deny_unknown_fields`；包含 `password`/`private_key` 等未知字段的导入文档直接拒绝。代理 URL 中不得带明文密码（`user:pass@`），只允许用户名 + `proxy_credential_ref`。
 - `settings.set` 拒绝任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）；敏感设置（如 `proxy.default_credential_ref`）只能存储 `credential_ref` 或 `null`。`settings.updated` 事件与审计只含该引用，不含秘密。
 - `credential.import` 与迁移包口令是仅有的秘密/口令单向入口：秘密仅在请求内单向传给 daemon 保险库，响应只含元数据或密文包；不得记录、回显、写入审计详情或事件。`batch.execute` 明确拒绝 `credential.import`、`credential.export`、`credential.import_bundle`。
-- 网络注册令牌与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
+- 网络注册令牌与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`node.agent.export` 仅在一次性响应的 `start_command` 中携带令牌，不落库/审计/日志/事件、不缓存幂等结果且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文，`node.deploy --single-binary` 通过 SSH stdin 传令牌而非远端命令行或文件；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
 - 终端输入（`session.send`）与输出（`session.read`/`session.output`）不进入审计详情；`session.output` 为 ephemeral 事件，不持久化到 SQLite。运维日志只记录 session_id、字节数、offset、seq 与错误码。
 - `audit.list`/`audit.export` 返回的 `details` 在存储层递归脱敏（敏感字段、PEM、URI 密码、`key=value` 敏感片段），且 `skein diagnose` 与内存日志同样经过脱敏；`sftp.progress` 与 `operation.*` 不包含文件内容或凭据。
 - 本地 IPC 仅用于本机同用户进程；远程管理能力只能通过节点/服务器协议或 SSH 连接提供。

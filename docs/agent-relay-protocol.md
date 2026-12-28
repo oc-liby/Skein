@@ -78,6 +78,8 @@
 2. 节点生成 Ed25519 密钥对与 CSR，使用 TLS 1.3 建连协调服务器（注册阶段不要求客户端证书），发送 `node.register`：`enrollment_token`、`network_id`、`node_name`、`node_id`、Ed25519 公钥（base64url）、CSR PEM、PoP 签名（`POP_CONTEXT || token_hash || network_id || node_name`）、能力集与协议版本范围。
 3. 协调服务器在单一事务中校验并消费令牌（过期、吊销、使用次数、网络/租户匹配），校验公钥派生的 `node_id` 与 PoP，分配虚拟 IP，签发节点证书并返回 `RegisterResponse`（`node_id`、`tenant_id`、`virtual_ip`、`network`、`node_cert_pem`、`ca_cert_pem`、`cert_not_after`、`server_role`、协商版本、能力交集、`refresh_after_s`）。令牌不存在/过期/已用/吊销统一返回同一错误，避免探测令牌状态。
 4. 节点将证书/CA/注册信息原子写入本地 `network/` 目录；此后协调、事件与中继连接均使用 mTLS。注册使用匿名 TLS，注册成功后节点重新以 mTLS 建连并执行 `node.hello`。
+
+协调服务器另提供无认证的只读元数据请求 `server.info`（空对象 `{}`），返回 `ServerInfoResponse { network_id, network_name, server_role, protocol_min, protocol_max, server_version }`。它仅用于客户端“测试并保存”与加入模式的网络 ID 自动发现，不包含节点、对端、令牌或凭据信息；其余所有协调请求仍需节点 mTLS 证书。
 5. 协调服务器在每个认证 RPC 上复查节点吊销状态；吊销同时向在线节点推送 `node.revoked` 事件，节点进入失败状态并停止数据面。
 
 安全要求（M3 已实现部分）：
@@ -151,7 +153,7 @@ Node                                     Coordinator
 
 - **版本化与兼容**：新增字段必须可选并有默认值；枚举值新增不能改变旧值语义；不兼容变更提升协议主版本；协商失败返回 `protocol_unsupported`（同统一错误模型）。
 - **帧格式**：控制面/注册流为 `u32 大端长度前缀 + JSON`（长度 1..=4 MiB；`relay.register` 上限 64 KiB）；节点间可靠数据面为 `u8 kind + u16 大端长度 + payload`（payload ≤ 65,535 字节；kind 为 IP 数据/Ping/Pong）。
-- **已实现消息**：请求/响应 `node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status 管理）。
+- **已实现消息**：请求/响应 `server.info`、`node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status 管理）。
 - **幂等与异步**：`relay.allocate` 支持 `idempotency_key` 与 TTL 缓存（同一节点重复投递返回同一分配）；`node.register` 由一次性令牌与节点记录保证不重复分配 VIP；`skein-daemon` 层的 `network.connect`、`node.deploy` 返回 `operation_id` 并支持查询/等待/取消，协议层握手/续期保持同步语义。
 - **统一错误模型**：错误码与本地 IPC 同源（`invalid_request`、`auth_failed`、`not_found`、`conflict`、`timeout`、`rate_limited`、`unavailable`、`internal` 等），payload 为 `{code,message,retryable,details?,request_id?}`。
 - **事件流与恢复（当前语义）**：协调服务器用内存事件订阅向节点推送 `peer.update`（携带协调 `state_seq`）、`relay.allocated`（中继分配通知）与 `node.revoked`（吊销通知）；`events.subscribe` 成功后先发送全量 `peer.update` 快照，再推送实时事件。协议层不承诺跨事件类型的全局单调 seq（`relay.allocated` 的 seq 为通知时间戳）；断线重连后节点重新执行 `node.hello` + `peer.sync`，以快照与 `state_seq` 为准；若请求的 `last_seq` 领先于服务器 `state_seq` 则返回 `resync_required=true`。当前协议层不保留长期历史事件窗口（历史重放由 daemon 持久事件日志 `event.replay` 提供），多实例/共享事件缓冲属 M5。
@@ -253,7 +255,7 @@ Node                                     Coordinator
 - `role`：`signaling_only` 或 `signaling_and_relay`，与 `relay` 配置必须一致。
 - `data_dir`：可选的服务器数据目录覆盖（默认取配置文件所在目录）。
 - `network`：`network_id`、`name`、`cidr`（IPv4 虚拟网段）、`mtu`（默认 1380）、`interface_metric`（默认 5300）。
-- `coordination`：`listen`；`tls { cert_file, key_file, client_ca_file?, client_ca_previous_file? }`。TLS 层允许匿名连接以便执行 `node.register`，但除注册外的所有 RPC 在应用层强制要求 mTLS 节点证书。
+- `coordination`：`listen`；`tls { cert_file, key_file, client_ca_file?, client_ca_previous_file? }`。TLS 层允许匿名连接以便执行 `node.register` 与只读 `server.info`，但除这两个请求外的所有 RPC 在应用层强制要求 mTLS 节点证书。
 - `relay`（`signaling_and_relay` 必填）：`listen`、对外 `advertise_url`（`quic://`/`https://`，禁止内嵌凭据）、`relay_id`、`max_sessions`、`tls`（**强制要求 `client_ca_file` 进行节点 mTLS**，支持 `client_ca_previous_file`）、`ticket_public_key_file`、`ticket_public_key_previous_file`（双公钥过渡）、`region?`、`weight`、`priority`。
 - `relays`（M5 可选数组）：远端中继目录项 `{ relay_id, region?, url, max_sessions, weight, priority, enabled }`，用于跨区域/多中继调度。
 - `limits`：`per_node_bandwidth_bps`、`per_node_max_sessions`、`per_node_max_session_duration_s`、`per_node_max_monthly_bytes`、`max_connections_per_ip_per_minute`、`idle_timeout_s`、`per_node_max_pending_sessions`、`allowlist`、`denylist`。
@@ -305,13 +307,16 @@ skein-server --json cert rotate --config /var/lib/skein-server/server.json --kin
 `skein-agent` 子命令：
 
 - `check --config <file>`：校验节点名、能力令牌、URL 方案（禁止内嵌凭据；非回环地址禁止明文 `http://`）、地址/端口/直连模式；
-- `status --config <file>`：输出持久化的节点快照（`node_id`、虚拟 IP、网络、证书到期时间；未运行时为离线快照）；
+- `status [--config <file> | --data-dir <dir>] [--json]`：输出持久化的节点快照（`node_id`、虚拟 IP、网络、证书到期时间；未运行时为离线快照）以及后台进程 `running`/`pid`、默认日志路径与入网状态；无配置文件时按 `--data-dir` 或平台默认数据目录查询；
 - `example-config`：显式示例占位，不包含内置服务器；
 - `enroll --config <file> [--token | --token-file <path> | --token-stdin] [--ca-file] [--data-dir] [--no-tun]`：生成/载入 Ed25519 密钥、提交一次性令牌完成注册并写入证书；
-- `run --config <file> [--token...] [--ca-file] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port]`：入网并运行节点数据面；未注册时可携带令牌首次自动 enroll；
+- `run [--config <file>] [--server <url> --network-id <id> --node-name <name>] [--relay <url>] [--failover-coordination-url <url>]... [--failover-relay-url <url>]... [--token | --token-file | --token-stdin] [--ca-file <pem> | --ca-pem-base64 <base64>] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port] [--service-proxy ...]... [--background]`：入网并运行节点数据面；`--config` 可选，可直接用 CLI 参数实现“单二进制 + 一条启动命令”；未注册时可携带令牌首次自动 enroll，已入网节点可省略令牌。`--ca-pem-base64` 是标准/URL-safe base64 编码的 PEM CA，用于不落地额外 CA 文件的单文件命令。`--background` 在 Unix 以 `setsid` 脱离终端、Windows 使用 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` 启动子进程；父进程立即返回 JSON/文本（含 `pid`、`log_file`、`pid_file`），子进程把 stdout/stderr 追加到 `<data-dir>/logs/agent.log`（Unix 0600），PID 写 `<data-dir>/agent.pid`，Windows 清除标准句柄继承标志以避免占用调用方管道；
+- `stop [--data-dir <dir>] [--config <file>] [--timeout-ms 10000] [--json]`：向 `<data-dir>/agent.stop` 写入停止请求并等待后台进程清理虚拟网卡/退出（超时后强制终止），清理 `agent.pid` 与停止文件；
 - `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary skein-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`skein-agent run` 也支持同名参数覆盖。
 
 `skein-agent` 的 tracing 日志由 `RUST_LOG` 控制（默认 `info`，例如 `RUST_LOG=debug skein-agent run ...`；PowerShell 可用 `$env:RUST_LOG="debug"`），并固定写入 stderr。`--json` 模式不会把日志混入 stdout：stdout 只保留该子命令约定的输出，`run --json` 仅输出连接/启动摘要 JSON，诊断日志继续走 stderr，便于脚本管道解析。
+
+后台模式日志固定写入 `<data-dir>/logs/agent.log`（Windows 默认数据目录为 `C:\\ProgramData\\Skein\\Agent`，Linux 为 `~/.local/share/skein-agent`，macOS 为 `~/Library/Application Support/Skein/Agent`）。Windows 下 Agent 背景启动、Wintun PowerShell 配置/清理与 GUI/daemon 的外部控制台子进程一律带 `CREATE_NO_WINDOW`，不闪任何控制台窗口。
 
 M5 故障切换行为：
 
@@ -329,10 +334,17 @@ M5 故障切换行为：
 
 从已知 SSH 主机部署（`skein node deploy` / daemon `node.deploy`）：
 
-1. 复用 M2 SSH/SFTP 连接与 `credential_ref`，上传 `skein-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
+1. 默认模式复用 M2 SSH/SFTP 连接与 `credential_ref`，上传 `skein-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
 2. 校验远端二进制 SHA-256 与配置，执行 `skein-agent enroll --config ... --token-file ...`，随后删除远端 token 文件；
 3. 按 `service_mode` 安装并启动：`systemd_user`、`systemd_system`、`user_process`（无 systemd 主机的分离进程）或 `files_only`；
 4. 作为异步 operation 返回 `operation_id`，支持等待/取消；审计只记录主机、节点名、服务模式、二进制 SHA-256/大小与路径，不记录 token 或私钥。
+
+单二进制模式（`node.deploy` 的 `single_binary=true`，CLI `--single-binary`）：
+
+1. 只上传单个 `skein-agent` 到目标路径（`/usr/local/bin/skein-agent` 或 `~/.local/bin/skein-agent`），不写 config.json、ca.crt 或令牌文件，不生成 systemd/LaunchAgent 脚本；
+2. 校验远端 SHA-256 后通过 SSH stdin 传入一次性令牌并执行 `skein-agent run --token-stdin --server ... --network-id ... --node-name ... --ca-pem-base64 ... --data-dir ... --background`（系统级模式经 `sudo -n`），令牌不出现在远端命令行、文件或审计中；
+3. 等待后检查 `<data_dir>/agent.pid` 存活并返回 `NodeDeployResult { single_binary: true, started, ... }`（`remote_config_path`/`remote_ca_path` 为空串）；`files_only` 仅上传不启动；
+4. 仅支持 POSIX SSH 目标；Windows 目标请使用单文件导出后在目标机运行启动命令。
 
 当前 `node.deploy` 仅支持 POSIX SSH 目标（Linux systemd/user_process/files_only）；`install-command` 模板支持 Linux/macOS/Windows，但远程 Windows SSH 部署尚未实现（M5/M6）。
 

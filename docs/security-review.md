@@ -52,7 +52,7 @@
 
 - 节点身份 Ed25519，CSR + Proof-of-Possession；Node CA 与 Admin CA 分离；证书续期/吊销；
 - 一次性短期注册令牌：哈希存储、原子消费、恒定时间比较、统一错误；令牌不落 SQLite/审计；
-- 认证后所有节点 RPC 强制 mTLS；管理面独立 Admin CA mTLS；
+- 认证后所有节点 RPC 强制 mTLS（仅 `node.register` 与只读网络元数据 `server.info` 允许匿名）；管理面独立 Admin CA mTLS；
 - 中继只透明转发字节；节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）绑定 `node_id`；测试抓包断言密文；
 - 中继票据 Ed25519 短期自验证并绑定 `relay_id`/`relay_url`，支持双公钥过渡；
 - Node CA/Admin CA 支持自动双信任切换：宽限期下发双 CA 包、心跳通知续期，所有已注册未吊销节点（含离线节点）确认信任包与签发 CA 后才自动提升；离线节点会阻塞自动推进直到上线确认或被吊销（紧急可人工 `promote`/`complete`）；提升后重签协调/中继/管理证书并热加载，二次宽限确认后清理旧 CA；双信任期可回滚；

@@ -411,6 +411,9 @@ skein diagnose [--json]
 ```bash
 skein network status
 skein network direct-mode auto|relay-only
+skein network test --coordination-url <URL> [--relay-url <URL>] \
+  [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
+  [--ca-file <PEM>] [--network-id <NET_ID>] [--timeout-ms MS]
 skein network connect --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--relay-url <URL>] [--ca-file <PEM>] \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
@@ -434,11 +437,18 @@ skein node deploy --host-id <HOST_ID> --network-id <NET_ID> --node-name <NAME> \
   --agent-binary <PATH> [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
   [--service-mode systemd-user|systemd-system|user-process|files-only] \
   [--remote-bin-dir <DIR>] [--relay-only] [--no-tun] [--force-install] \
+  [--single-binary] \
   [--no-wait] [--wait-timeout-ms 60000]
 skein node install-command --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--relay-url <URL>] [--ca-file <PEM>] --token <TOKEN> \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
   [--platform linux|macos|windows] [--agent-binary skein-agent]
+skein node agent-export --network-id <NET_ID> --node-name <NAME> \
+  --coordination-url <URL> [--relay-url <URL>] --ca-file <PEM> \
+  [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
+  [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
+  [--agent-binary <PATH>] [--output-dir <DIR>] [--relay-only] [--no-tun] \
+  [--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>]...
 skein node revoke --admin-url <URL> --admin-cert-file <PEM> \
   --admin-key-file <PEM> --admin-ca-file <PEM> --node-id <NODE_ID>
 
@@ -447,15 +457,27 @@ skein vip list
 
 - `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由、节点列表、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
 - `network direct-mode auto|relay-only`：同步切换本地 peer 路径策略并持久化到 `network_configs`，返回更新后的 `NetworkStatus`；`relay-only` 强制中继并关闭直连，`auto` 允许重新探测/升级直连。支持 `--dry-run`（返回当前快照 + `dry_run=true`、`requested_direct_mode`）。不接受幂等键。
+- `network test`：通过匿名 TLS/QUIC 探测协调服务器的 `server.info`（公开网络 ID、网络名称、服务器角色与协议范围），返回 `NetworkTestResult`（`ok`、实际命中的 `coordination_url`、`network_id`/`network_name`、角色、版本、协议范围、延迟与备注）。支持主/备用协调端点与 `--ca-file`（或使用已保存的本地 CA）；`--network-id` 可选，用于核验服务器归属。中继地址只做语法校验，实际中继可达性在连接时验证；支持 `--dry-run`（仅校验 URL/CA/超时并返回预览，不访问网络）。
 - `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 为 daemon 内嵌节点配置显式目标侧白名单，启用项要求 TUN，并持久化到 `network_configs.service_proxies_json`（schema v9）；`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点及该白名单。`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
 - `network disconnect`：同步停止本地节点、清理虚拟网卡/路由并清除 `auto_connect`，返回 `NetworkStatus`；支持 `--dry-run`，不接受幂等键。
 - `network token create`：daemon 通过自部署服务器的 Admin mTLS 端点创建一次性短期令牌，返回 `NetworkTokenCreateResult { token_id, token, network_id, tenant_id, expires_at, max_uses }`。`token` 只在本次响应出现，不写 daemon 数据库/审计/日志；该方法不能出现在 `batch` 中（`invalid_request`）。`--token` 参数会进入 argv，调用方应优先使用 `--token-file` 或 `--token-stdin`。
 - `node list`：返回 `NetworkNodeList`（本地节点 + 已知对端）；离线时仍返回已入网节点的本地快照。`vip list` 返回 `VirtualIpList`。
 - `node enroll`：在本地完成一次性入网（不启动数据面），材料写入 `<data_dir>/network/`（`node.key` 0600、`node.crt`、`ca.crt`、`enrolled.json`）；支持 `--failover-coordination-url` 与 `--dry-run`。入网遇到排水/灰度 `unavailable` 时自动尝试下一个端点且不浪费一次性令牌。
-- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接上传 `skein-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动。配置可携带 `--failover-coordination-url` / `--failover-relay-url`，以及可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>`（也接受 `=127.0.0.1:<PORT>`），由 Agent 持久化为目标侧显式白名单；白名单非空且启用 TUN 时 Agent 自动声明 `service-proxy` 能力。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
+- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接。默认模式上传 `skein-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动；`--single-binary` 模式只上传单个 `skein-agent` 并通过 SSH stdin 传入一次性令牌，执行与 `node agent-export` 相同的 `run --token-stdin ... --background` 启动命令，不在远端落配置文件/脚本/令牌文件，结果 `single_binary=true` 且 `remote_config_path`/`remote_ca_path` 为空串。默认模式可携带 `--failover-coordination-url` / `--failover-relay-url` 及可重复 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>`；`--single-binary` 同样写入启动参数。`service_proxies` 非空且启用 TUN 时 Agent 自动声明 `service-proxy` 能力。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`、`single_binary`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验 CA/二进制并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
 - `node install-command`：同步生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令（`NodeInstallCommandResult`）；同一 `--service-proxy` 参数会写入生成的 `config.json` 的 `service_proxies` 白名单。服务单元与配置不含令牌，安装命令文本含一次性短期令牌，应按秘密处理。支持 `--dry-run`，不接受幂等键。
+- `node agent-export`（别名 `agent-bundle`）：同步导出**单文件** Agent 并返回 `NodeAgentExportResult`。daemon 复用部署资产定位规则（显式 `--agent-binary` > `SKEIN_AGENT_BIN` > 与 daemon 同目录/`bin`/macOS `Resources`/`Helpers` > `PATH`），把单个 `skein-agent`（Windows 为 `skein-agent.exe`）复制到 `--output-dir`（必须为绝对路径）或默认用户下载目录；默认文件名为 `skein-agent.exe`/`skein-agent`，同名同内容复用，冲突时使用 `-2` 等后缀。返回文件路径、目录、大小、SHA-256、平台、实际解析到的 `ca_file`（用于 `node deploy --single-binary` 或后续连接）、`start_command`（含 `--server`、`--network-id`、`--node-name`、`--token`、`--ca-pem-base64`、可选 failover/`--data-dir`/`--no-tun`/`--relay-only`/`--service-proxy` 与 `--background`）、默认数据目录、日志与停止提示。不生成 ZIP、配置文件或安装脚本；`start_command` 是一次性令牌的唯一返回位置，**不写 DB/审计/日志/事件**、不接受幂等键且禁止进入 `batch`。支持 `--dry-run`（仅校验并返回目标路径/大小/SHA-256 预览，不复制文件、不返回令牌/命令）。
 - `node revoke`：daemon 经 Admin mTLS 吊销节点，返回 `NodeRevokeResult { node_id, revoked, revoked_at }`；支持 `--dry-run` 与 `--idempotency-key`。
 - 令牌解析顺序：`--token` > `--token-file` > `--token-stdin`；独立 `skein-agent` 额外支持环境变量 `SKEIN_ENROLL_TOKEN`（旧 `VELA_ENROLL_TOKEN` 为 deprecated 回退）。令牌是一次性且短期的，注册成功后即失效；daemon 不保存令牌明文，操作/幂等缓存仅保存请求指纹与响应。
+- 单二进制 Agent 与后台运行（独立 `skein-agent`，无需配置文件）：
+  ```bash
+  # Linux/macOS：单文件 + 一条启动命令；默认数据目录 ~/.local/share/skein-agent
+  ./skein-agent run --server quic://coord.example:7443 \
+    --network-id net_... --node-name office-pc --token skein_enroll_... \
+    --ca-pem-base64 <BASE64_CA_PEM> --background
+  # Windows（PowerShell；"--background" 使用 DETACHED_PROCESS | CREATE_NO_WINDOW）
+  skein-agent.exe run --server quic://coord.example:7443 --network-id net_... --node-name office-pc --token skein_enroll_... --ca-pem-base64 <BASE64_CA_PEM> --background
+  ```
+  `run` 的 `--config` 变为可选；无配置文件时用 `--server`/`--relay`/`--network-id`/`--node-name`/`--ca-file` 或 `--ca-pem-base64` 及可选 failover/接口/服务代理参数直接运行，已入网节点可省略 `--token`。`--background` 的父进程立即返回（JSON：`event=background_started`、`pid`、`data_dir`、`log_file`、`pid_file`），子进程脱离控制台并把日志追加到 `<data-dir>/logs/agent.log`（Windows 默认 `C:\\ProgramData\\Skein\\Agent`，Linux/macOS 为上述默认目录），PID 写 `<data-dir>/agent.pid`；`skein-agent status [--config <file>|--data-dir <DIR>] [--json]` 查询运行/入网状态，`skein-agent stop [--data-dir <DIR>] [--timeout-ms 10000] [--json]` 通过 `<data-dir>/agent.stop` 优雅停止并在超时后强制结束；Windows 后台/前台子进程及 TUN PowerShell 配置全部使用 `CREATE_NO_WINDOW`（后台额外使用 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`），不会闪控制台窗口。
 
 ### 2.16 P2P 服务转发（M4 已实现）
 
@@ -629,7 +651,7 @@ skein forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--li
 - `host list`、`group list`、`operation list` 输出对齐的表格；
 - `host get/create/update`、`group get/create/update`、`operation get/wait/cancel` 输出关键字段；`exec` 操作额外分行显示 exit status、耗时与 stdout/stderr；
 - `credential` 输出元数据（不输出秘密）；`session list` 输出目标（SSH `user@host:port` 或本机 `local:<shell>`）/状态/PTY/输出 offset 表，`session get/open/resize/close` 显示 `Kind`、SSH `Host` 或本机 `Shell`；`session read` 原样输出解码文本；
-- `network status/list`、`node list`、`vip list` 输出节点/路径/虚拟网卡摘要表；`node install-command` 分行输出安装命令、服务定义与卸载命令；`network token create` 与 `node deploy` 仅输出必要结果且不打印私钥；
+- `network status/list`、`node list`、`vip list` 输出节点/路径/虚拟网卡摘要表；`node install-command` 分行输出安装命令、服务定义与卸载命令；`network token create`、`node agent-export` 与 `node deploy` 仅输出必要结果且不打印私钥；`node agent-export` 的启动命令含一次性令牌，只应输出到调用方本次响应；
 - 错误写 stderr，退出码与 JSON 模式一致；
 - 不输出 ANSI 转义序列，便于重定向与日志采集。
 
@@ -661,7 +683,7 @@ skein forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--li
 - `exec --dry-run`：校验目标、命令长度、超时与输出上限，返回不含命令正文的 `ExecPreview`（`command_bytes`、编码等）。
 - `credential.import --dry-run`：校验秘密格式并返回预览元数据/指纹，不写 vault/SQLite、不发事件。`session open/send/resize/close --dry-run` 返回对应预览或当前快照，不连接/不发送输入。
 - `credential.rotate --dry-run`：解密/重加密校验但不写 vault/元数据；`credential.export --dry-run` 返回将导出的数量/ID 而不读取秘密；`credential.import-bundle --dry-run` 校验并解密包、返回映射/元数据预览但不写库。
-- 网络/节点：`network connect`、`network disconnect`、`network token create`、`node enroll`、`node deploy`、`node install-command`、`node revoke` 均支持 `--dry-run`，只做参数/本地文件校验并返回预览（`network connect` 含 `requires_enrollment`，`node deploy` 含二进制大小与 SHA-256），不启动运行时、不请求服务器、不写操作/审计成功记录。
+- 网络/节点：`network test`、`network connect`、`network disconnect`、`network token create`、`node enroll`、`node deploy`、`node install-command`、`node agent-export`、`node revoke` 均支持 `--dry-run`，只做参数/本地文件校验并返回预览（`network connect` 含 `requires_enrollment`，`node deploy` 含二进制大小与 SHA-256，`node agent-export` 含目标路径/大小/SHA-256 且不含令牌与启动命令，`network test` 仅校验 URL/CA/超时），不启动运行时、不访问网络、不复制文件、不写操作/审计成功记录。
 - 转发：`service create/update/delete`、`forward create/update/delete/start/stop` 与 `network direct-mode` 支持 `--dry-run`；返回将持久化的 `ServiceSpec` / `ForwardView` 预览（含生成 ID 与 revision）或当前 `NetworkStatus` 附加 `dry_run=true`，不写库、不绑定本地端口、不改变监听、不发事件/幂等记录。
 - 读取方法：`dry_run` 只体现在 `meta.dry_run=true`，不改变行为。
 
