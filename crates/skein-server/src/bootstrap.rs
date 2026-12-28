@@ -181,6 +181,13 @@ pub struct ServerInitResult {
 }
 
 pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> {
+    init_server_with_coordination_url(options, None)
+}
+
+pub(crate) fn init_server_with_coordination_url(
+    options: ServerInitOptions,
+    coordination_advertise_url: Option<String>,
+) -> SkeinResult<ServerInitResult> {
     let pool = VirtualIpPool::parse(&options.cidr)?;
     let mut paths = ServerPaths::new(&options.data_dir);
     if let Some(config_path) = &options.config_path {
@@ -206,16 +213,29 @@ pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> 
 
     let node_ca = CertificateAuthority::generate("Skein Node CA")?;
     let admin_ca = CertificateAuthority::generate("Skein Admin CA")?;
-    let mut dns_names = options.server_names.clone();
+    let mut dns_names: Vec<String> = Vec::new();
+    let mut ips: Vec<IpAddr> = vec![
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
+    for name in &options.server_names {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            if !ips.contains(&ip) {
+                ips.push(ip);
+            }
+        } else if !dns_names.iter().any(|existing| existing == trimmed) {
+            dns_names.push(trimmed.to_owned());
+        }
+    }
     if dns_names.is_empty() {
         dns_names.push("localhost".to_owned());
         dns_names.push("skein.local".to_owned());
         dns_names.push("vela.local".to_owned());
     }
-    let mut ips: Vec<IpAddr> = vec![
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(Ipv6Addr::LOCALHOST),
-    ];
     for listen in [Some(options.coordination_listen), options.relay_listen]
         .into_iter()
         .flatten()
@@ -336,6 +356,7 @@ pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> 
             relay_ticket_ttl_s: options.relay_ticket_ttl_s,
             node_offline_timeout_s: options.node_offline_timeout_s,
             instance_id: Some(instance_id.clone()),
+            advertise_coordination_url: coordination_advertise_url,
             ..RolloutConfig::default()
         },
         shared_state: SharedStateConfig::default(),

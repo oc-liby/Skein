@@ -13,6 +13,7 @@ pub mod config;
 pub mod coordination;
 pub mod metrics;
 pub mod observability;
+pub mod quickstart;
 pub mod relay;
 pub mod runtime;
 pub mod shared_state;
@@ -35,6 +36,11 @@ pub use config::{
     CoordinationConfig, EffectiveServerPlan, LimitsConfig, ObservabilityConfig, RelayConfig,
     RemoteRelayConfig, RolloutConfig, ServerConfig, SharedStateConfig, TlsConfig, effective_plan,
     example_config, load_config, validate_server_config,
+};
+pub use quickstart::{
+    BackgroundLaunch, QuickstartHost, QuickstartOptions, QuickstartPlatform, QuickstartReport,
+    default_quickstart_data_dir, prepare_quickstart, prepare_quickstart_with_host,
+    spawn_background_server,
 };
 pub use runtime::{ReloadReport, RuntimeControl, ServerRuntime};
 pub use store::ServerStore;
