@@ -258,12 +258,14 @@ cargo check -p skein-ipc -p skein-cli -p skein-agent -p skein-server --target x8
 
 ## M6：完整桌面产品、打包与发布
 
-> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（2026-12-27 历史基线 201 项可运行 Rust + 16 个文件 / 53 项前端；2026-12-29 批次 1 后当前前端 22 个文件 / 78 项，尚未重新打包实机复验）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`skein-agent`/`skein-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
+> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（2026-12-27 历史基线 201 项可运行 Rust + 16 个文件 / 53 项前端；2026-12-29 批次 3 后当前前端 27 个文件 / 100 项，批次 2/3 尚未重新打包与实机点击复验）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`skein-agent`/`skein-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
 
 ### 交付
 
 - [x] 完整 GUI：主机/分组、凭据、多标签会话、SFTP、操作中心、审计/日志、设置、主题与中英文、虚拟局域网/转发页面；
 - [x] GUI 界面重构批次 1（2026-12-29，仅自动化验证，未重新打包实机复验）：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 转发/设置）；开始页 3 张任务卡 + 精简状态 + 最近主机一键连接/空状态；SSH 连接页主机卡片、默认折叠的管理面板与 `user@host:port` 自动拆分三步向导（认证/测试连接/保存并打开终端、高级选项折叠）；终端会话与文件传输作为 SSH 连接二级分区，凭据保险库与操作中心并入设置子页；前端测试 22 个文件 / 78 项通过；
+- [x] GUI 界面重构批次 2（2026-12-29，仅自动化验证，未重新打包实机复验）：虚拟局域网页改为 3 步向导（服务器测试/保存、单文件 Agent 导出/打开文件夹/复制启动命令/SSH 部署、连接与节点状态），CA/网络 ID/租户/多端点与诊断等进阶项默认折叠；`skein-agent` 支持无配置文件单二进制运行与 `--background`；前端新增向导/Agent 测试；
+- [x] GUI 界面重构批次 3（2026-12-29，仅自动化验证，未重新打包与实机点击复验）：P2P 转发默认一句话说明 + “新建转发”三步极简表单（目标节点、常用 Web 8080/SSH 22/RDP 3389 或自填远程端口、自动建议空闲本机端口）→ 一次“创建并开启”（按需复用/创建 service 后调用既有 forward create/start）；精简列表显示映射、状态、直连/中继、流量、启停/复制/编辑/删除与空状态引导；服务定义 CRUD、协议/绑定地址、`target_binding`、目标策略、实时详情、流量历史、目标代理与事件/审计入口保留在默认折叠的“高级”区。设置页默认仅呈现外观/语言/守护进程/开机自启，凭据保险库/操作中心/软件更新/诊断与版本收进“高级 / 安全与维护”，底层参数与“诊断详情”默认折叠；中英文与浅深主题同步；前端测试 27 个文件 / 100 项通过；
 - [x] 桌面生命周期：单实例激活、关闭到托盘、托盘状态/菜单（显示、启动守护进程、重连、自启、重置窗口、退出）、GUI 检测 daemon/服务并一键启动/自动重连；
 - [x] 开机自启：Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run；`--minimized` 进入托盘；
 - [x] 系统服务：`deploy/systemd/skein-daemon-{user,system}.service`、`deploy/launchd/dev.skein.daemon.plist`、`deploy/windows/skein-daemon-service.xml`；`scripts/install-daemon.sh`、`.ps1` 支持 install/uninstall/status/幂等；

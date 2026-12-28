@@ -58,13 +58,13 @@ skein-daemon --data-dir /tmp/skein-demo --log info
 
 托盘菜单包含：连接状态、显示 Skein、启动守护进程、重新连接守护进程、开机自启、重置窗口位置、退出 Skein。关闭窗口默认隐藏到托盘，不退出 daemon；单实例激活、托盘左键或任务栏恢复会先取消最小化再显示并聚焦已有窗口。窗口最小化时不会覆盖上次保存的尺寸与位置，启动时若保存位置不在任一显示器工作区内会回退为居中显示。Windows 下 GUI 探测服务与读写自启项时隐藏控制台窗口，不闪烁黑框。
 
-GUI 侧栏一级入口为 **开始 / SSH 连接 / 虚拟局域网 / P2P 转发 / 设置**。SSH 连接页内可切换 **主机 / 终端会话 / 文件传输**；点主机卡片“连接”直接打开终端，点“新建 SSH 连接”可粘贴 `user@host:port` 自动拆分并完成三步向导（地址 → 认证并测试连接 → 保存并打开终端），分组、标签、导入导出与跳板/代理等高级项收在折叠区；凭据保险库与操作中心位于设置页子页。
+GUI 侧栏一级入口为 **开始 / SSH 连接 / 虚拟局域网 / P2P 转发 / 设置**。SSH 连接页内可切换 **主机 / 终端会话 / 文件传输**；点主机卡片“连接”直接打开终端，点“新建 SSH 连接”可粘贴 `user@host:port` 自动拆分并完成三步向导（地址 → 认证并测试连接 → 保存并打开终端），分组、标签、导入导出与跳板/代理等高级项收在折叠区。P2P 转发页默认是“选目标节点 → 选常用/填远程端口 → 自动建议空闲本机端口 → 创建并开启”的三步表单与精简列表；服务定义、协议/绑定地址、`target_binding`、目标策略、实时连接/路径详情、流量历史、目标代理与事件审计收在默认折叠的“高级”区。设置页默认只显示外观、语言、守护进程与开机自启；“高级 / 安全与维护”统一进入凭据保险库、操作中心、软件更新与诊断版本，底层参数和诊断详情默认折叠。
 
 ### 2.3.1 本地只读指标与转发流量历史
 
 - `skein-daemon` 默认在 `127.0.0.1:9187` 启动 Prometheus 文本端点 `GET /metrics`；`--metrics-listen 127.0.0.1:<port>` 或 `SKEIN_DAEMON_METRICS_LISTEN` 可覆盖，`off`/`none` 禁用。监听地址必须是回环地址（非回环配置被拒绝）；端口占用时只记录 warning 并禁用指标监听，不影响 daemon 核心。实际地址写入 `skein health` / `system.health` 的 `metrics_listen`。端点只提供 `GET /metrics`，不提供业务 Web API。
 - 指标覆盖 RPC 方法请求数/错误码/延迟直方图、幂等重放、IPC 连接、事件 seq/订阅者、运行中操作、转发连接/字节/数据报聚合与历史样本数；README 与 `docs/security-observability.md` 列出完整指标名。
-- 转发流量历史由 daemon 周期落库：`forward.traffic_sample_interval_s`（默认 10 秒）控制采样间隔，`forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制保留；`skein forward history [FORWARD_ID] [--since RFC3339] [--until RFC3339] [--limit N]`、GUI 转发页“流量历史”或 `forward.traffic.history` RPC 查询。实时流量仍以 `forward.traffic` 事件与 `forward status` 为准。
+- 转发流量历史由 daemon 周期落库：`forward.traffic_sample_interval_s`（默认 10 秒）控制采样间隔，`forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制保留；`skein forward history [FORWARD_ID] [--since RFC3339] [--until RFC3339] [--limit N]`、GUI P2P 转发页“高级 → 流量历史”或 `forward.traffic.history` RPC 查询。实时流量仍以 `forward.traffic` 事件与 `forward status` 为准。
 
 ### 2.4 用户级 systemd 服务（推荐桌面用户）
 
@@ -244,4 +244,4 @@ rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
 
 ## 7. 验证记录
 
-本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（2026-12-27 基线 201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试；2026-12-29 批次 1 后当前前端 22 个文件 / 78 项，尚未重新打包实机复验）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（2026-12-27 基线 201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试；2026-12-29 批次 3 界面重构后当前前端 27 个文件 / 100 项；批次 2/3 仅自动化验证，尚未重新打包与实机点击复验）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
