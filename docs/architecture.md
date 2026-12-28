@@ -136,7 +136,7 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 - 握手：服务端挑战 → 客户端证明 → 服务端选择版本并反向证明；5 秒单帧超时。
 - 传输：Unix Domain Socket（0600、同 UID 校验）与 Windows Named Pipe（`first_pipe_instance`、显式仅当前用户 DACL、`PIPE_REJECT_REMOTE_CLIENTS`）；令牌文件在 Unix 校验 `0600`/普通文件，在 Windows 校验仅当前用户 DACL。
 - `IpcClient`：后台写任务 + 读任务 + 按 `correlation_id` 匹配的 pending 表 + `broadcast` 事件通道；支持同一连接多请求/响应乱序、事件与心跳。
-- 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动迁移旧 Vela 数据（见 `docs/installation.md`）。
+- 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动跨目录迁移旧 Vela 数据，显式目录内 `vela.db` 会就地迁移为 `skein.db`（见 `docs/installation.md`）。
 
 ### 4.5 `skein-daemon`
 

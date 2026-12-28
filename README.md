@@ -7,7 +7,7 @@ Skein 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，
 - 目标机虚拟局域网节点程序（`skein-agent`）
 - 用户自行部署的协调/中继服务器程序（`skein-server`）
 
-> 2026-12-29 起产品由 Vela 更名为 Skein。命令、二进制、数据目录、环境变量前缀、服务/自启名与发布产物统一使用 skein 名称；首次以默认数据目录启动会自动复制迁移旧 Vela 数据并保留旧目录，旧环境变量、导入/导出文档与备份归档仍提供兼容读取（详见 [docs/installation.md](docs/installation.md)、[docs/backup-restore.md](docs/backup-restore.md)）。
+> 2026-12-29 起产品由 Vela 更名为 Skein。命令、二进制、数据目录、环境变量前缀、服务/自启名与发布产物统一使用 skein 名称；首次以默认数据目录启动会自动复制迁移旧 Vela 数据并保留旧目录，显式目录内也会就地迁移 `vela.db`→`skein.db`；旧环境变量、导入/导出文档与备份归档仍提供兼容读取（详见 [docs/installation.md](docs/installation.md)、[docs/backup-restore.md](docs/backup-restore.md)）。
 
 虚拟局域网与 P2P 内网穿透是产品加分能力，建立在虚拟局域网连通性之上，不抢 SSH 管理与终端操作的主叙事，也不重复创建虚拟网卡、路由或打洞/中继链路。
 

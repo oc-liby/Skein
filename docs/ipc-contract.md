@@ -29,7 +29,7 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 1. 数据目录：`--data-dir` > 环境变量 `SKEIN_DATA_DIR` > 系统 `ProjectDirs`（qualifier=`dev`, organization=`Skein`, application=`Skein`）。
 2. IPC 端点：`--ipc` > 环境变量 `SKEIN_IPC_ENDPOINT` > 默认端点。
 
-> 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退；显式指定数据目录不触发迁移。首次以默认目录启动且新目录无 `skein.db` 时，会从旧 Vela 默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。
+> 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退。首次以默认目录启动且新目录无 `skein.db` 时，会从旧 Vela 默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。显式指定数据目录不跨目录迁移，但若该目录内只有 `vela.db` 而无 `skein.db`，会在同目录就地迁移 `vela.db`（含 WAL/SHM）→ `skein.db`（保留旧文件、不覆盖已有 `skein.db`、锁保护、幂等）。
 
 数据目录内布局：
 

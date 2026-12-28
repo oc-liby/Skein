@@ -30,7 +30,9 @@ tail -n 100 ~/.local/share/skein/run/daemon-launch.log
 
 ### 从 Vela 升级后数据未迁移
 
-自动迁移只在默认数据目录且新目录无 `skein.db` 时执行；若设置了 `--data-dir`、`SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR`，请指向旧目录，或手动复制 `vela.db`（含 `-wal`/`-shm`）、`vault/`、`gui-window-state.json` 到新目录并将数据库改名为 `skein.db`（不要复制 `daemon.lock` 与 `run/ipc.token`）。
+- 默认数据目录：若新目录无 `skein.db` 且旧 Vela 默认目录存在，首次启动会自动跨目录复制 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`。
+- 显式目录（`--data-dir`、`SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR`）：只在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`，保留旧文件备份，不跨目录复制旧默认目录的 `vault/` 与 `gui-window-state.json`；若新目录已有 `skein.db` 则不覆盖。
+- 若仍看不到数据，先确认 GUI/daemon 实际使用的是哪个数据目录（`SKEIN_DATA_DIR` 与 `--data-dir` 优先于默认目录）；显式目录不会跨目录复制旧默认目录的 `vault/` 与 `gui-window-state.json`。
 
 ### Unix socket 路径过长
 

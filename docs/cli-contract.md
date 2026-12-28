@@ -17,7 +17,7 @@ skein [GLOBAL OPTIONS] <COMMAND> [ARGS]
 | `--dry-run` | 关闭 | 写操作只校验并返回预览，不持久化、不消耗幂等键 |
 | `--idempotency-key <KEY>` | 无 | 1–128 个可打印 ASCII 字符（无空白）；只允许写方法 |
 
-> 兼容：`--data-dir`/`--ipc` 未传时，环境变量优先读 `SKEIN_DATA_DIR`/`SKEIN_IPC_ENDPOINT`，并回退 deprecated 的 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT`；显式数据目录不触发旧目录自动迁移。其余相关旧变量 `VELA_ENROLL_TOKEN` 也作为 deprecated 回退。
+> 兼容：`--data-dir`/`--ipc` 未传时，环境变量优先读 `SKEIN_DATA_DIR`/`SKEIN_IPC_ENDPOINT`，并回退 deprecated 的 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT`；显式数据目录不触发跨目录自动迁移，但该目录内只有 `vela.db` 而无 `skein.db` 时会就地迁移 `vela.db`→`skein.db`（保留旧文件）。其余相关旧变量 `VELA_ENROLL_TOKEN` 也作为 deprecated 回退。
 
 全局参数可放在子命令前或后。连接失败、参数解析失败或本地校验失败时：
 

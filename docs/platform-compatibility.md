@@ -18,7 +18,7 @@ Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操�
 2. 环境变量 `SKEIN_DATA_DIR`；
 3. `directories::ProjectDirs::from("dev", "Skein", "Skein")` 的 `data_dir`。
 
-> 兼容：旧 `VELA_DATA_DIR` / `VELA_IPC_ENDPOINT` 仍作为 deprecated 回退读取，`SKEIN_*` 始终优先；显式指定数据目录（`--data-dir` 或上述环境变量）不触发自动迁移。其余运行时变量 `SKEIN_LOG`、`SKEIN_DAEMON_METRICS_LISTEN`、`SKEIN_DAEMON_BIN`、`SKEIN_VAULT_BACKEND`、`SKEIN_ENROLL_TOKEN` 同样优先读取新名并回退旧 `VELA_*`。
+> 兼容：旧 `VELA_DATA_DIR` / `VELA_IPC_ENDPOINT` 仍作为 deprecated 回退读取，`SKEIN_*` 始终优先；显式指定数据目录（`--data-dir` 或上述环境变量）不触发跨目录自动迁移，但若该目录内只有 `vela.db` 而无 `skein.db`，会就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件。其余运行时变量 `SKEIN_LOG`、`SKEIN_DAEMON_METRICS_LISTEN`、`SKEIN_DAEMON_BIN`、`SKEIN_VAULT_BACKEND`、`SKEIN_ENROLL_TOKEN` 同样优先读取新名并回退旧 `VELA_*`。
 
 | 平台 | 常见数据目录 | IPC 端点 | 备注 |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ Linux 上已真实运行 daemon、CLI、SQLite、IPC、事件订阅、异步操�
 
 可用 `SKEIN_IPC_ENDPOINT` 或 `--ipc` 覆盖端点（例如测试使用短路径）。
 
-首次以默认数据目录启动时，若新目录不存在或无 `skein.db` 且旧 Vela 默认目录存在，会复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不迁移 `daemon.lock`/`run/ipc.token`，旧目录保留，迁移幂等且并发安全。
+首次以默认数据目录启动时，若新目录不存在或无 `skein.db` 且旧 Vela 默认目录存在，会复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不迁移 `daemon.lock`/`run/ipc.token`，旧目录保留，迁移幂等且并发安全。显式数据目录（`--data-dir`、`SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR`）只执行同目录内 `vela.db`→`skein.db` 就地迁移，不会跨目录复制旧默认目录的 `vault/` 与窗口状态。
 
 ## 3. 功能与平台依赖矩阵
 

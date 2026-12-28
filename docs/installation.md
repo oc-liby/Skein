@@ -230,14 +230,14 @@ rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
 - `known_hosts`（Skein 管理的 TOFU 主机密钥）
 - `run/ipc.token`、`run/daemon.sock`（Unix；Windows 为每数据目录派生的命名管道）
 
-**从 Vela 升级的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧 Vela 默认目录（Linux `~/.local/share/vela`、macOS `~/Library/Application Support/dev.Vela.Vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会自动迁移。
+**从 Vela 升级的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧 Vela 默认目录（Linux `~/.local/share/vela`、macOS `~/Library/Application Support/dev.Vela.Vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会跨目录复制旧默认目录；但若所指目录内只有 `vela.db` 而无 `skein.db`，会在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件备份（不覆盖已有 `skein.db`，锁保护、幂等）。
 
 ## 6. 升级
 
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
 2. 停止 daemon（`systemctl --user stop skein-daemon` 或托盘退出/系统服务停止；从 Vela 升级时先停止旧的 `vela-daemon`/`VelaDaemon` 服务）；
 3. 安装新包（deb/MSI/NSIS/dmg/pkg 或替换二进制）；
-4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v9），并按上一节规则完成默认数据目录的 Vela→Skein 迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
+4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v9），并按上一节规则完成默认数据目录的跨目录迁移，或显式数据目录内 `vela.db`→`skein.db` 的就地迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `skein --json health`、`skein --json version` 与事件序号。
 
 安装包升级不会自动迁移 OS Keychain 主密钥或外部服务器；若从 Vela 升级，`skein-daemon` 在找不到新 Keychain 服务名 `dev.skein.Skein` 时会回退读取旧 `dev.vela.Vela` 条目并回写新服务名。跨机迁移请按 `docs/backup-restore.md` 处理。
