@@ -4777,6 +4777,242 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
+name = "skein-agent"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "fs2",
+ "hex",
+ "ipnet",
+ "libc",
+ "quinn",
+ "rand 0.8.8",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-daemon",
+ "skein-ipc",
+ "skein-network",
+ "skein-server",
+ "skein-types",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "skein-cli"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "skein-agent",
+ "skein-daemon",
+ "skein-ipc",
+ "skein-network",
+ "skein-server",
+ "skein-types",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "skein-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "encoding_rs",
+ "getrandom 0.4.4",
+ "hex",
+ "hmac 0.13.0",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "skein-types",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "skein-daemon"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "base64 0.23.1",
+ "chacha20poly1305",
+ "chrono",
+ "clap",
+ "fs2",
+ "hex",
+ "hmac 0.12.1",
+ "ipnet",
+ "keyring",
+ "portable-pty",
+ "rand 0.8.8",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-agent",
+ "skein-core",
+ "skein-ipc",
+ "skein-network",
+ "skein-server",
+ "skein-store",
+ "skein-types",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "skein-gui"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "fs2",
+ "hex",
+ "libc",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-ipc",
+ "skein-types",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "skein-ipc"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "directories",
+ "hex",
+ "hmac 0.12.1",
+ "libc",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-types",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "skein-network"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "encoding_rs",
+ "hex",
+ "if-addrs",
+ "ipnet",
+ "libc",
+ "quinn",
+ "rand 0.8.8",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-types",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "x509-parser",
+]
+
+[[package]]
+name = "skein-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "clap",
+ "hex",
+ "ipnet",
+ "quinn",
+ "rand 0.8.8",
+ "rusqlite",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-network",
+ "skein-types",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "skein-store"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skein-core",
+ "skein-types",
+ "tempfile",
+]
+
+[[package]]
+name = "skein-types"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5825,242 +6061,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vela-agent"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "chrono",
- "clap",
- "fs2",
- "hex",
- "ipnet",
- "libc",
- "quinn",
- "rand 0.8.8",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "vela-daemon",
- "vela-ipc",
- "vela-network",
- "vela-server",
- "vela-types",
-]
-
-[[package]]
-name = "vela-cli"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "clap",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "vela-agent",
- "vela-daemon",
- "vela-ipc",
- "vela-network",
- "vela-server",
- "vela-types",
-]
-
-[[package]]
-name = "vela-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "encoding_rs",
- "getrandom 0.4.4",
- "hex",
- "hmac 0.13.0",
- "russh",
- "russh-sftp",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tracing",
- "url",
- "vela-types",
- "zeroize",
-]
-
-[[package]]
-name = "vela-daemon"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "base64 0.23.1",
- "chacha20poly1305",
- "chrono",
- "clap",
- "fs2",
- "hex",
- "hmac 0.12.1",
- "ipnet",
- "keyring",
- "portable-pty",
- "rand 0.8.8",
- "russh",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "vela-agent",
- "vela-core",
- "vela-ipc",
- "vela-network",
- "vela-server",
- "vela-store",
- "vela-types",
- "zeroize",
-]
-
-[[package]]
-name = "vela-gui"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "fs2",
- "hex",
- "libc",
- "ring",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "url",
- "vela-ipc",
- "vela-types",
-]
-
-[[package]]
-name = "vela-ipc"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "directories",
- "hex",
- "hmac 0.12.1",
- "libc",
- "rand 0.8.8",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "vela-types",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "vela-network"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.23.1",
- "bytes",
- "chrono",
- "encoding_rs",
- "hex",
- "if-addrs",
- "ipnet",
- "libc",
- "quinn",
- "rand 0.8.8",
- "rcgen",
- "ring",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "tokio",
- "tokio-rustls",
- "tracing",
- "vela-types",
- "x509-parser",
-]
-
-[[package]]
-name = "vela-server"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "clap",
- "hex",
- "ipnet",
- "quinn",
- "rand 0.8.8",
- "rusqlite",
- "rustls",
- "rustls-pemfile",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
- "url",
- "vela-network",
- "vela-types",
-]
-
-[[package]]
-name = "vela-store"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "vela-core",
- "vela-types",
-]
-
-[[package]]
-name = "vela-types"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
 
 [[package]]
 name = "version-compare"

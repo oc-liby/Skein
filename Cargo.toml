@@ -1,16 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/vela-types",
-    "crates/vela-network",
-    "crates/vela-core",
-    "crates/vela-store",
-    "crates/vela-ipc",
-    "crates/vela-daemon",
-    "crates/vela-cli",
-    "crates/vela-agent",
-    "crates/vela-server",
-    "crates/vela-gui",
+    "crates/skein-types",
+    "crates/skein-network",
+    "crates/skein-core",
+    "crates/skein-store",
+    "crates/skein-ipc",
+    "crates/skein-daemon",
+    "crates/skein-cli",
+    "crates/skein-agent",
+    "crates/skein-server",
+    "crates/skein-gui",
 ]
 
 [workspace.package]
@@ -19,13 +19,13 @@ edition = "2024"
 rust-version = "1.92"
 
 [workspace.dependencies]
-vela-types = { path = "crates/vela-types" }
-vela-network = { path = "crates/vela-network" }
-vela-core = { path = "crates/vela-core" }
-vela-store = { path = "crates/vela-store" }
-vela-ipc = { path = "crates/vela-ipc" }
-vela-agent = { path = "crates/vela-agent" }
-vela-server = { path = "crates/vela-server" }
+skein-types = { path = "crates/skein-types" }
+skein-network = { path = "crates/skein-network" }
+skein-core = { path = "crates/skein-core" }
+skein-store = { path = "crates/skein-store" }
+skein-ipc = { path = "crates/skein-ipc" }
+skein-agent = { path = "crates/skein-agent" }
+skein-server = { path = "crates/skein-server" }
 
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
