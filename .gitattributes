@@ -1,0 +1,2 @@
+# Migration SQL checksums are byte-sensitive; keep published files LF on every platform.
+crates/skein-store/migrations/*.sql text eol=lf

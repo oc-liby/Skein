@@ -1,4 +1,4 @@
--- Skein schema v2: per-host SSH verification, algorithm preferences, and
+-- Vela schema v2: per-host SSH verification, algorithm preferences, and
 -- reconnect policy. No secret material is stored in any column.
 
 ALTER TABLE hosts ADD COLUMN host_key_policy TEXT NOT NULL DEFAULT 'accept_new'

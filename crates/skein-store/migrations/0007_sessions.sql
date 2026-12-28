@@ -1,4 +1,4 @@
--- Skein schema v7: durable session checkpoints for daemon crash recovery.
+-- Vela schema v7: durable session checkpoints for daemon crash recovery.
 -- Output bytes stay in memory; only non-secret reconnect metadata is stored.
 
 CREATE TABLE sessions (

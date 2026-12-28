@@ -1,4 +1,4 @@
--- Skein schema v1: local-first configuration, operations, and auditability.
+-- Vela schema v1: local-first configuration, operations, and auditability.
 -- Secrets are never stored here in plaintext; hosts only carry credential_ref.
 
 CREATE TABLE groups (

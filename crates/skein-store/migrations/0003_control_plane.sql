@@ -1,4 +1,4 @@
--- Skein schema v3: proxy/jump host configuration and operational query indexes.
+-- Vela schema v3: proxy/jump host configuration and operational query indexes.
 -- Secrets remain outside SQLite; proxy credentials are referenced by ID only.
 
 ALTER TABLE hosts ADD COLUMN proxy_url TEXT;

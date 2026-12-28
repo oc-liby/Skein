@@ -1,4 +1,4 @@
--- Skein schema v10: durable forward traffic history samples.
+-- Vela schema v10: durable forward traffic history samples.
 CREATE TABLE forward_traffic_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     forward_id TEXT NOT NULL,
