@@ -121,7 +121,7 @@ impl AppPaths {
             },
         };
         let data_dir = match explicit_data_dir {
-            Some(path) => path,
+            Some(path) => resolve_data_dir(Some(&path), &path, None)?,
             None => {
                 let default = default_data_dir()?;
                 let legacy = legacy_default_data_dir();
@@ -193,12 +193,57 @@ fn resolve_data_dir(
     legacy_dir: Option<&Path>,
 ) -> SkeinResult<PathBuf> {
     if let Some(path) = explicit {
+        migrate_legacy_database_in_place(path)?;
         return Ok(path.to_path_buf());
     }
     if let Some(legacy_dir) = legacy_dir {
         migrate_legacy_data_if_needed(legacy_dir, default_dir)?;
     }
+    migrate_legacy_database_in_place(default_dir)?;
     Ok(default_dir.to_path_buf())
+}
+
+fn acquire_migration_lock(dir: &Path) -> SkeinResult<fs::File> {
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(MIGRATION_LOCK_FILE))
+        .map_err(|error| {
+            SkeinError::internal(format!(
+                "cannot open legacy migration lock in {}: {error}",
+                dir.display()
+            ))
+        })?;
+    lock_file.lock_exclusive().map_err(|error| {
+        SkeinError::internal(format!(
+            "cannot acquire legacy migration lock in {}: {error}",
+            dir.display()
+        ))
+    })?;
+    Ok(lock_file)
+}
+
+fn stage_legacy_database(source_dir: &Path, staging: &Path) -> SkeinResult<()> {
+    let legacy_db = source_dir.join(LEGACY_DATABASE_FILE);
+    fs::copy(&legacy_db, staging.join(DATABASE_FILE)).map_err(|error| {
+        SkeinError::internal(format!(
+            "cannot copy legacy database {}: {error}",
+            legacy_db.display()
+        ))
+    })?;
+    copy_if_exists(
+        &source_dir.join(LEGACY_DATABASE_WAL_FILE),
+        &staging.join(DATABASE_WAL_FILE),
+        "database WAL",
+    )?;
+    copy_if_exists(
+        &source_dir.join(LEGACY_DATABASE_SHM_FILE),
+        &staging.join(DATABASE_SHM_FILE),
+        "database SHM",
+    )?;
+    Ok(())
 }
 
 fn migrate_legacy_data_if_needed(legacy_dir: &Path, new_dir: &Path) -> SkeinResult<()> {
@@ -212,24 +257,7 @@ fn migrate_legacy_data_if_needed(legacy_dir: &Path, new_dir: &Path) -> SkeinResu
     }
 
     create_private_dir(new_dir)?;
-    let lock_file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(new_dir.join(MIGRATION_LOCK_FILE))
-        .map_err(|error| {
-            SkeinError::internal(format!(
-                "cannot open legacy migration lock in {}: {error}",
-                new_dir.display()
-            ))
-        })?;
-    lock_file.lock_exclusive().map_err(|error| {
-        SkeinError::internal(format!(
-            "cannot acquire legacy migration lock in {}: {error}",
-            new_dir.display()
-        ))
-    })?;
+    let _lock = acquire_migration_lock(new_dir)?;
 
     if target_db.exists() || !legacy_db.is_file() {
         return Ok(());
@@ -245,22 +273,7 @@ fn migrate_legacy_data_if_needed(legacy_dir: &Path, new_dir: &Path) -> SkeinResu
     })?;
 
     let result = (|| -> SkeinResult<()> {
-        fs::copy(&legacy_db, staging.join(DATABASE_FILE)).map_err(|error| {
-            SkeinError::internal(format!(
-                "cannot copy legacy database {}: {error}",
-                legacy_db.display()
-            ))
-        })?;
-        copy_if_exists(
-            &legacy_dir.join(LEGACY_DATABASE_WAL_FILE),
-            &staging.join(DATABASE_WAL_FILE),
-            "database WAL",
-        )?;
-        copy_if_exists(
-            &legacy_dir.join(LEGACY_DATABASE_SHM_FILE),
-            &staging.join(DATABASE_SHM_FILE),
-            "database SHM",
-        )?;
+        stage_legacy_database(legacy_dir, &staging)?;
         let legacy_vault = legacy_dir.join(VAULT_DIR);
         if legacy_vault.is_dir() {
             copy_tree(&legacy_vault, &staging.join(VAULT_DIR))?;
@@ -271,6 +284,35 @@ fn migrate_legacy_data_if_needed(legacy_dir: &Path, new_dir: &Path) -> SkeinResu
             "GUI window state",
         )?;
         install_staged_migration(&staging, new_dir)
+    })();
+    let _ = remove_any_if_exists(&staging);
+    result
+}
+
+fn migrate_legacy_database_in_place(data_dir: &Path) -> SkeinResult<()> {
+    let legacy_db = data_dir.join(LEGACY_DATABASE_FILE);
+    let target_db = data_dir.join(DATABASE_FILE);
+    if target_db.exists() || !legacy_db.is_file() {
+        return Ok(());
+    }
+
+    let _lock = acquire_migration_lock(data_dir)?;
+    if target_db.exists() || !legacy_db.is_file() {
+        return Ok(());
+    }
+
+    let staging = data_dir.join(MIGRATION_STAGING_DIR);
+    remove_any_if_exists(&staging)?;
+    fs::create_dir_all(&staging).map_err(|error| {
+        SkeinError::internal(format!(
+            "cannot create legacy migration staging directory {}: {error}",
+            staging.display()
+        ))
+    })?;
+
+    let result = (|| -> SkeinResult<()> {
+        stage_legacy_database(data_dir, &staging)?;
+        install_staged_database(&staging, data_dir)
     })();
     let _ = remove_any_if_exists(&staging);
     result
@@ -355,10 +397,14 @@ fn install_staged_migration(staging: &Path, new_dir: &Path) -> SkeinResult<()> {
         })?;
     }
 
+    install_staged_database(staging, new_dir)
+}
+
+fn install_staged_database(staging: &Path, target_dir: &Path) -> SkeinResult<()> {
     for name in [DATABASE_WAL_FILE, DATABASE_SHM_FILE] {
         let staged = staging.join(name);
         if staged.is_file() {
-            let target = new_dir.join(name);
+            let target = target_dir.join(name);
             remove_any_if_exists(&target)?;
             fs::rename(&staged, &target).map_err(|error| {
                 SkeinError::internal(format!(
@@ -370,7 +416,7 @@ fn install_staged_migration(staging: &Path, new_dir: &Path) -> SkeinResult<()> {
     }
 
     let staged_db = staging.join(DATABASE_FILE);
-    let target_db = new_dir.join(DATABASE_FILE);
+    let target_db = target_dir.join(DATABASE_FILE);
     if target_db.exists() {
         return Ok(());
     }
@@ -602,19 +648,101 @@ pub fn load_or_create_token(path: &Path) -> SkeinResult<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use skein_core::{HealthRepository, MutationMeta};
+    use skein_store::{CURRENT_SCHEMA_VERSION, SqliteStore};
+    use skein_types::{RequestId, SettingsSetParams};
     use std::collections::HashMap;
-    use std::sync::{Arc, Barrier};
+    use std::ffi::OsString;
+    use std::sync::{Arc, Barrier, Mutex};
     use tempfile::tempdir;
 
-    fn seed_legacy_data_dir(root: &Path) {
+    static ENV_DATA_DIR_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvDataDirRestore {
+        skein: Option<OsString>,
+        vela: Option<OsString>,
+    }
+
+    impl EnvDataDirRestore {
+        fn capture() -> Self {
+            Self {
+                skein: std::env::var_os("SKEIN_DATA_DIR"),
+                vela: std::env::var_os("VELA_DATA_DIR"),
+            }
+        }
+    }
+
+    impl Drop for EnvDataDirRestore {
+        fn drop(&mut self) {
+            // SAFETY: only tests in this module mutate these variables, serialized by ENV_DATA_DIR_LOCK.
+            unsafe {
+                match self.skein.take() {
+                    Some(value) => std::env::set_var("SKEIN_DATA_DIR", value),
+                    None => std::env::remove_var("SKEIN_DATA_DIR"),
+                }
+                match self.vela.take() {
+                    Some(value) => std::env::set_var("VELA_DATA_DIR", value),
+                    None => std::env::remove_var("VELA_DATA_DIR"),
+                }
+            }
+        }
+    }
+
+    fn test_endpoint() -> &'static str {
+        if cfg!(windows) {
+            r"\\.\pipe\skein-migration-test"
+        } else {
+            "/tmp/skein-migration-test.sock"
+        }
+    }
+
+    fn write_real_database(path: &Path, retention_rows: u64) {
+        let store = SqliteStore::open(path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        let meta = MutationMeta {
+            method: "settings.set".to_owned(),
+            request_id: RequestId::new(),
+            actor: "migration-test".to_owned(),
+            idempotency_key: None,
+            request_hash: "migration-test-hash".to_owned(),
+            at: chrono::Utc::now(),
+        };
+        store
+            .set_setting(
+                "settings.set",
+                &SettingsSetParams {
+                    key: "events.retention_max_rows".to_owned(),
+                    value: serde_json::json!(retention_rows),
+                },
+                &meta,
+            )
+            .unwrap();
+    }
+
+    fn assert_real_database(path: &Path, expected_retention_rows: u64) {
+        let store = SqliteStore::open(path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            store.read_setting("events.retention_max_rows").unwrap(),
+            Some(serde_json::json!(expected_retention_rows))
+        );
+    }
+
+    fn seed_legacy_runtime_data(root: &Path) {
         fs::create_dir_all(root.join("vault")).unwrap();
+        fs::create_dir_all(root.join("run")).unwrap();
+        fs::write(root.join("vault").join("credentials.json"), b"legacy-vault").unwrap();
+        fs::write(root.join("vault").join("master.key"), b"legacy-master-key").unwrap();
+        fs::write(root.join("gui-window-state.json"), b"{\"width\":1180}").unwrap();
+        fs::write(root.join("daemon.lock"), b"1234").unwrap();
+        fs::write(root.join("run").join("ipc.token"), b"legacy-token").unwrap();
+    }
+
+    fn seed_fake_legacy_database_files(root: &Path) {
         fs::create_dir_all(root.join("run")).unwrap();
         fs::write(root.join("vela.db"), b"legacy-db").unwrap();
         fs::write(root.join("vela.db-wal"), b"legacy-wal").unwrap();
         fs::write(root.join("vela.db-shm"), b"legacy-shm").unwrap();
-        fs::write(root.join("vault").join("credentials.json"), b"legacy-vault").unwrap();
-        fs::write(root.join("vault").join("master.key"), b"legacy-master-key").unwrap();
-        fs::write(root.join("gui-window-state.json"), b"{\"width\":1180}").unwrap();
         fs::write(root.join("daemon.lock"), b"1234").unwrap();
         fs::write(root.join("run").join("ipc.token"), b"legacy-token").unwrap();
     }
@@ -649,31 +777,33 @@ mod tests {
     }
 
     #[test]
-    fn explicit_data_dir_skips_legacy_migration() {
+    fn explicit_data_dir_does_not_copy_legacy_default_data() {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("legacy");
         let default = dir.path().join("default");
         let explicit = dir.path().join("explicit");
-        seed_legacy_data_dir(&legacy);
+        fs::create_dir_all(&explicit).unwrap();
+        write_real_database(&legacy.join("vela.db"), 987);
+        seed_legacy_runtime_data(&legacy);
 
         let resolved = resolve_data_dir(Some(&explicit), &default, Some(&legacy)).unwrap();
         assert_eq!(resolved, explicit);
         assert!(!default.exists());
         assert!(!default.join("skein.db").exists());
+        assert!(!explicit.join("skein.db").exists());
     }
 
     #[test]
-    fn migrates_legacy_data_without_runtime_lock_or_token() {
+    fn migrates_real_legacy_database_and_runtime_data() {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("legacy");
         let new = dir.path().join("new");
-        seed_legacy_data_dir(&legacy);
+        write_real_database(&legacy.join("vela.db"), 321);
+        seed_legacy_runtime_data(&legacy);
 
         migrate_legacy_data_if_needed(&legacy, &new).unwrap();
 
-        assert_eq!(fs::read(new.join("skein.db")).unwrap(), b"legacy-db");
-        assert_eq!(fs::read(new.join("skein.db-wal")).unwrap(), b"legacy-wal");
-        assert_eq!(fs::read(new.join("skein.db-shm")).unwrap(), b"legacy-shm");
+        assert_real_database(&new.join("skein.db"), 321);
         assert_eq!(
             fs::read(new.join("vault").join("credentials.json")).unwrap(),
             b"legacy-vault"
@@ -693,6 +823,7 @@ mod tests {
         assert!(!new.join(MIGRATION_STAGING_DIR).exists());
 
         assert!(legacy.join("vela.db").is_file());
+        assert_real_database(&legacy.join("vela.db"), 321);
         assert!(legacy.join("run").join("ipc.token").is_file());
         assert!(legacy.join("daemon.lock").is_file());
     }
@@ -702,10 +833,11 @@ mod tests {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("legacy");
         let new = dir.path().join("new");
-        seed_legacy_data_dir(&legacy);
+        write_real_database(&legacy.join("vela.db"), 321);
+        seed_legacy_runtime_data(&legacy);
 
         migrate_legacy_data_if_needed(&legacy, &new).unwrap();
-        fs::write(legacy.join("vela.db"), b"changed-legacy-db").unwrap();
+        write_real_database(&legacy.join("vela.db"), 999);
         fs::write(
             legacy.join("vault").join("credentials.json"),
             b"changed-vault",
@@ -713,21 +845,117 @@ mod tests {
         .unwrap();
         migrate_legacy_data_if_needed(&legacy, &new).unwrap();
 
-        assert_eq!(fs::read(new.join("skein.db")).unwrap(), b"legacy-db");
+        assert_real_database(&new.join("skein.db"), 321);
         assert_eq!(
             fs::read(new.join("vault").join("credentials.json")).unwrap(),
             b"legacy-vault"
         );
 
         let another = dir.path().join("another");
-        fs::create_dir_all(&another).unwrap();
-        fs::write(another.join("skein.db"), b"existing-new-db").unwrap();
+        write_real_database(&another.join("skein.db"), 111);
         migrate_legacy_data_if_needed(&legacy, &another).unwrap();
-        assert_eq!(
-            fs::read(another.join("skein.db")).unwrap(),
-            b"existing-new-db"
-        );
+        assert_real_database(&another.join("skein.db"), 111);
         assert!(!another.join("vault").exists());
+    }
+
+    #[test]
+    fn copies_legacy_database_sidecars_in_both_modes() {
+        let dir = tempdir().unwrap();
+        let legacy = dir.path().join("legacy");
+        let new = dir.path().join("new");
+        seed_fake_legacy_database_files(&legacy);
+
+        migrate_legacy_data_if_needed(&legacy, &new).unwrap();
+        assert_eq!(fs::read(new.join("skein.db")).unwrap(), b"legacy-db");
+        assert_eq!(fs::read(new.join("skein.db-wal")).unwrap(), b"legacy-wal");
+        assert_eq!(fs::read(new.join("skein.db-shm")).unwrap(), b"legacy-shm");
+        assert!(!new.join("daemon.lock").exists());
+        assert!(!new.join("run").exists());
+
+        let in_place = dir.path().join("in-place");
+        seed_fake_legacy_database_files(&in_place);
+        migrate_legacy_database_in_place(&in_place).unwrap();
+        assert_eq!(fs::read(in_place.join("skein.db")).unwrap(), b"legacy-db");
+        assert_eq!(
+            fs::read(in_place.join("skein.db-wal")).unwrap(),
+            b"legacy-wal"
+        );
+        assert_eq!(
+            fs::read(in_place.join("skein.db-shm")).unwrap(),
+            b"legacy-shm"
+        );
+        assert!(in_place.join("vela.db").is_file());
+        assert!(in_place.join("vela.db-wal").is_file());
+        assert!(in_place.join("vela.db-shm").is_file());
+        assert!(in_place.join("run").join("ipc.token").is_file());
+        assert!(!in_place.join(MIGRATION_STAGING_DIR).exists());
+    }
+
+    #[test]
+    fn explicit_data_dir_migrates_legacy_database_in_place() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path().join("explicit");
+        write_real_database(&data_dir.join("vela.db"), 321);
+        seed_legacy_runtime_data(&data_dir);
+
+        let paths = AppPaths::resolve(Some(&data_dir), Some(test_endpoint())).unwrap();
+        assert_eq!(paths.data_dir, data_dir);
+        assert_eq!(paths.database_path, data_dir.join("skein.db"));
+        assert!(data_dir.join("vela.db").is_file());
+        assert!(data_dir.join("vault").join("credentials.json").is_file());
+        assert!(data_dir.join("daemon.lock").is_file());
+        assert!(data_dir.join("run").join("ipc.token").is_file());
+        assert_real_database(&paths.database_path, 321);
+
+        write_real_database(&data_dir.join("vela.db"), 999);
+        let again = AppPaths::resolve(Some(&data_dir), Some(test_endpoint())).unwrap();
+        assert_eq!(again.database_path, data_dir.join("skein.db"));
+        assert_real_database(&again.database_path, 321);
+
+        let empty = dir.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        let empty_paths = AppPaths::resolve(Some(&empty), Some(test_endpoint())).unwrap();
+        assert_eq!(empty_paths.database_path, empty.join("skein.db"));
+        assert!(!empty_paths.database_path.exists());
+        assert!(!empty.join(MIGRATION_LOCK_FILE).exists());
+
+        let existing = dir.path().join("existing");
+        write_real_database(&existing.join("skein.db"), 111);
+        write_real_database(&existing.join("vela.db"), 321);
+        let existing_paths = AppPaths::resolve(Some(&existing), Some(test_endpoint())).unwrap();
+        assert_real_database(&existing_paths.database_path, 111);
+    }
+
+    #[test]
+    fn env_data_dir_sources_migrate_in_place() {
+        let _lock = ENV_DATA_DIR_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = EnvDataDirRestore::capture();
+
+        let dir_skein = tempdir().unwrap();
+        write_real_database(&dir_skein.path().join("vela.db"), 321);
+        // SAFETY: env mutation is serialized by ENV_DATA_DIR_LOCK above.
+        unsafe {
+            std::env::remove_var("VELA_DATA_DIR");
+            std::env::set_var("SKEIN_DATA_DIR", dir_skein.path());
+        }
+        let paths = AppPaths::resolve(None, Some(test_endpoint())).unwrap();
+        assert_eq!(paths.database_path, dir_skein.path().join("skein.db"));
+        assert_real_database(&paths.database_path, 321);
+        assert!(dir_skein.path().join("vela.db").is_file());
+
+        let dir_vela = tempdir().unwrap();
+        write_real_database(&dir_vela.path().join("vela.db"), 654);
+        // SAFETY: env mutation is serialized by ENV_DATA_DIR_LOCK above.
+        unsafe {
+            std::env::remove_var("SKEIN_DATA_DIR");
+            std::env::set_var("VELA_DATA_DIR", dir_vela.path());
+        }
+        let paths = AppPaths::resolve(None, Some(test_endpoint())).unwrap();
+        assert_eq!(paths.database_path, dir_vela.path().join("skein.db"));
+        assert_real_database(&paths.database_path, 654);
+        assert!(dir_vela.path().join("vela.db").is_file());
     }
 
     #[test]
@@ -735,7 +963,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("legacy");
         let new = dir.path().join("new");
-        seed_legacy_data_dir(&legacy);
+        write_real_database(&legacy.join("vela.db"), 321);
+        seed_legacy_runtime_data(&legacy);
 
         let barrier = Arc::new(Barrier::new(4));
         let mut workers = Vec::new();
@@ -752,13 +981,38 @@ mod tests {
             worker.join().unwrap().unwrap();
         }
 
-        assert_eq!(fs::read(new.join("skein.db")).unwrap(), b"legacy-db");
-        assert_eq!(fs::read(new.join("skein.db-wal")).unwrap(), b"legacy-wal");
+        assert_real_database(&new.join("skein.db"), 321);
         assert_eq!(
             fs::read(new.join("vault").join("master.key")).unwrap(),
             b"legacy-master-key"
         );
         assert!(!new.join(MIGRATION_STAGING_DIR).exists());
+    }
+
+    #[test]
+    fn concurrent_in_place_migration_is_safe() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path().join("in-place-concurrent");
+        write_real_database(&data_dir.join("vela.db"), 654);
+
+        let barrier = Arc::new(Barrier::new(4));
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let data_dir = data_dir.clone();
+            let barrier = barrier.clone();
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                AppPaths::resolve(Some(&data_dir), Some(test_endpoint()))
+            }));
+        }
+        for worker in workers {
+            let paths = worker.join().unwrap().unwrap();
+            assert_eq!(paths.database_path, data_dir.join("skein.db"));
+        }
+
+        assert_real_database(&data_dir.join("skein.db"), 654);
+        assert!(data_dir.join("vela.db").is_file());
+        assert!(!data_dir.join(MIGRATION_STAGING_DIR).exists());
     }
 
     #[test]

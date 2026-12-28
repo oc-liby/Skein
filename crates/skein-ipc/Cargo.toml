@@ -32,4 +32,6 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 chrono.workspace = true
+skein-core.workspace = true
+skein-store.workspace = true
 tempfile.workspace = true
