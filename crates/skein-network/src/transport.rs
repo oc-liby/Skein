@@ -164,7 +164,7 @@ fn alternate_local_server_name(server_name: &ServerName<'_>) -> Option<ServerNam
             } else {
                 return None;
             };
-            if prefix.is_empty() || prefix.contains('.') || !prefix.starts_with("node-") {
+            if prefix.is_empty() {
                 return None;
             }
             format!("{prefix}.{target_suffix}")
@@ -524,6 +524,31 @@ mod tests {
         let client_config =
             Arc::new(build_client_tls_config(ca.cert_pem(), None, &[b"test/1"]).unwrap());
         let _stream = complete_tls_handshake(server_config, client_config, "skein.local").await;
+    }
+
+    #[tokio::test]
+    async fn old_vela_local_name_accepts_new_dual_san_server_certificate() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        let server = ca
+            .issue_server_certificate(&["skein.local".to_owned()], &[], 7)
+            .unwrap();
+        let server_config = build_server_tls_config(
+            &server.cert_pem,
+            server.key_pem.as_deref().unwrap(),
+            Some(ca.cert_pem()),
+            &[b"test/1"],
+            true,
+        )
+        .unwrap();
+        let roots = build_root_store(ca.cert_pem()).unwrap();
+        let mut old_client = ClientConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        old_client.alpn_protocols = vec![b"test/1".to_vec()];
+        let _stream =
+            complete_tls_handshake(server_config, Arc::new(old_client), "vela.local").await;
     }
 
     #[tokio::test]
