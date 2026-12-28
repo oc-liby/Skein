@@ -45,19 +45,77 @@ function contrastRatio(first: string, second: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function hexChannels(hex: string): [number, number, number] {
+  const value = hex.replace("#", "");
+  return [0, 2, 4].map((offset) =>
+    Number.parseInt(value.slice(offset, offset + 2), 16),
+  ) as [number, number, number];
+}
+
+function composite(rgba: string, backgroundHex: string): string {
+  const match = rgba.match(
+    /rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/,
+  );
+  if (!match) {
+    throw new Error(`unsupported color ${rgba}`);
+  }
+  const foreground = match.slice(1, 4).map(Number);
+  const alpha = Number(match[4]);
+  const background = hexChannels(backgroundHex);
+  const blended = foreground.map((channel, index) =>
+    Math.round(channel * alpha + background[index] * (1 - alpha)),
+  );
+  return `#${blended
+    .map((channel) => channel.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
 describe("theme tokens", () => {
   it("keeps the light theme sidebar and primary text readable", () => {
     const light = selectorBlock('[data-theme="light"]');
     const sidebarBg = tokenValue(light, "--sidebar-bg");
     const sidebarText = tokenValue(light, "--sidebar-text");
+    const sidebarMuted = tokenValue(light, "--sidebar-muted");
     const accent = tokenValue(light, "--accent");
     const surface = tokenValue(light, "--surface");
+    const text = tokenValue(light, "--text");
     const muted = tokenValue(light, "--text-muted");
 
     expect(relativeLuminance(sidebarBg)).toBeGreaterThan(0.85);
     expect(contrastRatio(sidebarBg, sidebarText)).toBeGreaterThan(10);
+    expect(contrastRatio(sidebarBg, sidebarMuted)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(surface, accent)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(surface, text)).toBeGreaterThanOrEqual(12);
     expect(contrastRatio(surface, muted)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("uses a soft cool canvas, blue accent, and readable semantic pills", () => {
+    const light = selectorBlock('[data-theme="light"]');
+    const surface = tokenValue(light, "--surface");
+    const canvas = tokenValue(light, "--bg");
+    const accentRgb = hexChannels(tokenValue(light, "--accent"));
+
+    expect(canvas).not.toBe("#ffffff");
+    expect(relativeLuminance(canvas)).toBeGreaterThan(0.85);
+    expect(relativeLuminance(canvas)).toBeLessThan(0.96);
+    expect(accentRgb[2]).toBeGreaterThan(accentRgb[1]);
+    expect(accentRgb[1]).toBeGreaterThan(accentRgb[0]);
+
+    const pills = [
+      ["--accent", "--accent-soft"],
+      ["--success", "--success-soft"],
+      ["--amber", "--amber-soft"],
+      ["--danger", "--danger-soft"],
+      ["--blue", "--blue-soft"],
+      ["--violet", "--violet-soft"],
+    ] as const;
+    for (const [foreground, background] of pills) {
+      const pillBackground = composite(tokenValue(light, background), surface);
+      expect(
+        contrastRatio(tokenValue(light, foreground), pillBackground),
+        `${foreground} on ${background}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("defines theme-dependent sidebar and status tokens in both themes", () => {
@@ -112,5 +170,7 @@ describe("theme tokens", () => {
     expect(relativeLuminance(tokenValue(dark, "--sidebar-bg"))).toBeLessThan(
       0.05,
     );
+    expect(tokenValue(dark, "--bg")).toBe("#07111a");
+    expect(tokenValue(dark, "--accent")).toBe("#35d6c4");
   });
 });
