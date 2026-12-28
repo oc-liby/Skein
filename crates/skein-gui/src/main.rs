@@ -11,6 +11,7 @@ mod window_state;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -152,6 +153,55 @@ fn save_export_file(app: AppHandle, request: SaveExportRequest) -> Result<String
         ))
     })?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn open_in_folder(path: String) -> Result<(), SkeinError> {
+    let folder = resolve_folder_target(Path::new(&path))?;
+    let mut command = if cfg!(target_os = "windows") {
+        let mut command = std::process::Command::new("explorer.exe");
+        command.arg(&folder);
+        command
+    } else if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg(&folder);
+        command
+    } else {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(&folder);
+        command
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map_err(|error| {
+        SkeinError::unavailable(format!("cannot open folder {}: {error}", folder.display()))
+    })?;
+    Ok(())
+}
+
+fn resolve_folder_target(path: &Path) -> SkeinResult<PathBuf> {
+    if !path.is_absolute() {
+        return Err(SkeinError::validation("folder path must be absolute"));
+    }
+    if !path.exists() {
+        return Err(SkeinError::not_found(format!(
+            "folder path does not exist: {}",
+            path.display()
+        )));
+    }
+    if path.is_dir() {
+        return Ok(path.to_path_buf());
+    }
+    path.parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| SkeinError::validation("path has no parent directory"))
 }
 
 fn sanitize_export_file_name(raw: &str) -> SkeinResult<String> {
@@ -359,6 +409,7 @@ fn main() {
             bridge_status,
             bridge_reconnect,
             save_export_file,
+            open_in_folder,
             daemon_control_status,
             daemon_start,
             autostart_get,
@@ -619,5 +670,22 @@ mod tests {
             std::io::ErrorKind::PermissionDenied,
             "denied"
         )));
+    }
+
+    #[test]
+    fn folder_target_must_be_existing_absolute_path() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(
+            resolve_folder_target(dir.path()).expect("existing directory"),
+            dir.path()
+        );
+        let file = dir.path().join("agent.exe");
+        fs::write(&file, b"fake").expect("write file");
+        assert_eq!(
+            resolve_folder_target(&file).expect("file parent"),
+            dir.path()
+        );
+        assert!(resolve_folder_target(Path::new("relative/path")).is_err());
+        assert!(resolve_folder_target(&dir.path().join("missing")).is_err());
     }
 }

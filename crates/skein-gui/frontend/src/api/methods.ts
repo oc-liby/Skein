@@ -60,10 +60,12 @@ export const RPC = {
   NETWORK_VIP_LIST: "network.vip.list",
   NETWORK_TOKEN_CREATE: "network.token.create",
   NETWORK_SET_DIRECT_MODE: "network.set_direct_mode",
+  NETWORK_TEST: "network.test",
 
   NODE_ENROLL: "node.enroll",
   NODE_DEPLOY: "node.deploy",
   NODE_INSTALL_COMMAND: "node.install_command",
+  NODE_AGENT_EXPORT: "node.agent.export",
   NODE_REVOKE: "node.revoke",
 
   SERVICE_LIST: "service.list",

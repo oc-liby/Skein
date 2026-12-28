@@ -920,6 +920,11 @@ async fn install_update(
         InstallAction::Launch { program, args } => {
             let mut command = std::process::Command::new(&program);
             command.args(&args);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000);
+            }
             let child = command.spawn().map_err(|error| {
                 SkeinError::unavailable(format!(
                     "cannot launch update installer {program}: {error}"

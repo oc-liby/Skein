@@ -35,8 +35,12 @@ import type {
   NetworkConnectParams,
   NetworkNodeList,
   NetworkStatus,
+  NetworkTestParams,
+  NetworkTestResult,
   NetworkTokenCreateParams,
   NetworkTokenCreateResult,
+  NodeAgentExportParams,
+  NodeAgentExportResult,
   NodeDeployParams,
   NodeInstallCommandParams,
   NodeInstallCommandResult,
@@ -318,11 +322,21 @@ export const daemonApi = {
     invokeBridgeRpc<NetworkStatus>(RPC.NETWORK_SET_DIRECT_MODE, { mode }).then(
       (r) => r.result,
     ),
+  networkTest: (params: NetworkTestParams): Promise<NetworkTestResult> =>
+    invokeBridgeRpc<NetworkTestResult>(RPC.NETWORK_TEST, params).then(
+      (r) => r.result,
+    ),
 
   nodeInstallCommand: (
     params: NodeInstallCommandParams,
   ): Promise<NodeInstallCommandResult> =>
     invokeBridgeRpc<NodeInstallCommandResult>(RPC.NODE_INSTALL_COMMAND, params).then(
+      (r) => r.result,
+    ),
+  nodeAgentExport: (
+    params: NodeAgentExportParams,
+  ): Promise<NodeAgentExportResult> =>
+    invokeBridgeRpc<NodeAgentExportResult>(RPC.NODE_AGENT_EXPORT, params).then(
       (r) => r.result,
     ),
   nodeDeploy: (

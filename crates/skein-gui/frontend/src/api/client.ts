@@ -235,3 +235,18 @@ export async function saveTextFile(
   downloadTextFile(filename, contents, mime);
   return filename;
 }
+
+export async function openInFolder(path: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw {
+      code: "unavailable",
+      message: "Opening folders is only available in the desktop shell.",
+      retryable: true,
+    } satisfies SkeinError;
+  }
+  try {
+    await invoke<void>("open_in_folder", { path });
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}

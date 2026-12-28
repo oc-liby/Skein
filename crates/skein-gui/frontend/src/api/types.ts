@@ -891,6 +891,8 @@ export interface NetworkConnectParams {
   node_name: string;
   coordination_url: string;
   relay_url?: string | null;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
   ca_file?: string | null;
   ca_cert_pem?: string | null;
   enrollment_token?: string | null;
@@ -938,11 +940,39 @@ export interface NetworkTokenCreateResult {
   max_uses: number;
 }
 
+export interface NetworkTestParams {
+  coordination_url: string;
+  relay_url?: string | null;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
+  ca_file?: string | null;
+  ca_cert_pem?: string | null;
+  network_id?: string | null;
+  timeout_ms?: number | null;
+}
+
+export interface NetworkTestResult {
+  ok: boolean;
+  coordination_url: string;
+  relay_url?: string | null;
+  network_id: string;
+  network_name: string;
+  server_role: ServerRole;
+  server_version: string;
+  protocol_min: number;
+  protocol_max: number;
+  latency_ms: number;
+  checked_at: string;
+  note: string;
+}
+
 export interface NodeInstallCommandParams {
   network_id: string;
   node_name: string;
   coordination_url: string;
   relay_url?: string | null;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
   enrollment_token: string;
   platform?: string | null;
   agent_binary_path?: string | null;
@@ -958,6 +988,41 @@ export interface NodeInstallCommandResult {
   notes: string[];
 }
 
+export interface NodeAgentExportParams {
+  network_id: string;
+  node_name: string;
+  coordination_url: string;
+  relay_url?: string | null;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
+  enrollment_token: string;
+  ca_file?: string | null;
+  ca_cert_pem?: string | null;
+  agent_binary_path?: string | null;
+  output_dir?: string | null;
+  direct_mode?: DirectMode;
+  enable_tun?: boolean;
+  service_proxies?: LoopbackServiceProxy[];
+}
+
+export interface NodeAgentExportResult {
+  platform: string;
+  binary_path: string;
+  source_binary_path: string;
+  directory: string;
+  file_name: string;
+  binary_bytes: number;
+  binary_sha256: string;
+  network_id: string;
+  node_name: string;
+  ca_file?: string | null;
+  start_command: string;
+  default_data_dir: string;
+  log_file_hint: string;
+  stop_command_hint: string;
+  notes: string[];
+}
+
 export type NodeServiceMode =
   | "systemd_user"
   | "systemd_system"
@@ -970,7 +1035,10 @@ export interface NodeDeployParams {
   node_name: string;
   coordination_url: string;
   relay_url?: string | null;
-  ca_cert_pem: string;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
+  ca_cert_pem?: string;
+  ca_file?: string | null;
   enrollment_token: string;
   agent_binary_path: string;
   service_mode?: NodeServiceMode;
@@ -980,6 +1048,7 @@ export interface NodeDeployParams {
   force_install?: boolean;
   wait?: boolean;
   wait_timeout_ms?: number;
+  single_binary?: boolean;
   service_proxies?: LoopbackServiceProxy[];
 }
 
@@ -995,6 +1064,7 @@ export interface NodeDeployResult {
   installed: boolean;
   started: boolean;
   service_unit_path?: string | null;
+  single_binary: boolean;
 }
 
 export interface NodeRevokeParams {

@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  Cable,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Download,
+  FolderOpen,
   Globe2,
   KeyRound,
   Play,
@@ -10,16 +14,17 @@ import {
   ServerCog,
   ShieldCheck,
   Square,
-  Wifi,
   WifiOff,
 } from "lucide-react";
-import { errorMessage } from "../api/client";
+import { errorMessage, openInFolder } from "../api/client";
 import { daemonApi } from "../api/daemon";
 import type {
   DirectMode,
   NetworkConnectParams,
   NetworkNode,
+  NetworkTestResult,
   NetworkTokenCreateResult,
+  NodeAgentExportResult,
   NodeInstallCommandResult,
   NodeServiceMode,
   PeerPathState,
@@ -30,128 +35,43 @@ import {
   Field,
   InlineError,
   StatusBadge,
-  Tabs,
   statusTone,
 } from "../components/ui";
 import { useI18n } from "../i18n";
 import { useAppStore } from "../state/store";
-import {
-  formatBytes,
-  formatDateTime,
-  shortId,
-} from "../utils/format";
+import { formatBytes, formatDateTime, shortId } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
+import {
+  NETWORK_WIZARD_STEPS,
+  draftFromNetworkStatus,
+  initialWizardStep,
+  loadWizardDraft,
+  parseMultilineList,
+  sanitizeWizardDraft,
+  saveWizardDraft,
+  validateServerDraft,
+  type NetworkWizardDraft,
+  type NetworkWizardStep,
+} from "../utils/networkWizard";
 import { parseServiceProxies } from "../utils/serviceProxy";
 import { sortServiceProxyStatuses } from "../utils/serviceProxyState";
 
-type DeployTab = "token" | "install" | "deploy";
-
-interface ConnectForm {
-  network_id: string;
-  node_name: string;
-  coordination_url: string;
-  relay_url: string;
-  ca_file: string;
-  enrollment_token: string;
-  interface_name: string;
-  listen_port: string;
-  direct_mode: DirectMode;
-  enable_tun: boolean;
-  auto_connect: boolean;
-  service_proxies: string;
-}
-
-interface TokenForm {
-  server_url: string;
+interface AdminForm {
+  admin_url: string;
   admin_cert_file: string;
   admin_key_file: string;
   admin_ca_file: string;
-  network_id: string;
   tenant_id: string;
-  node_name: string;
   ttl_seconds: string;
 }
 
-interface InstallForm {
-  network_id: string;
-  node_name: string;
-  coordination_url: string;
-  relay_url: string;
-  ca_file: string;
-  agent_binary_path: string;
-  platform: string;
-  enrollment_token: string;
-  service_proxies: string;
-}
-
-interface DeployForm {
-  host_id: string;
-  network_id: string;
-  node_name: string;
-  coordination_url: string;
-  relay_url: string;
-  ca_cert_pem: string;
-  enrollment_token: string;
-  agent_binary_path: string;
-  service_mode: NodeServiceMode;
-  enable_tun: boolean;
-  relay_only: boolean;
-  force_install: boolean;
-  service_proxies: string;
-}
-
-const EMPTY_CONNECT: ConnectForm = {
-  network_id: "",
-  node_name: "",
-  coordination_url: "",
-  relay_url: "",
-  ca_file: "",
-  enrollment_token: "",
-  interface_name: "",
-  listen_port: "",
-  direct_mode: "auto",
-  enable_tun: true,
-  auto_connect: false,
-  service_proxies: "",
-};
-
-const EMPTY_TOKEN: TokenForm = {
-  server_url: "",
+const EMPTY_ADMIN: AdminForm = {
+  admin_url: "",
   admin_cert_file: "",
   admin_key_file: "",
   admin_ca_file: "",
-  network_id: "",
   tenant_id: "default",
-  node_name: "",
   ttl_seconds: "600",
-};
-
-const EMPTY_INSTALL: InstallForm = {
-  network_id: "",
-  node_name: "",
-  coordination_url: "",
-  relay_url: "",
-  ca_file: "",
-  agent_binary_path: "skein-agent",
-  platform: "auto",
-  enrollment_token: "",
-  service_proxies: "",
-};
-
-const EMPTY_DEPLOY: DeployForm = {
-  host_id: "",
-  network_id: "",
-  node_name: "",
-  coordination_url: "",
-  relay_url: "",
-  ca_cert_pem: "",
-  enrollment_token: "",
-  agent_binary_path: "skein-agent",
-  service_mode: "systemd_user",
-  enable_tun: true,
-  relay_only: false,
-  force_install: false,
-  service_proxies: "",
 };
 
 function pathTone(path?: string | null): "success" | "info" | "warning" | "danger" | "neutral" {
@@ -171,21 +91,6 @@ function pathTone(path?: string | null): "success" | "info" | "warning" | "dange
 
 function runtimeTone(runtime?: string | null) {
   return statusTone(runtime ?? "disconnected");
-}
-
-function proxyStateTone(
-  state: string,
-): "success" | "info" | "warning" | "danger" | "neutral" {
-  switch (state) {
-    case "listening":
-      return "success";
-    case "starting":
-      return "warning";
-    case "failed":
-      return "danger";
-    default:
-      return "neutral";
-  }
 }
 
 function parseServiceProxiesOrThrow(input: string, message: string) {
@@ -208,16 +113,39 @@ export function NetworkPage() {
     waitForOperation,
     showToast,
   } = useAppStore();
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [connectForm, setConnectForm] = useState<ConnectForm>(EMPTY_CONNECT);
-  const [deployTab, setDeployTab] = useState<DeployTab>("token");
-  const [tokenForm, setTokenForm] = useState<TokenForm>(EMPTY_TOKEN);
+  const [step, setStep] = useState<NetworkWizardStep>("server");
+  const [draft, setDraft] = useState<NetworkWizardDraft>(() =>
+    draftFromNetworkStatus(loadWizardDraft(), networkStatus),
+  );
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [testedServer, setTestedServer] = useState<NetworkTestResult | null>(null);
+  const [adminForm, setAdminForm] = useState<AdminForm>(EMPTY_ADMIN);
   const [tokenResult, setTokenResult] = useState<NetworkTokenCreateResult | null>(null);
-  const [installForm, setInstallForm] = useState<InstallForm>(EMPTY_INSTALL);
+  const [enrollmentToken, setEnrollmentToken] = useState("");
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [outputDir, setOutputDir] = useState("");
+  const [agentBinaryPath, setAgentBinaryPath] = useState("");
+  const [serviceProxiesText, setServiceProxiesText] = useState("");
+  const [exportResult, setExportResult] = useState<NodeAgentExportResult | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [deployHostId, setDeployHostId] = useState("");
+  const [deployMode, setDeployMode] = useState<NodeServiceMode>("user_process");
+  const [deployForce, setDeployForce] = useState(false);
+  const [interfaceName, setInterfaceName] = useState("");
+  const [listenPort, setListenPort] = useState("");
+  const [enableTun, setEnableTun] = useState(true);
+  const [autoConnect, setAutoConnect] = useState(false);
+  const [connectDirectMode, setConnectDirectMode] = useState<DirectMode>("auto");
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [installPlatform, setInstallPlatform] = useState("auto");
+  const [installBinary, setInstallBinary] = useState("skein-agent");
   const [installResult, setInstallResult] = useState<NodeInstallCommandResult | null>(null);
-  const [deployForm, setDeployForm] = useState<DeployForm>(EMPTY_DEPLOY);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const initializedRef = useRef(false);
 
   const refresh = async (manual = false) => {
     if (!bridgeStatus.daemon_connected) return;
@@ -242,6 +170,41 @@ export function NetworkPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridgeStatus.daemon_connected]);
 
+  useEffect(() => {
+    if (initializedRef.current || !networkStatus) return;
+    initializedRef.current = true;
+    setDraft((current) =>
+      sanitizeWizardDraft(draftFromNetworkStatus(current, networkStatus)),
+    );
+    if (networkStatus.direct_mode) {
+      setConnectDirectMode(networkStatus.direct_mode);
+    }
+    if (initialWizardStep(networkStatus) === "connect") {
+      setStep("connect");
+    }
+  }, [networkStatus]);
+
+  const connected = networkStatus?.runtime === "connected";
+  const reconnecting = networkStatus?.runtime === "reconnecting";
+  const iface = networkStatus?.virtual_interface;
+  const localNode = networkStatus?.local_node;
+  const stepIndex = NETWORK_WIZARD_STEPS.indexOf(step);
+  const effectiveNetworkId =
+    draft.network_id.trim() ||
+    testedServer?.network_id ||
+    networkStatus?.network_id ||
+    "";
+  const effectiveNodeName =
+    draft.node_name.trim() || localNode?.node_name || "workstation";
+  const displayedDirectMode =
+    connected || reconnecting
+      ? (networkStatus.direct_mode ?? connectDirectMode)
+      : connectDirectMode;
+
+  const proxyStatuses = useMemo(
+    () => sortServiceProxyStatuses(serviceProxies),
+    [serviceProxies],
+  );
   const pathEvents = useMemo(
     () =>
       [...eventFeed]
@@ -250,46 +213,270 @@ export function NetworkPage() {
         .slice(0, 20),
     [eventFeed],
   );
-  const proxyStatuses = useMemo(
-    () => sortServiceProxyStatuses(serviceProxies),
-    [serviceProxies],
-  );
 
-  const connected = networkStatus?.runtime === "connected";
-  const iface = networkStatus?.virtual_interface;
-  const summary = networkStatus?.summary;
-  const localNode = networkStatus?.local_node;
+  const updateDraft = (patch: Partial<NetworkWizardDraft>) => {
+    const nextPatch = { ...patch };
+    const probeChanged =
+      "coordination_url" in patch ||
+      "relay_url" in patch ||
+      "ca_file" in patch ||
+      "failover_coordination_urls" in patch ||
+      "failover_relay_urls" in patch;
+    const endpointChanged =
+      "coordination_url" in patch || "network_id" in patch;
+    if (probeChanged || endpointChanged) {
+      if (
+        "coordination_url" in patch &&
+        testedServer &&
+        draft.network_id === testedServer.network_id
+      ) {
+        nextPatch.network_id = "";
+      }
+      setTestedServer(null);
+    }
+    if (endpointChanged) {
+      setTokenResult(null);
+      setEnrollmentToken("");
+    }
+    const next = sanitizeWizardDraft({ ...draft, ...nextPatch });
+    setDraft(next);
+    saveWizardDraft(next);
+    setServerError(null);
+    setExportResult(null);
+    setExportError(null);
+  };
 
-  const handleConnect = async (event: FormEvent) => {
+  const handleTestAndSave = async (event: FormEvent) => {
     event.preventDefault();
-    setBusy("connect");
+    const errors = validateServerDraft(draft);
+    const firstError = errors.coordinationUrl ?? errors.networkId;
+    if (firstError) {
+      setServerError(t(firstError as Parameters<typeof t>[0]));
+      return;
+    }
+    setBusy("test");
+    setServerError(null);
     try {
-      const listenPort = connectForm.listen_port.trim()
-        ? Number(connectForm.listen_port)
-        : null;
-      const serviceProxyList = parseServiceProxiesOrThrow(
-        connectForm.service_proxies,
+      const result = await daemonApi.networkTest({
+        coordination_url: draft.coordination_url.trim(),
+        relay_url: draft.relay_url.trim() || null,
+        failover_coordination_urls: parseMultilineList(draft.failover_coordination_urls),
+        failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+        ca_file: draft.ca_file.trim() || null,
+        network_id: draft.network_id.trim() || null,
+      });
+      setTestedServer(result);
+      const next = sanitizeWizardDraft({
+        ...draft,
+        coordination_url: draft.coordination_url.trim(),
+        relay_url: draft.relay_url.trim(),
+        network_id: result.network_id,
+        network_name: result.network_name,
+      });
+      setDraft(next);
+      saveWizardDraft(next);
+      setExportResult(null);
+      setExportError(null);
+      if (tokenResult && tokenResult.network_id !== result.network_id) {
+        setTokenResult(null);
+        setEnrollmentToken("");
+      }
+      showToast({
+        tone: "success",
+        title: t("network.wizard.serverSaved"),
+        message: `${result.network_name} · ${result.network_id}`,
+      });
+      setStep("agent");
+    } catch (cause) {
+      setServerError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleGenerateToken = async () => {
+    const networkId = effectiveNetworkId;
+    if (
+      !adminForm.admin_url.trim() ||
+      !adminForm.admin_cert_file.trim() ||
+      !adminForm.admin_key_file.trim() ||
+      !adminForm.admin_ca_file.trim() ||
+      !networkId
+    ) {
+      setTokenError(t("network.wizard.adminFieldsRequired"));
+      return;
+    }
+    setBusy("token");
+    setTokenError(null);
+    try {
+      const result = await daemonApi.networkTokenCreate({
+        server_url: adminForm.admin_url.trim(),
+        admin_cert_file: adminForm.admin_cert_file.trim(),
+        admin_key_file: adminForm.admin_key_file.trim(),
+        admin_ca_file: adminForm.admin_ca_file.trim(),
+        network_id: networkId,
+        tenant_id: adminForm.tenant_id.trim() || "default",
+        node_name: null,
+        ttl_seconds: Number(adminForm.ttl_seconds) || 600,
+      });
+      setTokenResult(result);
+      setEnrollmentToken(result.token);
+      setExportResult(null);
+      showToast({ tone: "success", title: t("network.tokenGenerated") });
+    } catch (cause) {
+      setTokenError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleExportAgent = async () => {
+    setBusy("export");
+    setExportError(null);
+    try {
+      if (!effectiveNetworkId) {
+        throw new Error(t("network.wizard.errorNetworkIdRequired"));
+      }
+      if (!enrollmentToken.trim()) {
+        throw new Error(t("network.wizard.tokenRequired"));
+      }
+      const serviceProxies = parseServiceProxiesOrThrow(
+        serviceProxiesText,
         t("network.serviceProxyInvalid"),
       );
+      const result = await daemonApi.nodeAgentExport({
+        network_id: effectiveNetworkId,
+        node_name: effectiveNodeName,
+        coordination_url: draft.coordination_url.trim(),
+        relay_url: draft.relay_url.trim() || null,
+        failover_coordination_urls: parseMultilineList(
+          draft.failover_coordination_urls,
+        ),
+        failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+        enrollment_token: enrollmentToken.trim(),
+        ca_file: draft.ca_file.trim() || null,
+        agent_binary_path: agentBinaryPath.trim() || null,
+        output_dir: outputDir.trim() || null,
+        direct_mode: connectDirectMode,
+        enable_tun: enableTun,
+        service_proxies: serviceProxies,
+      });
+      if (!draft.node_name.trim()) {
+        const next = sanitizeWizardDraft({ ...draft, node_name: effectiveNodeName });
+        setDraft(next);
+        saveWizardDraft(next);
+      }
+      setExportResult(result);
+      showToast({ tone: "success", title: t("network.wizard.exportReady") });
+    } catch (cause) {
+      setExportError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    if (!exportResult) return;
+    try {
+      await openInFolder(exportResult.directory);
+    } catch (cause) {
+      showToast({
+        tone: "error",
+        title: t("common.error"),
+        message: errorMessage(cause),
+      });
+    }
+  };
+
+  const handleDeployFromWizard = async () => {
+    if (!exportResult || !deployHostId) return;
+    setBusy("deploy");
+    try {
+      const serviceProxies = parseServiceProxiesOrThrow(
+        serviceProxiesText,
+        t("network.serviceProxyInvalid"),
+      );
+      const outcome = await daemonApi.nodeDeploy(
+        {
+          host_id: deployHostId,
+          network_id: effectiveNetworkId,
+          node_name: effectiveNodeName,
+          coordination_url: draft.coordination_url.trim(),
+          relay_url: draft.relay_url.trim() || null,
+          failover_coordination_urls: parseMultilineList(
+            draft.failover_coordination_urls,
+          ),
+          failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+          ca_cert_pem: "",
+          ca_file: exportResult.ca_file || draft.ca_file.trim() || null,
+          enrollment_token: enrollmentToken.trim(),
+          agent_binary_path: exportResult.binary_path,
+          service_mode: deployMode,
+          direct_mode: connectDirectMode,
+          enable_tun: enableTun,
+          force_install: deployForce,
+          single_binary: true,
+          service_proxies: serviceProxies,
+          wait: false,
+        },
+        { idempotency_key: newIdempotencyKey("gui-node-deploy") },
+      );
+      if (outcome.operation_id) {
+        const operation = await waitForOperation(outcome.operation_id, 65_000);
+        if (operation?.status !== "succeeded") {
+          throw new Error(operation?.error?.message ?? t("network.deployFailed"));
+        }
+      }
+      setExportResult(null);
+      setEnrollmentToken("");
+      showToast({
+        tone: "success",
+        title: t("network.wizard.deploySuccess"),
+      });
+      await refreshNetwork();
+    } catch (cause) {
+      showToast({
+        tone: "error",
+        title: t("common.error"),
+        message: errorMessage(cause),
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleConnect = async () => {
+    setBusy("connect");
+    setConnectError(null);
+    try {
+      if (!effectiveNetworkId) {
+        throw new Error(t("network.wizard.errorNetworkIdRequired"));
+      }
+      if (!draft.coordination_url.trim()) {
+        throw new Error(t("network.wizard.errorServerRequired"));
+      }
+      const serviceProxies = parseServiceProxiesOrThrow(
+        serviceProxiesText,
+        t("network.serviceProxyInvalid"),
+      );
+      const listenPortValue = listenPort.trim() ? Number(listenPort) : null;
       const params: NetworkConnectParams = {
-        network_id: connectForm.network_id.trim() || networkStatus?.network_id || "",
-        node_name: connectForm.node_name.trim(),
-        coordination_url:
-          connectForm.coordination_url.trim() ||
-          networkStatus?.server?.coordination_url ||
-          "",
-        relay_url:
-          connectForm.relay_url.trim() ||
-          networkStatus?.server?.relay_url ||
-          null,
-        ca_file: connectForm.ca_file.trim() || null,
-        enrollment_token: connectForm.enrollment_token.trim() || null,
-        interface_name: connectForm.interface_name.trim() || null,
-        listen_port: listenPort,
-        direct_mode: connectForm.direct_mode,
-        enable_tun: connectForm.enable_tun,
-        auto_connect: connectForm.auto_connect,
-        service_proxies: serviceProxyList,
+        network_id: effectiveNetworkId,
+        node_name: effectiveNodeName,
+        coordination_url: draft.coordination_url.trim(),
+        relay_url: draft.relay_url.trim() || null,
+        failover_coordination_urls: parseMultilineList(
+          draft.failover_coordination_urls,
+        ),
+        failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+        ca_file: draft.ca_file.trim() || null,
+        enrollment_token: enrollmentToken.trim() || null,
+        interface_name: interfaceName.trim() || null,
+        listen_port: listenPortValue,
+        direct_mode: connectDirectMode,
+        enable_tun: enableTun,
+        auto_connect: autoConnect,
+        service_proxies: serviceProxies,
       };
       const outcome = await daemonApi.networkConnect(params, {
         idempotency_key: newIdempotencyKey("gui-network-connect"),
@@ -302,15 +489,10 @@ export function NetworkPage() {
           );
         }
       }
-      setConnectForm((current) => ({ ...current, enrollment_token: "" }));
       await refreshNetwork();
       showToast({ tone: "success", title: t("network.vpnConnectedToast") });
     } catch (cause) {
-      showToast({
-        tone: "error",
-        title: t("common.error"),
-        message: errorMessage(cause),
-      });
+      setConnectError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
@@ -318,22 +500,21 @@ export function NetworkPage() {
 
   const handleDisconnect = async () => {
     setBusy("disconnect");
+    setConnectError(null);
     try {
       await daemonApi.networkDisconnect();
       await refreshNetwork();
       showToast({ tone: "success", title: t("network.vpnDisconnectedToast") });
     } catch (cause) {
-      showToast({
-        tone: "error",
-        title: t("common.error"),
-        message: errorMessage(cause),
-      });
+      setConnectError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
   };
 
-  const handleDirectMode = async (mode: DirectMode) => {
+  const handleModeSelect = async (mode: DirectMode) => {
+    setConnectDirectMode(mode);
+    if (!(connected || reconnecting)) return;
     setBusy(`mode-${mode}`);
     try {
       await daemonApi.networkSetDirectMode(mode);
@@ -341,7 +522,8 @@ export function NetworkPage() {
       showToast({
         tone: "success",
         title: t("network.directModeUpdated"),
-        message: mode === "auto" ? t("network.modeAutoHint") : t("network.modeRelayHint"),
+        message:
+          mode === "auto" ? t("network.modeAutoHint") : t("network.modeRelayHint"),
       });
     } catch (cause) {
       showToast({
@@ -354,125 +536,47 @@ export function NetworkPage() {
     }
   };
 
-  const handleCreateToken = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy("token");
-    try {
-      const result = await daemonApi.networkTokenCreate({
-        server_url: tokenForm.server_url.trim(),
-        admin_cert_file: tokenForm.admin_cert_file.trim(),
-        admin_key_file: tokenForm.admin_key_file.trim(),
-        admin_ca_file: tokenForm.admin_ca_file.trim(),
-        network_id: tokenForm.network_id.trim() || networkStatus?.network_id || "",
-        tenant_id: tokenForm.tenant_id.trim() || "default",
-        node_name: tokenForm.node_name.trim() || null,
-        ttl_seconds: Number(tokenForm.ttl_seconds) || 600,
-      });
-      setTokenResult(result);
-      showToast({ tone: "success", title: t("network.tokenGenerated") });
-    } catch (cause) {
-      showToast({
-        tone: "error",
-        title: t("common.error"),
-        message: errorMessage(cause),
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleInstallCommand = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleInstallCommand = async () => {
     setBusy("install");
+    setInstallError(null);
     try {
+      if (!effectiveNetworkId) {
+        throw new Error(t("network.wizard.errorNetworkIdRequired"));
+      }
+      if (!enrollmentToken.trim()) {
+        throw new Error(t("network.wizard.tokenRequired"));
+      }
       const result = await daemonApi.nodeInstallCommand({
-        network_id: installForm.network_id.trim() || networkStatus?.network_id || "",
-        node_name: installForm.node_name.trim(),
-        coordination_url:
-          installForm.coordination_url.trim() ||
-          networkStatus?.server?.coordination_url ||
-          "",
-        relay_url:
-          installForm.relay_url.trim() ||
-          networkStatus?.server?.relay_url ||
-          null,
-        ca_file: installForm.ca_file.trim() || null,
-        agent_binary_path: installForm.agent_binary_path.trim() || "skein-agent",
-        platform:
-          installForm.platform === "auto" ? null : installForm.platform,
-        enrollment_token: installForm.enrollment_token.trim(),
+        network_id: effectiveNetworkId,
+        node_name: effectiveNodeName,
+        coordination_url: draft.coordination_url.trim(),
+        relay_url: draft.relay_url.trim() || null,
+        failover_coordination_urls: parseMultilineList(
+          draft.failover_coordination_urls,
+        ),
+        failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+        enrollment_token: enrollmentToken.trim(),
+        platform: installPlatform === "auto" ? null : installPlatform,
+        agent_binary_path: installBinary.trim() || "skein-agent",
+        ca_file: draft.ca_file.trim() || null,
         service_proxies: parseServiceProxiesOrThrow(
-          installForm.service_proxies,
+          serviceProxiesText,
           t("network.serviceProxyInvalid"),
         ),
       });
       setInstallResult(result);
       showToast({ tone: "success", title: t("network.installGeneratedToast") });
     } catch (cause) {
-      showToast({
-        tone: "error",
-        title: t("common.error"),
-        message: errorMessage(cause),
-      });
+      setInstallError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
   };
 
-  const handleDeploy = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy("deploy");
-    try {
-      const outcome = await daemonApi.nodeDeploy(
-        {
-          host_id: deployForm.host_id,
-          network_id: deployForm.network_id.trim() || networkStatus?.network_id || "",
-          node_name: deployForm.node_name.trim(),
-          coordination_url:
-            deployForm.coordination_url.trim() ||
-            networkStatus?.server?.coordination_url ||
-            "",
-          relay_url:
-            deployForm.relay_url.trim() ||
-            networkStatus?.server?.relay_url ||
-            null,
-          ca_cert_pem: deployForm.ca_cert_pem,
-          enrollment_token: deployForm.enrollment_token.trim(),
-          agent_binary_path: deployForm.agent_binary_path.trim(),
-          service_mode: deployForm.service_mode,
-          direct_mode: deployForm.relay_only ? "relay_only" : "auto",
-          enable_tun: deployForm.enable_tun,
-          force_install: deployForm.force_install,
-          service_proxies: parseServiceProxiesOrThrow(
-            deployForm.service_proxies,
-            t("network.serviceProxyInvalid"),
-          ),
-          wait: false,
-        },
-        { idempotency_key: newIdempotencyKey("gui-node-deploy") },
-      );
-      if (outcome.operation_id) {
-        const operation = await waitForOperation(outcome.operation_id, 65_000);
-        if (operation?.status !== "succeeded") {
-          throw new Error(operation?.error?.message ?? t("network.deployFailed"));
-        }
-      }
-      setDeployForm((current) => ({
-        ...current,
-        enrollment_token: "",
-        ca_cert_pem: "",
-      }));
-      await refreshNetwork();
-      showToast({ tone: "success", title: t("network.deploySuccess") });
-    } catch (cause) {
-      showToast({
-        tone: "error",
-        title: t("common.error"),
-        message: errorMessage(cause),
-      });
-    } finally {
-      setBusy(null);
-    }
+  const stepLabel = (item: NetworkWizardStep) => {
+    if (item === "server") return t("network.wizard.stepServer");
+    if (item === "agent") return t("network.wizard.stepAgent");
+    return t("network.wizard.stepConnect");
   };
 
   return (
@@ -495,7 +599,9 @@ export function NetworkPage() {
         </div>
       </div>
 
-      {error ? <InlineError message={error} onRetry={() => void refresh(true)} /> : null}
+      {error ? (
+        <InlineError message={error} onRetry={() => void refresh(true)} />
+      ) : null}
 
       {!networkStatus ? (
         <EmptyState
@@ -506,1313 +612,1418 @@ export function NetworkPage() {
               ? t("network.connectFormDesc")
               : t("connection.bannerBody")
           }
+          action={
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => void refresh(true)}
+              disabled={loading || !bridgeStatus.daemon_connected}
+            >
+              <RefreshCw size={14} />
+              {t("common.retry")}
+            </button>
+          }
         />
       ) : (
         <>
-          <section className="stats-grid" aria-label={t("network.title")}>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.runtimeState")}</span>
-                <span className="stat-icon">
-                  {connected ? <Wifi size={15} /> : <WifiOff size={15} />}
-                </span>
-              </div>
-              <div className="stat-value" style={{ fontSize: 20 }}>
-                <StatusBadge tone={runtimeTone(networkStatus.runtime)} dot pulse={connected}>
-                  {t(`status.${networkStatus.runtime}`)}
-                </StatusBadge>
-              </div>
-              <div className="stat-hint">
-                {networkStatus.updated_at
-                  ? formatDateTime(networkStatus.updated_at, locale)
-                  : "—"}
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.summaryNodes")}</span>
-                <span className="stat-icon blue">
-                  <Router size={15} />
-                </span>
-              </div>
-              <div className="stat-value">{summary?.total_nodes ?? 0}</div>
-              <div className="stat-hint">
-                {t("network.summaryOnline", { count: summary?.online_nodes ?? 0 })}
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.summaryDirect")}</span>
-                <span className="stat-icon">
-                  <Cable size={15} />
-                </span>
-              </div>
-              <div className="stat-value">{summary?.direct_peers ?? 0}</div>
-              <div className="stat-hint">{t("network.summaryDirectHint")}</div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.summaryRelay")}</span>
-                <span className="stat-icon violet">
-                  <RadioTower size={15} />
-                </span>
-              </div>
-              <div className="stat-value">{summary?.relayed_peers ?? 0}</div>
-              <div className="stat-hint">{t("network.summaryRelayHint")}</div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.summaryUnreachable")}</span>
-                <span className="stat-icon amber">
-                  <ShieldCheck size={15} />
-                </span>
-              </div>
-              <div className="stat-value">{summary?.unreachable_peers ?? 0}</div>
-              <div className="stat-hint">
-                {t("network.summaryConnecting", {
-                  count: summary?.connecting_peers ?? 0,
+          <section className="card">
+            <div className="card-body">
+              <ol
+                className="wizard-steps network-wizard-steps"
+                aria-label={t("network.wizard.title")}
+              >
+                {NETWORK_WIZARD_STEPS.map((item, index) => {
+                  const done = index < stepIndex;
+                  const current = item === step;
+                  return (
+                    <li
+                      key={item}
+                      className={`wizard-step${current ? " active" : ""}${done ? " done" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="wizard-step-button"
+                        onClick={() => setStep(item)}
+                        disabled={
+                          busy !== null ||
+                          (item !== "server" && !draft.coordination_url.trim())
+                        }
+                        aria-current={current ? "step" : undefined}
+                      >
+                        <span className="wizard-step-index">
+                          {done ? <Check size={12} /> : index + 1}
+                        </span>
+                        <span>{stepLabel(item)}</span>
+                      </button>
+                    </li>
+                  );
                 })}
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">{t("network.localVip")}</span>
-                <span className="stat-icon blue">
-                  <Globe2 size={15} />
-                </span>
-              </div>
-              <div className="stat-value mono" style={{ fontSize: 18 }}>
-                {iface?.local_virtual_ip ?? localNode?.virtual_ip ?? "—"}
-              </div>
-              <div className="stat-hint">
-                {networkStatus.virtual_cidr ?? t("common.unknown")}
-              </div>
-            </article>
-          </section>
+              </ol>
 
-          <div className="network-grid">
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <h3>{t("network.connectTitle")}</h3>
-                  <p>{t("network.connectDesc")}</p>
-                </div>
-                <StatusBadge tone={runtimeTone(networkStatus.runtime)} dot>
-                  {t(`status.${networkStatus.runtime}`)}
-                </StatusBadge>
-              </div>
-              <div className="card-body">
-                <dl className="kv-grid">
-                  <div className="kv-item">
-                    <dt>{t("network.serverCoordination")}</dt>
-                    <dd className="mono">{networkStatus.server?.coordination_url ?? "—"}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.serverRelay")}</dt>
-                    <dd className="mono">{networkStatus.server?.relay_url ?? "—"}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.serverRole")}</dt>
-                    <dd>
-                      {networkStatus.server_role === "signaling_and_relay"
-                        ? t("network.roleSignalingRelay")
-                        : networkStatus.server_role === "signaling_only"
-                          ? t("network.roleSignalingOnly")
-                          : "—"}
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.directMode")}</dt>
-                    <dd>
-                      <div className="segmented">
-                        <button
-                          type="button"
-                          className={`segment${
-                            (networkStatus.direct_mode ?? "auto") === "auto" ? " active" : ""
-                          }`}
-                          disabled={busy !== null}
-                          onClick={() => void handleDirectMode("auto")}
-                        >
-                          {t("network.modeAuto")}
-                        </button>
-                        <button
-                          type="button"
-                          className={`segment${
-                            networkStatus.direct_mode === "relay_only" ? " active" : ""
-                          }`}
-                          disabled={busy !== null}
-                          onClick={() => void handleDirectMode("relay_only")}
-                        >
-                          {t("network.modeRelayOnly")}
-                        </button>
-                      </div>
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.localNode")}</dt>
-                    <dd>
-                      {localNode?.node_name ?? "—"}{" "}
-                      <span className="mono muted">
-                        {localNode ? shortId(localNode.node_id, 8) : ""}
-                      </span>
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.nodeStatus")}</dt>
-                    <dd>
-                      <StatusBadge tone={localNode?.online ? "success" : "neutral"} dot>
-                        {localNode?.online
-                          ? t("network.nodeOnline")
-                          : t("network.nodeOffline")}
-                      </StatusBadge>
-                    </dd>
-                  </div>
-                </dl>
-                {networkStatus.last_error ? (
-                  <div className="inline-error" style={{ marginTop: 12 }}>
-                    <strong>[{networkStatus.last_error.code}]</strong>{" "}
-                    {networkStatus.last_error.message}
-                  </div>
-                ) : null}
-                <div className="toolbar" style={{ marginTop: 14 }}>
-                  {connected || networkStatus.runtime === "reconnecting" ? (
+              {step === "server" ? (
+                <form
+                  className="network-step-panel"
+                  onSubmit={(event) => void handleTestAndSave(event)}
+                >
+                  <div
+                    className="network-mode-switch"
+                    role="radiogroup"
+                    aria-label={t("network.wizard.modeLabel")}
+                  >
                     <button
                       type="button"
-                      className="btn danger"
-                      disabled={busy !== null}
-                      onClick={() => void handleDisconnect()}
+                      role="radio"
+                      aria-checked={draft.mode === "admin"}
+                      className={`network-mode-card${draft.mode === "admin" ? " active" : ""}`}
+                      onClick={() => updateDraft({ mode: "admin" })}
                     >
-                      <Square size={14} />
-                      {t("network.disconnect")}
+                      <ShieldCheck size={18} />
+                      <strong>{t("network.wizard.modeAdmin")}</strong>
+                      <span>{t("network.wizard.modeAdminDesc")}</span>
                     </button>
-                  ) : (
-                    <span className="muted">
-                      {t("network.connectHint")}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </section>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.mode === "join"}
+                      className={`network-mode-card${draft.mode === "join" ? " active" : ""}`}
+                      onClick={() => updateDraft({ mode: "join" })}
+                    >
+                      <KeyRound size={18} />
+                      <strong>{t("network.wizard.modeJoin")}</strong>
+                      <span>{t("network.wizard.modeJoinDesc")}</span>
+                    </button>
+                  </div>
 
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <h3>{t("network.virtualInterface")}</h3>
-                  <p>{t("network.virtualInterfaceDesc")}</p>
-                </div>
-                <StatusBadge
-                  tone={
-                    iface?.present && iface.up && iface.routes_installed
-                      ? "success"
-                      : "warning"
-                  }
-                  dot
-                >
-                  {iface?.present && iface.up && iface.routes_installed
-                    ? t("status.ok")
-                    : t("status.degraded")}
-                </StatusBadge>
-              </div>
-              <div className="card-body">
-                <dl className="kv-grid">
-                  <div className="kv-item">
-                    <dt>{t("network.interfaceName")}</dt>
-                    <dd className="mono">{iface?.interface_name ?? "—"}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.interfacePresent")}</dt>
-                    <dd>{iface?.present ? t("common.yes") : t("common.no")}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.interfaceUp")}</dt>
-                    <dd>{iface?.up ? t("common.yes") : t("common.no")}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.routesInstalled")}</dt>
-                    <dd>
-                      {iface?.routes_installed
-                        ? t("network.routesVirtualOnly")
-                        : t("common.no")}
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.virtualCidr")}</dt>
-                    <dd className="mono">
-                      {iface?.virtual_cidr ?? networkStatus.virtual_cidr ?? "—"}
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.localVip")}</dt>
-                    <dd className="mono">
-                      {iface?.local_virtual_ip ?? localNode?.virtual_ip ?? "—"}
-                    </dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.mtu")}</dt>
-                    <dd>{iface?.mtu ?? networkStatus.mtu ?? "—"}</dd>
-                  </div>
-                  <div className="kv-item">
-                    <dt>{t("network.metric")}</dt>
-                    <dd>
-                      {iface?.metric ?? networkStatus.interface_metric ?? "—"}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </section>
-          </div>
-
-          {!connected && networkStatus.runtime !== "reconnecting" ? (
-            <section className="card" style={{ marginTop: 14 }}>
-              <div className="card-header">
-                <div>
-                  <h3>{t("network.connectFormTitle")}</h3>
-                  <p>{t("network.connectFormDesc")}</p>
-                </div>
-                <KeyRound size={16} className="muted" />
-              </div>
-              <div className="card-body">
-                <form onSubmit={(event) => void handleConnect(event)}>
-                  <div className="form-grid three">
-                    <Field label={t("network.networkId")} required>
-                      <input
-                        className="input mono"
-                        value={connectForm.network_id}
-                        placeholder={networkStatus.network_id ?? "net_..."}
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            network_id: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.nodeName")} required>
-                      <input
-                        className="input"
-                        value={connectForm.node_name}
-                        placeholder={localNode?.node_name ?? "workstation"}
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            node_name: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.directMode")}>
-                      <select
-                        className="select"
-                        value={connectForm.direct_mode}
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            direct_mode: event.target.value as DirectMode,
-                          }))
-                        }
-                      >
-                        <option value="auto">{t("network.modeAuto")}</option>
-                        <option value="relay_only">{t("network.modeRelayOnly")}</option>
-                      </select>
-                    </Field>
-                    <Field label={t("network.coordinationUrl")} required className="span-2">
-                      <input
-                        className="input mono"
-                        value={connectForm.coordination_url}
-                        placeholder={
-                          networkStatus.server?.coordination_url ??
-                          "quic://coordination.example:4433"
-                        }
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            coordination_url: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.relayUrl")}>
-                      <input
-                        className="input mono"
-                        value={connectForm.relay_url}
-                        placeholder={
-                          networkStatus.server?.relay_url ??
-                          "quic://relay.example:4434"
-                        }
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            relay_url: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.caFile")}>
-                      <input
-                        className="input mono"
-                        value={connectForm.ca_file}
-                        placeholder="/path/to/ca.crt"
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            ca_file: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.enrollmentToken")} hint={t("network.tokenHint")}>
-                      <input
-                        type="password"
-                        className="input mono"
-                        value={connectForm.enrollment_token}
-                        placeholder="skein_enroll_..."
-                        autoComplete="off"
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            enrollment_token: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.interfaceName")}>
-                      <input
-                        className="input mono"
-                        value={connectForm.interface_name}
-                        placeholder="skein0"
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            interface_name: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
-                    <Field label={t("network.listenPort")}>
-                      <input
-                        className="input"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        value={connectForm.listen_port}
-                        placeholder="auto"
-                        onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            listen_port: event.target.value,
-                          }))
-                        }
-                      />
-                    </Field>
+                  <div className="form-grid">
                     <Field
-                      label={t("network.serviceProxies")}
-                      hint={t("network.serviceProxiesHint")}
+                      label={t("network.coordinationUrl")}
+                      required
+                      error={
+                        serverError === t("network.wizard.errorServerRequired")
+                          ? serverError
+                          : undefined
+                      }
                       className="span-2"
                     >
-                      <textarea
-                        className="textarea mono"
-                        rows={2}
-                        value={connectForm.service_proxies}
-                        placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                      <input
+                        className="input mono"
+                        value={draft.coordination_url}
+                        placeholder="quic://coordination.example:7443"
+                        spellCheck={false}
                         onChange={(event) =>
-                          setConnectForm((current) => ({
-                            ...current,
-                            service_proxies: event.target.value,
-                          }))
+                          updateDraft({ coordination_url: event.target.value })
                         }
                       />
                     </Field>
-                    <div className="span-3 checkbox-row">
-                      <label className="checkbox-row">
+                    <Field label={t("network.relayUrl")} className="span-2">
+                      <input
+                        className="input mono"
+                        value={draft.relay_url}
+                        placeholder="quic://relay.example:7444"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          updateDraft({ relay_url: event.target.value })
+                        }
+                      />
+                    </Field>
+                    {draft.mode === "join" ? (
+                      <Field
+                        label={t("network.enrollmentToken")}
+                        hint={t("network.wizard.joinTokenHint")}
+                        required
+                        className="span-2"
+                      >
                         <input
-                          type="checkbox"
-                          checked={connectForm.enable_tun}
-                          onChange={(event) =>
-                            setConnectForm((current) => ({
-                              ...current,
-                              enable_tun: event.target.checked,
-                            }))
-                          }
+                          type="password"
+                          className="input mono"
+                          value={enrollmentToken}
+                          placeholder="skein_enroll_..."
+                          autoComplete="off"
+                          onChange={(event) => {
+                            setEnrollmentToken(event.target.value);
+                            setTokenResult(null);
+                            setExportResult(null);
+                          }}
                         />
-                        <span>{t("network.enableTun")}</span>
-                      </label>
-                      <label className="checkbox-row">
-                        <input
-                          type="checkbox"
-                          checked={connectForm.auto_connect}
-                          onChange={(event) =>
-                            setConnectForm((current) => ({
-                              ...current,
-                              auto_connect: event.target.checked,
-                            }))
-                          }
-                        />
-                        <span>{t("network.autoConnect")}</span>
-                      </label>
-                    </div>
+                      </Field>
+                    ) : null}
                   </div>
-                  <div className="toolbar" style={{ marginTop: 14 }}>
+
+                  <details className="wizard-advanced network-advanced">
+                    <summary>
+                      <span>{t("network.wizard.advanced")}</span>
+                      <small>{t("network.wizard.advancedHint")}</small>
+                    </summary>
+                    <div className="wizard-advanced-body">
+                      <div className="form-grid">
+                        <Field
+                          label={t("network.caFile")}
+                          hint={t("network.wizard.caHint")}
+                          className="span-2"
+                        >
+                          <input
+                            className="input mono"
+                            value={draft.ca_file}
+                            placeholder="C:\ProgramData\Skein\ca.crt"
+                            spellCheck={false}
+                            onChange={(event) =>
+                              updateDraft({ ca_file: event.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t("network.networkId")}
+                          hint={t("network.wizard.networkIdHint")}
+                          error={
+                            serverError === t("network.wizard.errorNetworkId")
+                              ? serverError
+                              : undefined
+                          }
+                        >
+                          <input
+                            className="input mono"
+                            value={draft.network_id}
+                            placeholder="net_..."
+                            spellCheck={false}
+                            onChange={(event) =>
+                              updateDraft({ network_id: event.target.value })
+                            }
+                          />
+                        </Field>
+                        {draft.mode === "admin" ? (
+                          <Field label={t("network.tenantId")}>
+                            <input
+                              className="input mono"
+                              value={adminForm.tenant_id}
+                              onChange={(event) =>
+                                setAdminForm((current) => ({
+                                  ...current,
+                                  tenant_id: event.target.value,
+                                }))
+                              }
+                            />
+                          </Field>
+                        ) : null}
+                        <Field
+                          label={t("network.wizard.failoverCoord")}
+                          className="span-2"
+                        >
+                          <textarea
+                            className="textarea mono"
+                            rows={2}
+                            value={draft.failover_coordination_urls}
+                            placeholder="quic://coordination-b.example:7443"
+                            onChange={(event) =>
+                              updateDraft({
+                                failover_coordination_urls: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t("network.wizard.failoverRelay")}
+                          className="span-2"
+                        >
+                          <textarea
+                            className="textarea mono"
+                            rows={2}
+                            value={draft.failover_relay_urls}
+                            placeholder="quic://relay-b.example:7444"
+                            onChange={(event) =>
+                              updateDraft({
+                                failover_relay_urls: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                      </div>
+
+                      {draft.mode === "admin" ? (
+                        <>
+                          <div className="inline-info" style={{ marginTop: 12 }}>
+                            {t("network.wizard.adminTokenHint")}
+                          </div>
+                          <div className="form-grid" style={{ marginTop: 10 }}>
+                            <Field label={t("network.adminUrl")} required>
+                              <input
+                                className="input mono"
+                                value={adminForm.admin_url}
+                                placeholder="https://127.0.0.1:9443"
+                                onChange={(event) =>
+                                  setAdminForm((current) => ({
+                                    ...current,
+                                    admin_url: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                            <Field label={t("network.ttlSeconds")}>
+                              <input
+                                className="input"
+                                type="number"
+                                min={1}
+                                max={3600}
+                                value={adminForm.ttl_seconds}
+                                onChange={(event) =>
+                                  setAdminForm((current) => ({
+                                    ...current,
+                                    ttl_seconds: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                            <Field label={t("network.adminCertFile")} required>
+                              <input
+                                className="input mono"
+                                value={adminForm.admin_cert_file}
+                                placeholder="/path/to/admin.crt"
+                                onChange={(event) =>
+                                  setAdminForm((current) => ({
+                                    ...current,
+                                    admin_cert_file: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                            <Field label={t("network.adminKeyFile")} required>
+                              <input
+                                className="input mono"
+                                value={adminForm.admin_key_file}
+                                placeholder="/path/to/admin.key"
+                                onChange={(event) =>
+                                  setAdminForm((current) => ({
+                                    ...current,
+                                    admin_key_file: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                            <Field
+                              label={t("network.adminCaFile")}
+                              required
+                              className="span-2"
+                            >
+                              <input
+                                className="input mono"
+                                value={adminForm.admin_ca_file}
+                                placeholder="/path/to/admin-ca.crt"
+                                onChange={(event) =>
+                                  setAdminForm((current) => ({
+                                    ...current,
+                                    admin_ca_file: event.target.value,
+                                  }))
+                                }
+                              />
+                            </Field>
+                          </div>
+                          <div className="toolbar" style={{ marginTop: 10 }}>
+                            <button
+                              type="button"
+                              className="btn secondary"
+                              disabled={busy !== null}
+                              onClick={() => void handleGenerateToken()}
+                            >
+                              <KeyRound size={14} />
+                              {t("network.wizard.generateToken")}
+                            </button>
+                          </div>
+                          {tokenError ? (
+                            <div className="editor-error">
+                              <InlineError message={tokenError} />
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                  </details>
+
+                  {tokenResult ? (
+                    <div className="result-panel">
+                      <div className="result-panel-head">
+                        <strong>{t("network.wizard.tokenReady")}</strong>
+                        <CopyButton text={tokenResult.token} showLabel />
+                      </div>
+                      <div className="inline-info">
+                        {t("network.tokenOnceWarning")}
+                      </div>
+                      <div className="mono code-inline">{tokenResult.token}</div>
+                    </div>
+                  ) : null}
+
+                  {serverError ? (
+                    <div className="editor-error">
+                      <InlineError message={serverError} />
+                    </div>
+                  ) : null}
+
+                  {testedServer ? (
+                    <div className="wizard-test-box">
+                      <div className="wizard-test-note">
+                        <ShieldCheck size={14} />
+                        <span>
+                          {t("network.wizard.serverSaved")} ·{" "}
+                          {testedServer.latency_ms} ms
+                        </span>
+                      </div>
+                      <dl className="wizard-summary" style={{ marginTop: 10 }}>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.serverCoordination")}</dt>
+                          <dd className="mono">
+                            {testedServer.coordination_url}
+                          </dd>
+                        </div>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.wizard.savedNetwork")}</dt>
+                          <dd>
+                            {testedServer.network_name} ·{" "}
+                            <span className="mono">
+                              {testedServer.network_id}
+                            </span>
+                          </dd>
+                        </div>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.serverRole")}</dt>
+                          <dd>
+                            {testedServer.server_role === "signaling_and_relay"
+                              ? t("network.roleSignalingRelay")
+                              : t("network.roleSignalingOnly")}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ) : null}
+
+                  <div className="toolbar network-step-actions">
                     <button
                       type="submit"
                       className="btn primary"
                       disabled={busy !== null || !bridgeStatus.daemon_connected}
                     >
-                      <Play size={14} />
-                      {busy === "connect"
-                        ? t("network.connecting")
-                        : t("network.connectSubmit")}
+                      <ShieldCheck size={14} />
+                      {busy === "test"
+                        ? t("network.wizard.testing")
+                        : t("network.wizard.testAndSave")}
                     </button>
                   </div>
                 </form>
-              </div>
-            </section>
-          ) : null}
+              ) : null}
 
-          <section className="card" style={{ marginTop: 14 }}>
-            <div className="card-header">
-              <div>
-                <h3>{t("forward.proxyTitle")}</h3>
-                <p>{t("forward.proxyDesc")}</p>
-              </div>
-              <StatusBadge tone="teal">{proxyStatuses.length}</StatusBadge>
-            </div>
-            {proxyStatuses.length === 0 ? (
-              <EmptyState
-                compact
-                icon={<ServerCog size={20} />}
-                title={t("forward.noProxyStatus")}
-                description={t("forward.noProxyStatusDesc")}
-              />
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t("forward.proxyEndpoint")}</th>
-                      <th>{t("common.status")}</th>
-                      <th>{t("forward.proxyBinding")}</th>
-                      <th>{t("forward.proxyLoopback")}</th>
-                      <th>{t("forward.proxyConnections")}</th>
-                      <th>{t("forward.proxyTraffic")}</th>
-                      <th>{t("forward.proxyLastError")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {proxyStatuses.map((proxy) => (
-                      <tr
-                        key={`${proxy.node_id}:${proxy.protocol}:${proxy.virtual_port}`}
-                      >
-                        <td>
-                          <div className="cell-main mono">
-                            {proxy.protocol.toUpperCase()}:{proxy.virtual_port}
-                          </div>
-                          <div className="cell-sub">
-                            {localNode?.node_id === proxy.node_id
-                              ? localNode.node_name
-                              : shortId(proxy.node_id, 10)}
-                          </div>
-                        </td>
-                        <td>
-                          <StatusBadge tone={proxyStateTone(proxy.state)} dot>
-                            {t(
-                              `status.${proxy.state}` as Parameters<typeof t>[0],
-                            )}
-                          </StatusBadge>
-                        </td>
-                        <td className="mono">{proxy.bind_address}</td>
-                        <td className="mono">127.0.0.1:{proxy.loopback_port}</td>
-                        <td>
-                          {proxy.connections_active} / {proxy.connections_total}
-                          <div className="cell-sub">
-                            {t("forward.proxyRejected", {
-                              count: proxy.connections_rejected,
-                            })}
-                          </div>
-                        </td>
-                        <td className="mono">
-                          <div>↑ {formatBytes(proxy.bytes_sent)}</div>
-                          <div className="cell-sub">
-                            ↓ {formatBytes(proxy.bytes_received)}
-                          </div>
-                        </td>
-                        <td>
-                          {proxy.last_error ? (
-                            <span
-                              className="mono"
-                              style={{
-                                color: "var(--danger)",
-                                fontSize: 11,
-                                overflowWrap: "anywhere",
-                              }}
-                            >
-                              [{proxy.last_error.code}]{" "}
-                              {proxy.last_error.message}
-                            </span>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="card" style={{ marginTop: 14 }}>
-            <div className="card-header">
-              <div>
-                <h3>{t("network.nodes")}</h3>
-                <p>{t("network.nodesDesc")}</p>
-              </div>
-              <StatusBadge tone="info">{networkStatus.nodes.length}</StatusBadge>
-            </div>
-            {networkStatus.nodes.length === 0 ? (
-              <EmptyState compact icon={<Router size={20} />} title={t("network.noNodes")} />
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t("common.name")}</th>
-                      <th>{t("common.status")}</th>
-                      <th>{t("network.virtualIp")}</th>
-                      <th>{t("network.natType")}</th>
-                      <th>{t("network.capabilities")}</th>
-                      <th>{t("network.agentVersion")}</th>
-                      <th>{t("common.updated")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {networkStatus.nodes.map((node: NetworkNode) => (
-                      <tr key={node.node_id}>
-                        <td>
-                          <div className="cell-main">{node.node_name}</div>
-                          <div className="cell-sub mono">{shortId(node.node_id, 10)}</div>
-                        </td>
-                        <td>
-                          <StatusBadge tone={node.online ? "success" : "neutral"} dot>
-                            {node.online
-                              ? t("network.nodeOnline")
-                              : t("network.nodeOffline")}
-                          </StatusBadge>
-                        </td>
-                        <td className="mono">{node.virtual_ip ?? "—"}</td>
-                        <td>{node.nat_type ?? "—"}</td>
-                        <td>
-                          <div className="chip-row">
-                            {node.capabilities.length === 0 ? (
-                              <span className="muted">—</span>
-                            ) : (
-                              node.capabilities.map((capability) => (
-                                <span key={capability} className="badge badge-neutral mono">
-                                  {capability}
-                                </span>
-                              ))
-                            )}
-                          </div>
-                        </td>
-                        <td className="mono">{node.agent_version ?? "—"}</td>
-                        <td>{formatDateTime(node.updated_at, locale)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="card" style={{ marginTop: 14 }}>
-            <div className="card-header">
-              <div>
-                <h3>{t("network.peers")}</h3>
-                <p>{t("network.peersDesc")}</p>
-              </div>
-              <StatusBadge tone="teal">{networkStatus.peers.length}</StatusBadge>
-            </div>
-            {networkStatus.peers.length === 0 ? (
-              <EmptyState compact icon={<Cable size={20} />} title={t("network.noPeers")} />
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t("network.peer")}</th>
-                      <th>{t("network.path")}</th>
-                      <th>{t("network.transport")}</th>
-                      <th>{t("network.directAddr")}</th>
-                      <th>{t("network.candidates")}</th>
-                      <th>{t("network.metrics")}</th>
-                      <th>{t("network.relayTitle")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {networkStatus.peers.map((peer: PeerPathState) => (
-                      <tr key={peer.node_id}>
-                        <td>
-                          <div className="cell-main mono">{shortId(peer.node_id, 10)}</div>
-                          <div className="cell-sub mono">{peer.virtual_ip ?? "—"}</div>
-                        </td>
-                        <td>
-                          <StatusBadge
-                            tone={pathTone(peer.path)}
-                            dot
-                            pulse={peer.path === "connecting"}
-                          >
-                            {t(`status.${peer.path}`)}
-                          </StatusBadge>
-                        </td>
-                        <td className="mono">{peer.transport ?? "—"}</td>
-                        <td className="mono">{peer.direct_addr ?? "—"}</td>
-                        <td>
-                          {peer.candidate_addrs.length === 0 ? (
-                            <span className="muted">—</span>
-                          ) : (
-                            <span
-                              className="mono"
-                              title={peer.candidate_addrs.join("\n")}
-                            >
-                              {peer.candidate_addrs.slice(0, 2).join(", ")}
-                              {peer.candidate_addrs.length > 2
-                                ? ` +${peer.candidate_addrs.length - 2}`
-                                : ""}
-                            </span>
-                          )}
-                          <div className="cell-sub">
-                            {t("network.natType")}: {peer.nat_type ?? "—"}
-                          </div>
-                        </td>
-                        <td>
-                          <div className="metric-lines">
-                            <span>
-                              RTT {peer.metrics.rtt_ms != null ? `${peer.metrics.rtt_ms.toFixed(1)} ms` : "—"}
-                            </span>
-                            <span>
-                              {t("network.loss")}{" "}
-                              {peer.metrics.packet_loss_pct != null
-                                ? `${peer.metrics.packet_loss_pct.toFixed(1)}%`
-                                : "—"}
-                            </span>
-                            <span>
-                              ↑{formatBytes(peer.metrics.throughput_tx_bps ?? null)}/s · ↓
-                              {formatBytes(peer.metrics.throughput_rx_bps ?? null)}/s
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          {peer.relay ? (
-                            <div className="metric-lines">
-                              <span className="mono">{peer.relay.server}</span>
-                              <span className="mono">
-                                {shortId(peer.relay.relay_session_id, 8)}
-                              </span>
-                              <span>
-                                {formatBytes(peer.relay.quota_used_bytes ?? 0)} /{" "}
-                                {peer.relay.quota_limit_bytes != null
-                                  ? formatBytes(peer.relay.quota_limit_bytes)
-                                  : "—"}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <div className="network-grid" style={{ marginTop: 14 }}>
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <h3>{t("network.pathEvents")}</h3>
-                  <p>{t("network.pathEventsDesc")}</p>
-                </div>
-                <StatusBadge tone="teal">{pathEvents.length}</StatusBadge>
-              </div>
-              {pathEvents.length === 0 ? (
-                <EmptyState
-                  compact
-                  icon={<RadioTower size={20} />}
-                  title={t("network.noPathEvents")}
-                />
-              ) : (
-                <div className="compact-list">
-                  {pathEvents.map((event) => {
-                    const payload = event.payload as Record<string, unknown>;
-                    return (
-                      <div className="compact-row" key={event.id}>
-                        <StatusBadge
-                          tone={pathTone(String(payload.current ?? ""))}
-                        >
-                          {String(payload.change ?? event.topic)}
-                        </StatusBadge>
-                        <div className="compact-row-main">
-                          <div className="compact-row-title mono">
-                            {shortId(String(payload.node_id ?? ""), 10)} ·{" "}
-                            {String(payload.previous ?? "—")} →{" "}
-                            {String(payload.current ?? "—")}
-                          </div>
-                          <div className="compact-row-meta">
-                            {String(payload.detail ?? t("common.none"))}
-                          </div>
-                        </div>
-                        <span className="compact-row-time">
-                          {formatDateTime(String(payload.occurred_at ?? event.ts), locale)}
+              {step === "agent" ? (
+                <div className="network-step-panel">
+                  <dl className="wizard-summary">
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.wizard.savedServer")}</dt>
+                      <dd className="mono">
+                        {draft.coordination_url || "—"}
+                      </dd>
+                    </div>
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.wizard.savedNetwork")}</dt>
+                      <dd>
+                        {draft.network_name || t("common.unknown")} ·{" "}
+                        <span className="mono">
+                          {effectiveNetworkId || "—"}
                         </span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="form-grid" style={{ marginTop: 12 }}>
+                    <Field label={t("network.nodeName")} required>
+                      <input
+                        className="input"
+                        value={draft.node_name}
+                        placeholder={localNode?.node_name ?? "workstation"}
+                        onChange={(event) =>
+                          updateDraft({ node_name: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field
+                      label={t("network.enrollmentToken")}
+                      hint={t("network.wizard.joinTokenHint")}
+                      required
+                    >
+                      <input
+                        type="password"
+                        className="input mono"
+                        value={enrollmentToken}
+                        placeholder="skein_enroll_..."
+                        autoComplete="off"
+                        onChange={(event) => {
+                          setEnrollmentToken(event.target.value);
+                          setTokenResult(null);
+                          setExportResult(null);
+                        }}
+                      />
+                    </Field>
+                  </div>
+
+                  <details className="wizard-advanced network-advanced">
+                    <summary>
+                      <span>{t("network.wizard.advancedAgent")}</span>
+                      <small>{t("network.wizard.advancedAgentHint")}</small>
+                    </summary>
+                    <div className="wizard-advanced-body">
+                      <div className="form-grid">
+                        <Field
+                          label={t("network.wizard.outputDir")}
+                          hint={t("network.wizard.outputDirHint")}
+                          className="span-2"
+                        >
+                          <input
+                            className="input mono"
+                            value={outputDir}
+                            placeholder={t("network.wizard.outputDirPlaceholder")}
+                            spellCheck={false}
+                            onChange={(event) => {
+                              setOutputDir(event.target.value);
+                              setExportResult(null);
+                            }}
+                          />
+                        </Field>
+                        <Field
+                          label={t("network.wizard.agentBinaryOverride")}
+                          hint={t("network.wizard.agentBinaryOverrideHint")}
+                          className="span-2"
+                        >
+                          <input
+                            className="input mono"
+                            value={agentBinaryPath}
+                            placeholder="skein-agent"
+                            spellCheck={false}
+                            onChange={(event) => {
+                              setAgentBinaryPath(event.target.value);
+                              setExportResult(null);
+                            }}
+                          />
+                        </Field>
+                        <Field
+                          label={t("network.serviceProxies")}
+                          hint={t("network.serviceProxiesHint")}
+                          className="span-2"
+                        >
+                          <textarea
+                            className="textarea mono"
+                            rows={2}
+                            value={serviceProxiesText}
+                            placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                            onChange={(event) => {
+                              setServiceProxiesText(event.target.value);
+                              setExportResult(null);
+                            }}
+                          />
+                        </Field>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <section className="card">
-              <div className="card-header">
-                <div>
-                  <h3>{t("network.deployTitle")}</h3>
-                  <p>{t("network.deployDesc")}</p>
-                </div>
-                <ServerCog size={16} className="muted" />
-              </div>
-              <div className="card-body">
-                <Tabs
-                  active={deployTab}
-                  onChange={(next) => setDeployTab(next as DeployTab)}
-                  items={[
-                    { id: "token", label: t("network.tabToken") },
-                    { id: "install", label: t("network.tabInstall") },
-                    { id: "deploy", label: t("network.tabDeploy") },
-                  ]}
-                />
-
-                {deployTab === "token" ? (
-                  <form className="deploy-form" onSubmit={(event) => void handleCreateToken(event)}>
-                    <div className="form-grid">
-                      <Field label={t("network.adminUrl")} required>
-                        <input
-                          className="input mono"
-                          value={tokenForm.server_url}
-                          placeholder="https://127.0.0.1:9443"
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              server_url: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.networkId")} required>
-                        <input
-                          className="input mono"
-                          value={tokenForm.network_id}
-                          placeholder={networkStatus.network_id ?? "net_..."}
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              network_id: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.adminCertFile")} required>
-                        <input
-                          className="input mono"
-                          value={tokenForm.admin_cert_file}
-                          placeholder="/path/to/admin.crt"
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              admin_cert_file: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.adminKeyFile")} required>
-                        <input
-                          className="input mono"
-                          value={tokenForm.admin_key_file}
-                          placeholder="/path/to/admin.key"
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              admin_key_file: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.adminCaFile")} required>
-                        <input
-                          className="input mono"
-                          value={tokenForm.admin_ca_file}
-                          placeholder="/path/to/admin-ca.crt"
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              admin_ca_file: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.tenantId")}>
-                        <input
-                          className="input mono"
-                          value={tokenForm.tenant_id}
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              tenant_id: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.nodeName")}>
-                        <input
-                          className="input"
-                          value={tokenForm.node_name}
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              node_name: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.ttlSeconds")}>
-                        <input
-                          className="input"
-                          type="number"
-                          min={1}
-                          max={3600}
-                          value={tokenForm.ttl_seconds}
-                          onChange={(event) =>
-                            setTokenForm((current) => ({
-                              ...current,
-                              ttl_seconds: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
                     </div>
-                    <div className="toolbar" style={{ marginTop: 12 }}>
-                      <button
-                        type="submit"
-                        className="btn primary"
-                        disabled={busy !== null || !bridgeStatus.daemon_connected}
-                      >
-                        <KeyRound size={14} />
-                        {t("network.createToken")}
-                      </button>
+                  </details>
+
+                  <div className="inline-info" style={{ marginTop: 12 }}>
+                    {t("network.wizard.singleBinaryNote")}
+                  </div>
+
+                  {exportError ? (
+                    <div className="editor-error">
+                      <InlineError message={exportError} />
                     </div>
-                    {tokenResult ? (
-                      <div className="result-panel">
-                        <div className="result-panel-head">
-                          <strong>{t("network.tokenCreated")}</strong>
-                          <CopyButton text={tokenResult.token} showLabel />
+                  ) : null}
+
+                  {exportResult ? (
+                    <div className="result-panel network-export-result">
+                      <div className="result-panel-head">
+                        <strong>{t("network.wizard.exportReady")}</strong>
+                        <StatusBadge tone="success">
+                          {exportResult.platform}
+                        </StatusBadge>
+                      </div>
+                      <dl className="wizard-summary">
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.wizard.singleFile")}</dt>
+                          <dd className="mono">{exportResult.binary_path}</dd>
                         </div>
-                        <div className="inline-info">{t("network.tokenOnceWarning")}</div>
-                        <div className="mono code-inline">{tokenResult.token}</div>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.wizard.fileSize")}</dt>
+                          <dd>
+                            {formatBytes(exportResult.binary_bytes)} ·{" "}
+                            <span className="mono">
+                              {shortId(exportResult.binary_sha256, 16)}
+                            </span>
+                          </dd>
+                        </div>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.wizard.backgroundLog")}</dt>
+                          <dd className="mono">{exportResult.log_file_hint}</dd>
+                        </div>
+                        <div className="wizard-summary-row">
+                          <dt>{t("network.wizard.stopHint")}</dt>
+                          <dd className="mono">
+                            {exportResult.stop_command_hint}
+                          </dd>
+                        </div>
+                      </dl>
+                      <div className="inline-info">
+                        {t("network.wizard.tokenCommandWarning")}
+                      </div>
+                      <ResultBlock
+                        label={t("network.wizard.startCommand")}
+                        text={exportResult.start_command}
+                      />
+                      <div className="toolbar">
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          onClick={() => void handleOpenFolder()}
+                        >
+                          <FolderOpen size={14} />
+                          {t("network.wizard.openFolder")}
+                        </button>
+                        <CopyButton
+                          text={exportResult.start_command}
+                          compact={false}
+                          showLabel
+                          label={t("network.wizard.copyCommand")}
+                        />
+                      </div>
+
+                      <div className="network-deploy-inline">
+                        <h4>{t("network.wizard.sshOneClick")}</h4>
+                        {hosts.length === 0 ? (
+                          <div className="inline-info">
+                            {t("network.noHostsHint")}
+                          </div>
+                        ) : (
+                          <div className="form-grid">
+                            <Field label={t("network.sshHost")} required>
+                              <select
+                                className="select"
+                                value={deployHostId}
+                                onChange={(event) =>
+                                  setDeployHostId(event.target.value)
+                                }
+                              >
+                                <option value="">
+                                  {t("common.selectPlaceholder")}
+                                </option>
+                                {hosts.map((host) => (
+                                  <option key={host.id} value={host.id}>
+                                    {host.name} ({host.username}@{host.hostname})
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
+                            <Field label={t("network.serviceMode")}>
+                              <select
+                                className="select"
+                                value={deployMode}
+                                onChange={(event) =>
+                                  setDeployMode(
+                                    event.target.value as NodeServiceMode,
+                                  )
+                                }
+                              >
+                                <option value="user_process">
+                                  {t("network.wizard.deployModeBackground")}
+                                </option>
+                                <option value="systemd_system">
+                                  {t("network.wizard.deployModeSystem")}
+                                </option>
+                                <option value="files_only">
+                                  {t("network.wizard.deployModeFilesOnly")}
+                                </option>
+                              </select>
+                            </Field>
+                            <div className="span-2 checkbox-row">
+                              <label className="checkbox-row">
+                                <input
+                                  type="checkbox"
+                                  checked={deployForce}
+                                  onChange={(event) =>
+                                    setDeployForce(event.target.checked)
+                                  }
+                                />
+                                <span>{t("network.forceInstall")}</span>
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                        <div className="toolbar" style={{ marginTop: 10 }}>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={
+                              busy !== null ||
+                              !deployHostId ||
+                              !bridgeStatus.daemon_connected
+                            }
+                            onClick={() => void handleDeployFromWizard()}
+                          >
+                            <ServerCog size={14} />
+                            {busy === "deploy"
+                              ? t("network.wizard.deploying")
+                              : t("network.wizard.sshDeploy")}
+                          </button>
+                        </div>
                         <div className="cell-sub">
-                          {t("network.tokenExpires")}:{" "}
-                          {formatDateTime(tokenResult.expires_at, locale)}
+                          {t("network.wizard.sshDeployNote")}
                         </div>
                       </div>
-                    ) : null}
-                  </form>
-                ) : null}
-
-                {deployTab === "install" ? (
-                  <form className="deploy-form" onSubmit={(event) => void handleInstallCommand(event)}>
-                    <div className="form-grid">
-                      <Field label={t("network.networkId")} required>
-                        <input
-                          className="input mono"
-                          value={installForm.network_id}
-                          placeholder={networkStatus.network_id ?? "net_..."}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              network_id: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.nodeName")} required>
-                        <input
-                          className="input"
-                          value={installForm.node_name}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              node_name: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.coordinationUrl")} required className="span-2">
-                        <input
-                          className="input mono"
-                          value={installForm.coordination_url}
-                          placeholder={networkStatus.server?.coordination_url ?? ""}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              coordination_url: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.relayUrl")}>
-                        <input
-                          className="input mono"
-                          value={installForm.relay_url}
-                          placeholder={networkStatus.server?.relay_url ?? ""}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              relay_url: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.caFile")}>
-                        <input
-                          className="input mono"
-                          value={installForm.ca_file}
-                          placeholder="/path/to/ca.crt"
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              ca_file: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.agentBinary")}>
-                        <input
-                          className="input mono"
-                          value={installForm.agent_binary_path}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              agent_binary_path: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.platform")}>
-                        <select
-                          className="select"
-                          value={installForm.platform}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              platform: event.target.value,
-                            }))
-                          }
-                        >
-                          <option value="auto">{t("network.platformAuto")}</option>
-                          <option value="linux">linux</option>
-                          <option value="macos">macos</option>
-                          <option value="windows">windows</option>
-                        </select>
-                      </Field>
-                      <Field
-                        label={t("network.enrollmentToken")}
-                        hint={t("network.tokenHint")}
-                        required
-                        className="span-2"
-                      >
-                        <input
-                          type="password"
-                          className="input mono"
-                          value={installForm.enrollment_token}
-                          autoComplete="off"
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              enrollment_token: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field
-                        label={t("network.serviceProxies")}
-                        hint={t("network.serviceProxiesHint")}
-                        className="span-2"
-                      >
-                        <textarea
-                          className="textarea mono"
-                          rows={2}
-                          value={installForm.service_proxies}
-                          placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
-                          onChange={(event) =>
-                            setInstallForm((current) => ({
-                              ...current,
-                              service_proxies: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
                     </div>
-                    <div className="toolbar" style={{ marginTop: 12 }}>
+                  ) : null}
+
+                  <div className="toolbar network-step-actions">
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={busy !== null}
+                      onClick={() => setStep("server")}
+                    >
+                      <ArrowLeft size={14} />
+                      {t("network.wizard.back")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={
+                        busy !== null ||
+                        !bridgeStatus.daemon_connected ||
+                        !enrollmentToken.trim()
+                      }
+                      onClick={() => void handleExportAgent()}
+                    >
+                      <Download size={14} />
+                      {busy === "export"
+                        ? t("network.wizard.generatingAgent")
+                        : t("network.wizard.generateAgent")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={busy !== null}
+                      onClick={() => setStep("connect")}
+                    >
+                      {t("network.wizard.nextConnect")}
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {step === "connect" ? (
+                <div className="network-step-panel">
+                  <dl className="wizard-summary">
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.runtimeState")}</dt>
+                      <dd>
+                        <StatusBadge
+                          tone={runtimeTone(networkStatus.runtime)}
+                          dot
+                          pulse={connected}
+                        >
+                          {t(`status.${networkStatus.runtime}`)}
+                        </StatusBadge>
+                      </dd>
+                    </div>
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.serverCoordination")}</dt>
+                      <dd className="mono">
+                        {networkStatus.server?.coordination_url ??
+                          draft.coordination_url ??
+                          "—"}
+                      </dd>
+                    </div>
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.wizard.savedNetwork")}</dt>
+                      <dd>
+                        {draft.network_name ||
+                          networkStatus.network_name ||
+                          t("common.unknown")}{" "}
+                        ·{" "}
+                        <span className="mono">
+                          {draft.network_id || networkStatus.network_id || "—"}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="wizard-summary-row">
+                      <dt>{t("network.localVip")}</dt>
+                      <dd className="mono">
+                        {iface?.local_virtual_ip ??
+                          localNode?.virtual_ip ??
+                          "—"}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="network-status-banner">
+                    {connected || reconnecting ? (
                       <button
-                        type="submit"
-                        className="btn primary"
-                        disabled={busy !== null || !bridgeStatus.daemon_connected}
+                        type="button"
+                        className="btn danger"
+                        disabled={busy !== null}
+                        onClick={() => void handleDisconnect()}
                       >
-                        <ServerCog size={14} />
-                        {t("network.generateInstall")}
+                        <Square size={14} />
+                        {t("network.wizard.disconnect")}
                       </button>
-                    </div>
-                    {installResult ? (
-                      <div className="result-panel">
-                        <div className="result-panel-head">
-                          <strong>{t("network.installGenerated")}</strong>
-                          <StatusBadge tone="teal">{installResult.platform}</StatusBadge>
-                        </div>
-                        <ResultBlock
-                          label={t("network.installCommand")}
-                          text={installResult.install_command}
-                        />
-                        <ResultBlock
-                          label={t("network.serviceUnit")}
-                          text={installResult.service_unit}
-                        />
-                        <ResultBlock
-                          label={t("network.uninstallCommand")}
-                          text={installResult.uninstall_command}
-                        />
-                      </div>
-                    ) : null}
-                  </form>
-                ) : null}
-
-                {deployTab === "deploy" ? (
-                  <form className="deploy-form" onSubmit={(event) => void handleDeploy(event)}>
-                    {hosts.length === 0 ? (
-                      <div className="inline-info" style={{ marginBottom: 10 }}>
-                        {t("network.noHostsHint")}
-                      </div>
-                    ) : null}
-                    <div className="form-grid">
-                      <Field label={t("network.sshHost")} required>
-                        <select
-                          className="select"
-                          value={deployForm.host_id}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              host_id: event.target.value,
-                            }))
-                          }
-                        >
-                          <option value="">{t("common.selectPlaceholder")}</option>
-                          {hosts.map((host) => (
-                            <option key={host.id} value={host.id}>
-                              {host.name} ({host.username}@{host.hostname})
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label={t("network.networkId")} required>
-                        <input
-                          className="input mono"
-                          value={deployForm.network_id}
-                          placeholder={networkStatus.network_id ?? "net_..."}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              network_id: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.nodeName")} required>
-                        <input
-                          className="input"
-                          value={deployForm.node_name}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              node_name: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.coordinationUrl")} required>
-                        <input
-                          className="input mono"
-                          value={deployForm.coordination_url}
-                          placeholder={networkStatus.server?.coordination_url ?? ""}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              coordination_url: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.relayUrl")}>
-                        <input
-                          className="input mono"
-                          value={deployForm.relay_url}
-                          placeholder={networkStatus.server?.relay_url ?? ""}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              relay_url: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.agentBinary")} required>
-                        <input
-                          className="input mono"
-                          value={deployForm.agent_binary_path}
-                          placeholder="/path/to/skein-agent"
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              agent_binary_path: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.enrollmentToken")} required>
-                        <input
-                          type="password"
-                          className="input mono"
-                          value={deployForm.enrollment_token}
-                          autoComplete="off"
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              enrollment_token: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field label={t("network.serviceMode")}>
-                        <select
-                          className="select"
-                          value={deployForm.service_mode}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              service_mode: event.target.value as NodeServiceMode,
-                            }))
-                          }
-                        >
-                          <option value="systemd_user">{t("network.systemdUser")}</option>
-                          <option value="systemd_system">{t("network.systemdSystem")}</option>
-                          <option value="user_process">{t("network.userProcess")}</option>
-                          <option value="files_only">{t("network.filesOnly")}</option>
-                        </select>
-                      </Field>
-                      <Field
-                        label={t("network.caPem")}
-                        hint={t("network.caPemHint")}
-                        required
-                        className="span-2"
-                      >
-                        <textarea
-                          className="textarea mono"
-                          rows={4}
-                          value={deployForm.ca_cert_pem}
-                          placeholder="-----BEGIN CERTIFICATE-----"
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              ca_cert_pem: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <Field
-                        label={t("network.serviceProxies")}
-                        hint={t("network.serviceProxiesHint")}
-                        className="span-2"
-                      >
-                        <textarea
-                          className="textarea mono"
-                          rows={2}
-                          value={deployForm.service_proxies}
-                          placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
-                          onChange={(event) =>
-                            setDeployForm((current) => ({
-                              ...current,
-                              service_proxies: event.target.value,
-                            }))
-                          }
-                        />
-                      </Field>
-                      <div className="span-2 checkbox-row">
-                        <label className="checkbox-row">
-                          <input
-                            type="checkbox"
-                            checked={deployForm.enable_tun}
-                            onChange={(event) =>
-                              setDeployForm((current) => ({
-                                ...current,
-                                enable_tun: event.target.checked,
-                              }))
-                            }
-                          />
-                          <span>{t("network.enableTun")}</span>
-                        </label>
-                        <label className="checkbox-row">
-                          <input
-                            type="checkbox"
-                            checked={deployForm.relay_only}
-                            onChange={(event) =>
-                              setDeployForm((current) => ({
-                                ...current,
-                                relay_only: event.target.checked,
-                              }))
-                            }
-                          />
-                          <span>{t("network.modeRelayOnly")}</span>
-                        </label>
-                        <label className="checkbox-row">
-                          <input
-                            type="checkbox"
-                            checked={deployForm.force_install}
-                            onChange={(event) =>
-                              setDeployForm((current) => ({
-                                ...current,
-                                force_install: event.target.checked,
-                              }))
-                            }
-                          />
-                          <span>{t("network.forceInstall")}</span>
-                        </label>
-                      </div>
-                    </div>
-                    <div className="toolbar" style={{ marginTop: 12 }}>
+                    ) : (
                       <button
-                        type="submit"
+                        type="button"
                         className="btn primary"
                         disabled={
-                          busy !== null ||
-                          !bridgeStatus.daemon_connected ||
-                          !deployForm.host_id
+                          busy !== null || !bridgeStatus.daemon_connected
                         }
+                        onClick={() => void handleConnect()}
                       >
-                        <ServerCog size={14} />
-                        {t("network.deploySubmit")}
+                        <Play size={14} />
+                        {busy === "connect"
+                          ? t("network.wizard.connecting")
+                          : t("network.wizard.connectNow")}
                       </button>
+                    )}
+                    <div className="wizard-test-note">
+                      <ShieldCheck size={14} />
+                      <span>{t("network.wizard.connectDesc")}</span>
                     </div>
-                  </form>
-                ) : null}
+                  </div>
+
+                  {connectError ? (
+                    <div className="editor-error">
+                      <InlineError message={connectError} />
+                    </div>
+                  ) : null}
+
+                  <details className="wizard-advanced network-advanced">
+                    <summary>
+                      <span>{t("network.wizard.connectAdvanced")}</span>
+                      <small>{t("network.wizard.connectAdvancedHint")}</small>
+                    </summary>
+                    <div className="wizard-advanced-body">
+                      <div className="form-grid">
+                        <Field label={t("network.interfaceName")}>
+                          <input
+                            className="input mono"
+                            value={interfaceName}
+                            placeholder="skein0"
+                            onChange={(event) =>
+                              setInterfaceName(event.target.value)
+                            }
+                          />
+                        </Field>
+                        <Field label={t("network.listenPort")}>
+                          <input
+                            className="input"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={listenPort}
+                            placeholder="auto"
+                            onChange={(event) =>
+                              setListenPort(event.target.value)
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t("network.serviceProxies")}
+                          hint={t("network.serviceProxiesHint")}
+                          className="span-2"
+                        >
+                          <textarea
+                            className="textarea mono"
+                            rows={2}
+                            value={serviceProxiesText}
+                            placeholder={"tcp:8080=8080\nudp:5353=127.0.0.1:5353"}
+                            onChange={(event) => {
+                              setServiceProxiesText(event.target.value);
+                              setExportResult(null);
+                            }}
+                          />
+                        </Field>
+                        <div className="span-2 checkbox-row">
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={enableTun}
+                              onChange={(event) =>
+                                setEnableTun(event.target.checked)
+                              }
+                            />
+                            <span>{t("network.enableTun")}</span>
+                          </label>
+                          <label className="checkbox-row">
+                            <input
+                              type="checkbox"
+                              checked={autoConnect}
+                              onChange={(event) =>
+                                setAutoConnect(event.target.checked)
+                              }
+                            />
+                            <span>{t("network.autoConnect")}</span>
+                          </label>
+                        </div>
+                        <div className="span-2">
+                          <div className="field-label">
+                            {t("network.directMode")}
+                          </div>
+                          <div className="segmented" style={{ marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className={`segment${
+                                displayedDirectMode === "auto"
+                                  ? " active"
+                                  : ""
+                              }`}
+                              disabled={busy !== null}
+                              onClick={() => void handleModeSelect("auto")}
+                            >
+                              {t("network.modeAuto")}
+                            </button>
+                            <button
+                              type="button"
+                              className={`segment${
+                                displayedDirectMode === "relay_only"
+                                  ? " active"
+                                  : ""
+                              }`}
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void handleModeSelect("relay_only")
+                              }
+                            >
+                              {t("network.modeRelayOnly")}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+
+                  <section
+                    className="card"
+                    style={{ marginTop: 14, boxShadow: "none" }}
+                  >
+                    <div className="card-header">
+                      <div>
+                        <h3>{t("network.wizard.interfaceTitle")}</h3>
+                        <p>{t("network.wizard.interfaceDesc")}</p>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          iface?.present &&
+                          iface.up &&
+                          iface.routes_installed
+                            ? "success"
+                            : "warning"
+                        }
+                        dot
+                      >
+                        {iface?.present &&
+                        iface.up &&
+                        iface.routes_installed
+                          ? t("status.ok")
+                          : t("status.degraded")}
+                      </StatusBadge>
+                    </div>
+                    {iface?.present ? (
+                      <div className="card-body">
+                        <dl className="kv-grid">
+                          <div className="kv-item">
+                            <dt>{t("network.interfaceName")}</dt>
+                            <dd className="mono">
+                              {iface.interface_name ?? "—"}
+                            </dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.interfaceUp")}</dt>
+                            <dd>
+                              {iface.up ? t("common.yes") : t("common.no")}
+                            </dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.routesInstalled")}</dt>
+                            <dd>
+                              {iface.routes_installed
+                                ? t("network.routesVirtualOnly")
+                                : t("common.no")}
+                            </dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.virtualCidr")}</dt>
+                            <dd className="mono">
+                              {iface.virtual_cidr ??
+                                networkStatus.virtual_cidr ??
+                                "—"}
+                            </dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.localVip")}</dt>
+                            <dd className="mono">
+                              {iface.local_virtual_ip ??
+                                localNode?.virtual_ip ??
+                                "—"}
+                            </dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.mtu")}</dt>
+                            <dd>{iface.mtu ?? networkStatus.mtu ?? "—"}</dd>
+                          </div>
+                          <div className="kv-item">
+                            <dt>{t("network.metric")}</dt>
+                            <dd>
+                              {iface.metric ??
+                                networkStatus.interface_metric ??
+                                "—"}
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        compact
+                        icon={<WifiOff size={20} />}
+                        title={t("network.wizard.interfaceEmpty")}
+                      />
+                    )}
+                  </section>
+
+                  <section
+                    className="card"
+                    style={{ marginTop: 14, boxShadow: "none" }}
+                  >
+                    <div className="card-header">
+                      <div>
+                        <h3>{t("network.wizard.nodesTitle")}</h3>
+                        <p>{t("network.wizard.nodesDesc")}</p>
+                      </div>
+                      <StatusBadge tone="info">
+                        {networkStatus.nodes.length}
+                      </StatusBadge>
+                    </div>
+                    {networkStatus.nodes.length === 0 ? (
+                      <EmptyState
+                        compact
+                        icon={<Router size={20} />}
+                        title={t("network.wizard.emptyNodes")}
+                        description={t("network.wizard.emptyNodesDesc")}
+                        action={
+                          <button
+                            type="button"
+                            className="btn secondary"
+                            onClick={() => setStep("agent")}
+                          >
+                            {t("network.wizard.emptyNodesAction")}
+                          </button>
+                        }
+                      />
+                    ) : (
+                      <>
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>{t("network.wizard.colNode")}</th>
+                                <th>{t("network.wizard.colStatus")}</th>
+                                <th>{t("network.wizard.colVip")}</th>
+                                <th>{t("network.wizard.colPath")}</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {networkStatus.nodes.map((node: NetworkNode) => {
+                                const peer = networkStatus.peers.find(
+                                  (candidate) =>
+                                    candidate.node_id === node.node_id,
+                                );
+                                const isLocal =
+                                  localNode?.node_id === node.node_id;
+                                const pathToneValue = isLocal
+                                  ? "info"
+                                  : !node.online
+                                    ? "neutral"
+                                    : peer
+                                      ? pathTone(peer.path)
+                                      : "warning";
+                                const pathLabel = isLocal
+                                  ? t("network.wizard.localNode")
+                                  : !node.online
+                                    ? t("network.wizard.offlineNode")
+                                    : peer
+                                      ? t(`status.${peer.path}`)
+                                      : t("status.connecting");
+                                return (
+                                  <tr key={node.node_id}>
+                                    <td>
+                                      <div className="cell-main">
+                                        {node.node_name}
+                                      </div>
+                                      <div className="cell-sub mono">
+                                        {shortId(node.node_id, 10)}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <StatusBadge
+                                        tone={
+                                          node.online ? "success" : "neutral"
+                                        }
+                                        dot
+                                      >
+                                        {node.online
+                                          ? t("network.nodeOnline")
+                                          : t("network.nodeOffline")}
+                                      </StatusBadge>
+                                    </td>
+                                    <td className="mono">
+                                      {node.virtual_ip ?? "—"}
+                                    </td>
+                                    <td>
+                                      <StatusBadge
+                                        tone={pathToneValue}
+                                        dot={Boolean(peer)}
+                                      >
+                                        {pathLabel}
+                                      </StatusBadge>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                        {connected &&
+                        networkStatus.nodes.length === 1 &&
+                        localNode ? (
+                          <div
+                            className="inline-info"
+                            style={{ margin: 14 }}
+                          >
+                            {t("network.wizard.onlyLocalGuide")}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </section>
+
+                  <div className="toolbar network-step-actions">
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={busy !== null}
+                      onClick={() => setStep("agent")}
+                    >
+                      <ArrowLeft size={14} />
+                      {t("network.wizard.back")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          <details className="wizard-advanced network-advanced">
+            <summary>
+              <span>{t("network.wizard.pageAdvanced")}</span>
+              <small>{t("network.wizard.pageAdvancedHint")}</small>
+            </summary>
+            <div className="wizard-advanced-body">
+              <h4 className="network-advanced-title">
+                {t("network.wizard.installCommandTitle")}
+              </h4>
+              <p className="cell-sub">
+                {t("network.wizard.installCommandDesc")}
+              </p>
+              <div className="form-grid" style={{ marginTop: 10 }}>
+                <Field label={t("network.platform")}>
+                  <select
+                    className="select"
+                    value={installPlatform}
+                    onChange={(event) =>
+                      setInstallPlatform(event.target.value)
+                    }
+                  >
+                    <option value="auto">{t("network.platformAuto")}</option>
+                    <option value="linux">linux</option>
+                    <option value="macos">macos</option>
+                    <option value="windows">windows</option>
+                  </select>
+                </Field>
+                <Field label={t("network.agentBinary")}>
+                  <input
+                    className="input mono"
+                    value={installBinary}
+                    onChange={(event) => setInstallBinary(event.target.value)}
+                  />
+                </Field>
               </div>
-            </section>
-          </div>
+              <div className="toolbar" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={busy !== null || !bridgeStatus.daemon_connected}
+                  onClick={() => void handleInstallCommand()}
+                >
+                  <ServerCog size={14} />
+                  {busy === "install"
+                    ? t("network.wizard.generatingInstall")
+                    : t("network.generateInstall")}
+                </button>
+              </div>
+              {installError ? (
+                <div className="editor-error">
+                  <InlineError message={installError} />
+                </div>
+              ) : null}
+              {installResult ? (
+                <div className="result-panel">
+                  <div className="result-panel-head">
+                    <strong>{t("network.installGenerated")}</strong>
+                    <StatusBadge tone="teal">
+                      {installResult.platform}
+                    </StatusBadge>
+                  </div>
+                  <ResultBlock
+                    label={t("network.installCommand")}
+                    text={installResult.install_command}
+                  />
+                  <ResultBlock
+                    label={t("network.serviceUnit")}
+                    text={installResult.service_unit}
+                  />
+                  <ResultBlock
+                    label={t("network.uninstallCommand")}
+                    text={installResult.uninstall_command}
+                  />
+                </div>
+              ) : null}
+
+              {networkStatus.peers.length > 0 ? (
+                <div className="network-advanced-section">
+                  <h4 className="network-advanced-title">
+                    {t("network.peers")}
+                  </h4>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>{t("network.peer")}</th>
+                          <th>{t("network.path")}</th>
+                          <th>{t("network.directAddr")}</th>
+                          <th>{t("network.metrics")}</th>
+                          <th>{t("network.relayTitle")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {networkStatus.peers.map(
+                          (peer: PeerPathState) => (
+                            <tr key={peer.node_id}>
+                              <td>
+                                <div className="cell-main mono">
+                                  {shortId(peer.node_id, 10)}
+                                </div>
+                                <div className="cell-sub mono">
+                                  {peer.virtual_ip ?? "—"}
+                                </div>
+                              </td>
+                              <td>
+                                <StatusBadge tone={pathTone(peer.path)} dot>
+                                  {t(`status.${peer.path}`)}
+                                </StatusBadge>
+                              </td>
+                              <td className="mono">
+                                {peer.direct_addr ?? "—"}
+                              </td>
+                              <td>
+                                <div className="metric-lines">
+                                  <span>
+                                    RTT{" "}
+                                    {peer.metrics.rtt_ms != null
+                                      ? `${peer.metrics.rtt_ms.toFixed(1)} ms`
+                                      : "—"}
+                                  </span>
+                                  <span>
+                                    {t("network.loss")}{" "}
+                                    {peer.metrics.packet_loss_pct != null
+                                      ? `${peer.metrics.packet_loss_pct.toFixed(1)}%`
+                                      : "—"}
+                                  </span>
+                                  <span>
+                                    ↑
+                                    {formatBytes(
+                                      peer.metrics.throughput_tx_bps ??
+                                        null,
+                                    )}
+                                    /s · ↓
+                                    {formatBytes(
+                                      peer.metrics.throughput_rx_bps ??
+                                        null,
+                                    )}
+                                    /s
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                {peer.relay ? (
+                                  <div className="metric-lines">
+                                    <span className="mono">
+                                      {peer.relay.server}
+                                    </span>
+                                    <span className="mono">
+                                      {shortId(
+                                        peer.relay.relay_session_id ?? "",
+                                        8,
+                                      )}
+                                    </span>
+                                    <span>
+                                      {formatBytes(
+                                        peer.relay.quota_used_bytes ?? 0,
+                                      )}{" "}
+                                      /{" "}
+                                      {peer.relay.quota_limit_bytes != null
+                                        ? formatBytes(
+                                            peer.relay.quota_limit_bytes,
+                                          )
+                                        : "—"}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          ),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              {proxyStatuses.length > 0 ? (
+                <div className="network-advanced-section">
+                  <h4 className="network-advanced-title">
+                    {t("forward.proxyTitle")}
+                  </h4>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>{t("forward.proxyEndpoint")}</th>
+                          <th>{t("common.status")}</th>
+                          <th>{t("forward.proxyBinding")}</th>
+                          <th>{t("forward.proxyLoopback")}</th>
+                          <th>{t("forward.proxyLastError")}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {proxyStatuses.map((proxy) => (
+                          <tr
+                            key={`${proxy.node_id}:${proxy.protocol}:${proxy.virtual_port}`}
+                          >
+                            <td>
+                              <div className="cell-main mono">
+                                {proxy.protocol.toUpperCase()}:
+                                {proxy.virtual_port}
+                              </div>
+                              <div className="cell-sub">
+                                {localNode?.node_id === proxy.node_id
+                                  ? localNode.node_name
+                                  : shortId(proxy.node_id, 10)}
+                              </div>
+                            </td>
+                            <td>
+                              <StatusBadge
+                                tone={
+                                  proxy.state === "listening"
+                                    ? "success"
+                                    : proxy.state === "failed"
+                                      ? "danger"
+                                      : proxy.state === "starting"
+                                        ? "warning"
+                                        : "neutral"
+                                }
+                                dot
+                              >
+                                {t(
+                                  `status.${proxy.state}` as Parameters<
+                                    typeof t
+                                  >[0],
+                                )}
+                              </StatusBadge>
+                            </td>
+                            <td className="mono">{proxy.bind_address}</td>
+                            <td className="mono">
+                              127.0.0.1:{proxy.loopback_port}
+                            </td>
+                            <td>
+                              {proxy.last_error ? (
+                                <span
+                                  className="mono"
+                                  style={{
+                                    color: "var(--danger)",
+                                    fontSize: 11,
+                                    overflowWrap: "anywhere",
+                                  }}
+                                >
+                                  [{proxy.last_error.code}]{" "}
+                                  {proxy.last_error.message}
+                                </span>
+                              ) : (
+                                <span className="muted">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              {pathEvents.length > 0 ? (
+                <div className="network-advanced-section">
+                  <h4 className="network-advanced-title">
+                    {t("network.pathEvents")}
+                  </h4>
+                  <div className="compact-list">
+                    {pathEvents.map((event) => {
+                      const payload = event.payload as Record<string, unknown>;
+                      return (
+                        <div className="compact-row" key={event.id}>
+                          <StatusBadge
+                            tone={pathTone(String(payload.current ?? ""))}
+                          >
+                            {String(payload.change ?? event.topic)}
+                          </StatusBadge>
+                          <div className="compact-row-main">
+                            <div className="compact-row-title mono">
+                              {shortId(String(payload.node_id ?? ""), 10)} ·{" "}
+                              {String(payload.previous ?? "—")} →{" "}
+                              {String(payload.current ?? "—")}
+                            </div>
+                            <div className="compact-row-meta">
+                              {String(
+                                payload.detail ?? t("common.none"),
+                              )}
+                            </div>
+                          </div>
+                          <span className="compact-row-time">
+                            {formatDateTime(
+                              String(payload.occurred_at ?? event.ts),
+                              locale,
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {networkStatus.peers.length === 0 &&
+              proxyStatuses.length === 0 &&
+              pathEvents.length === 0 ? (
+                <div className="inline-info" style={{ marginTop: 12 }}>
+                  <RadioTower size={14} /> {t("network.noPeers")}
+                </div>
+              ) : null}
+            </div>
+          </details>
         </>
       )}
     </div>
