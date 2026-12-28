@@ -201,6 +201,23 @@ fn quickstart_cli_json_reuses_state_and_force_rebuilds() {
     assert_eq!(first_result["admin_listen"], "127.0.0.1:7445");
     assert_eq!(first_result["health_listen"], "127.0.0.1:8080");
     assert_eq!(first_result["metrics_listen"], "127.0.0.1:9100");
+    let next_steps = first_result["next_steps"].as_array().unwrap();
+    let connect_step = next_steps
+        .iter()
+        .filter_map(|step| step.as_str())
+        .find(|step| step.contains("skein network connect"))
+        .expect("quickstart report must include a network connect next step");
+    let network_id = first_result["network_id"].as_str().unwrap();
+    assert!(
+        connect_step.contains(&format!("--network-id {network_id}")),
+        "connect step missing network id: {connect_step}"
+    );
+    assert!(
+        connect_step.contains("--node-name <node-name>"),
+        "connect step missing node name: {connect_step}"
+    );
+    assert!(connect_step.contains("--coordination-url quic://"));
+    assert!(connect_step.contains("--relay-url quic://"));
     let coordination_url = first_result["coordination_url"].as_str().unwrap();
     assert!(
         coordination_url.starts_with("quic://") && coordination_url.ends_with(":7443"),

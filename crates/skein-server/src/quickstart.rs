@@ -379,8 +379,10 @@ fn report_from_config(context: ReportContext<'_>) -> SkeinResult<QuickstartRepor
         .relay
         .as_ref()
         .map(|relay| relay.advertise_url.clone());
+    let network_id = context.config.network.network_id.to_string();
     let next_steps = build_next_steps(
         &paths.config.display().to_string(),
+        &network_id,
         &coordination_url,
         relay_url.as_deref(),
         &paths.ca_cert.display().to_string(),
@@ -411,7 +413,7 @@ fn report_from_config(context: ReportContext<'_>) -> SkeinResult<QuickstartRepor
         admin_key_file: paths.admin_key.display().to_string(),
         admin_ca_file: paths.admin_ca_cert.display().to_string(),
         server_cert_sha256: sha256_hex(&server_cert_pem),
-        network_id: context.config.network.network_id.to_string(),
+        network_id,
         dns_names,
         ip_addresses,
         hostname: context.hostname.map(str::to_owned),
@@ -759,6 +761,7 @@ fn build_server_names(
 
 fn build_next_steps(
     config_path: &str,
+    network_id: &str,
     coordination_url: &str,
     relay_url: Option<&str>,
     ca_cert_file: &str,
@@ -768,10 +771,10 @@ fn build_next_steps(
     )];
     match relay_url {
         Some(relay_url) => steps.push(format!(
-            "Connect a node: skein network connect --coordination-url {coordination_url} --relay-url {relay_url} --ca-file \"{ca_cert_file}\" --token-file <token-file>"
+            "Connect a node: skein network connect --network-id {network_id} --node-name <node-name> --coordination-url {coordination_url} --relay-url {relay_url} --ca-file \"{ca_cert_file}\" --token-file <token-file>"
         )),
         None => steps.push(format!(
-            "Connect a node: skein network connect --coordination-url {coordination_url} --ca-file \"{ca_cert_file}\" --token-file <token-file>"
+            "Connect a node: skein network connect --network-id {network_id} --node-name <node-name> --coordination-url {coordination_url} --ca-file \"{ca_cert_file}\" --token-file <token-file>"
         )),
     }
     steps.push(format!(
@@ -1049,6 +1052,54 @@ fn read_log_tail(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[derive(Debug, Parser)]
+    struct TestNetworkConnectCommand {
+        #[arg(long = "network-id")]
+        network_id: String,
+        #[arg(long = "node-name")]
+        node_name: String,
+        #[arg(long = "coordination-url")]
+        coordination_url: String,
+        #[arg(long = "relay-url")]
+        relay_url: Option<String>,
+        #[arg(long = "ca-file")]
+        ca_file: Option<String>,
+        #[arg(long = "token-file")]
+        token_file: Option<String>,
+    }
+
+    fn split_command_line(input: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut current = String::new();
+        let mut in_quotes = false;
+        for ch in input.chars() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                ch if ch.is_whitespace() && !in_quotes => {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                }
+                ch => current.push(ch),
+            }
+        }
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+        tokens
+    }
+
+    fn parse_connect_step(step: &str) -> TestNetworkConnectCommand {
+        let prefix = "Connect a node: skein network connect ";
+        let arguments = step
+            .strip_prefix(prefix)
+            .unwrap_or_else(|| panic!("unexpected connect step: {step}"));
+        let mut argv = vec!["skein".to_owned()];
+        argv.extend(split_command_line(arguments));
+        TestNetworkConnectCommand::try_parse_from(argv).unwrap()
+    }
 
     fn test_options(data_dir: &Path) -> QuickstartOptions {
         QuickstartOptions {
@@ -1402,6 +1453,65 @@ mod tests {
         assert_eq!(sanitize_hostname("bad host"), None);
         assert_eq!(sanitize_hostname("bad/host"), None);
         assert_eq!(sanitize_hostname(""), None);
+    }
+
+    #[test]
+    fn next_steps_include_required_network_connect_arguments() {
+        let directory = tempfile::tempdir().unwrap();
+        let report = prepare_quickstart_with_host(
+            &test_options(&directory.path().join("server-data")),
+            &test_host(),
+        )
+        .unwrap();
+        let connect_step = report
+            .next_steps
+            .iter()
+            .find(|step| step.starts_with("Connect a node:"))
+            .expect("missing connect next step");
+        assert!(
+            connect_step.contains(&format!("--network-id {}", report.network_id)),
+            "connect step missing network id: {connect_step}"
+        );
+        assert!(
+            connect_step.contains("--node-name <node-name>"),
+            "connect step missing node name: {connect_step}"
+        );
+        let parsed = parse_connect_step(connect_step);
+        assert_eq!(parsed.network_id, report.network_id);
+        assert_eq!(parsed.node_name, "<node-name>");
+        assert_eq!(parsed.coordination_url, report.coordination_url);
+        assert_eq!(parsed.relay_url.as_deref(), report.relay_url.as_deref());
+        assert_eq!(
+            parsed.ca_file.as_deref(),
+            Some(report.ca_cert_file.as_str())
+        );
+        assert_eq!(parsed.token_file.as_deref(), Some("<token-file>"));
+    }
+
+    #[test]
+    fn next_steps_without_relay_keep_required_connect_arguments() {
+        let network_id = "net_0123456789abcdef0123456789abcdef";
+        let steps = build_next_steps(
+            "/tmp/server.json",
+            network_id,
+            "quic://192.168.1.10:7443",
+            None,
+            "/tmp/ca.crt",
+        );
+        let connect_step = steps
+            .iter()
+            .find(|step| step.starts_with("Connect a node:"))
+            .expect("missing connect next step");
+        assert!(!connect_step.contains("--relay-url"));
+        assert!(connect_step.contains(&format!("--network-id {network_id}")));
+        assert!(connect_step.contains("--node-name <node-name>"));
+        let parsed = parse_connect_step(connect_step);
+        assert_eq!(parsed.network_id, network_id);
+        assert_eq!(parsed.node_name, "<node-name>");
+        assert_eq!(parsed.coordination_url, "quic://192.168.1.10:7443");
+        assert_eq!(parsed.relay_url, None);
+        assert_eq!(parsed.ca_file.as_deref(), Some("/tmp/ca.crt"));
+        assert_eq!(parsed.token_file.as_deref(), Some("<token-file>"));
     }
 
     #[cfg(windows)]
