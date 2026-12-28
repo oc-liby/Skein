@@ -51,11 +51,43 @@ pub fn derive_node_id(raw_public_key: &[u8]) -> SkeinResult<NodeId> {
     NodeId::parse(&value).map_err(|error| SkeinError::internal(error.to_string()))
 }
 
-/// Deterministic, valid DNS name used as the TLS SNI/server-name for a node
-/// certificate. Node identity is still verified by recomputing `node_id` from
-/// the certificate public key, so this name is not a trust anchor.
+/// Deterministic, valid DNS name used as the preferred TLS SNI/server-name
+/// for a node certificate. Node identity is still verified by recomputing
+/// `node_id` from the certificate public key, so this name is not a trust
+/// anchor.
 pub fn certificate_dns_name(node_id: &NodeId) -> String {
     format!("{}.skein.local", node_id.as_str().replace('_', "-"))
+}
+
+/// Legacy Vela DNS name retained as a secondary SAN so old clients can still
+/// connect to newly issued node certificates.
+pub fn legacy_certificate_dns_name(node_id: &NodeId) -> String {
+    format!("{}.vela.local", node_id.as_str().replace('_', "-"))
+}
+
+/// DNS names placed in new node certificates. Both are retained so old and
+/// new clients can verify the same certificate.
+pub fn certificate_dns_names(node_id: &NodeId) -> Vec<String> {
+    vec![
+        certificate_dns_name(node_id),
+        legacy_certificate_dns_name(node_id),
+    ]
+}
+
+fn with_local_server_name_aliases(dns_names: &[String]) -> Vec<String> {
+    let mut names = dns_names.to_vec();
+    let has_skein = names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("skein.local"));
+    let has_vela = names
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("vela.local"));
+    if has_skein && !has_vela {
+        names.push("vela.local".to_owned());
+    } else if has_vela && !has_skein {
+        names.push("skein.local".to_owned());
+    }
+    names
 }
 
 pub fn random_bytes(len: usize) -> Vec<u8> {
@@ -199,7 +231,7 @@ impl NodeIdentity {
     /// proves possession of the private key; the separate PoP signature binds
     /// the enrollment token and requested node metadata.
     pub fn build_csr(&self, network_id: &NetworkId, tenant_id: &str) -> SkeinResult<String> {
-        let mut params = CertificateParams::new(vec![certificate_dns_name(&self.node_id)])
+        let mut params = CertificateParams::new(certificate_dns_names(&self.node_id))
             .map_err(|error| crypto_error("build CSR parameters", error))?;
         params.distinguished_name = rcgen::DistinguishedName::new();
         params
@@ -437,6 +469,23 @@ impl CertificateAuthority {
         tenant_id: &str,
         ttl: Duration,
     ) -> SkeinResult<IssuedCertificate> {
+        self.issue_node_certificate_with_dns_names(
+            csr_pem,
+            node_id,
+            tenant_id,
+            ttl,
+            &certificate_dns_names(node_id),
+        )
+    }
+
+    pub(crate) fn issue_node_certificate_with_dns_names(
+        &self,
+        csr_pem: &str,
+        node_id: &NodeId,
+        tenant_id: &str,
+        ttl: Duration,
+        dns_names: &[String],
+    ) -> SkeinResult<IssuedCertificate> {
         let mut csr = CertificateSigningRequestParams::from_pem(csr_pem)
             .map_err(|error| invalid_crypto(format!("invalid node CSR: {error}")))?;
         let raw_public_key = csr.public_key.der_bytes().to_vec();
@@ -460,11 +509,15 @@ impl CertificateAuthority {
         csr.params
             .distinguished_name
             .push(DnType::OrganizationName, tenant_id);
-        csr.params.subject_alt_names = vec![SanType::DnsName(
-            certificate_dns_name(node_id)
-                .try_into()
-                .map_err(|error| crypto_error("encode node SAN", error))?,
-        )];
+        csr.params.subject_alt_names = dns_names
+            .iter()
+            .map(|name| {
+                name.clone()
+                    .try_into()
+                    .map(SanType::DnsName)
+                    .map_err(|error| crypto_error("encode node SAN", error))
+            })
+            .collect::<SkeinResult<Vec<_>>>()?;
         csr.params.is_ca = IsCa::NoCa;
         csr.params.not_before = rcgen_time(now - chrono::Duration::minutes(5));
         csr.params.not_after = rcgen_time(
@@ -490,6 +543,16 @@ impl CertificateAuthority {
     }
 
     pub fn issue_server_certificate(
+        &self,
+        dns_names: &[String],
+        ip_addresses: &[IpAddr],
+        ttl_days: i64,
+    ) -> SkeinResult<IssuedCertificate> {
+        let dns_names = with_local_server_name_aliases(dns_names);
+        self.issue_server_certificate_with_dns_names(&dns_names, ip_addresses, ttl_days)
+    }
+
+    pub(crate) fn issue_server_certificate_with_dns_names(
         &self,
         dns_names: &[String],
         ip_addresses: &[IpAddr],
@@ -933,6 +996,40 @@ mod tests {
             *identity.node_id()
         );
         assert!(issued.not_after > Utc::now());
+    }
+
+    #[test]
+    fn node_certificate_includes_current_and_legacy_local_sans() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        let identity = NodeIdentity::generate().unwrap();
+        let network_id = NetworkId::new();
+        let csr = identity.build_csr(&network_id, "tenant-a").unwrap();
+        let issued = ca
+            .issue_node_certificate(
+                &csr,
+                identity.node_id(),
+                "tenant-a",
+                Duration::from_secs(3600),
+            )
+            .unwrap();
+        let (dns_names, _) = certificate_sans_from_pem(&issued.cert_pem).unwrap();
+        assert!(dns_names.contains(&certificate_dns_name(identity.node_id())));
+        assert!(dns_names.contains(&legacy_certificate_dns_name(identity.node_id())));
+        assert_eq!(dns_names.len(), 2);
+    }
+
+    #[test]
+    fn server_certificate_keeps_both_local_name_aliases() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        for names in [
+            vec!["localhost".to_owned(), "skein.local".to_owned()],
+            vec!["localhost".to_owned(), "vela.local".to_owned()],
+        ] {
+            let issued = ca.issue_server_certificate(&names, &[], 7).unwrap();
+            let (dns_names, _) = certificate_sans_from_pem(&issued.cert_pem).unwrap();
+            assert!(dns_names.contains(&"skein.local".to_owned()));
+            assert!(dns_names.contains(&"vela.local".to_owned()));
+        }
     }
 
     #[test]

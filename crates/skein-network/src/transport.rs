@@ -8,9 +8,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::client::WebPkiServerVerifier;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
-use rustls::{ClientConfig, RootCertStore, ServerConfig};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, Error as RustlsError, RootCertStore, ServerConfig,
+    SignatureScheme,
+};
 use skein_types::{ErrorCode, NodeId, SkeinError, SkeinResult};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
@@ -87,6 +92,87 @@ pub fn build_server_tls_config(
     Ok(config)
 }
 
+#[derive(Debug)]
+struct LocalNameCompatServerVerifier {
+    inner: Arc<WebPkiServerVerifier>,
+}
+
+impl ServerCertVerifier for LocalNameCompatServerVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, RustlsError> {
+        match self.inner.verify_server_cert(
+            end_entity,
+            intermediates,
+            server_name,
+            ocsp_response,
+            now,
+        ) {
+            Ok(verified) => Ok(verified),
+            Err(primary_error) => {
+                let Some(alternate) = alternate_local_server_name(server_name) else {
+                    return Err(primary_error);
+                };
+                self.inner
+                    .verify_server_cert(end_entity, intermediates, &alternate, ocsp_response, now)
+                    .map_err(|_| primary_error)
+            }
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        self.inner.verify_tls12_signature(message, cert, dss)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        self.inner.verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.inner.supported_verify_schemes()
+    }
+}
+
+fn alternate_local_server_name(server_name: &ServerName<'_>) -> Option<ServerName<'static>> {
+    let ServerName::DnsName(name) = server_name else {
+        return None;
+    };
+    let text = name.as_ref();
+    let alias = match text {
+        "skein.local" => "vela.local".to_owned(),
+        "vela.local" => "skein.local".to_owned(),
+        _ => {
+            let (prefix, target_suffix) = if let Some(prefix) = text.strip_suffix(".skein.local") {
+                (prefix, "vela.local")
+            } else if let Some(prefix) = text.strip_suffix(".vela.local") {
+                (prefix, "skein.local")
+            } else {
+                return None;
+            };
+            if prefix.is_empty() || prefix.contains('.') || !prefix.starts_with("node-") {
+                return None;
+            }
+            format!("{prefix}.{target_suffix}")
+        }
+    };
+    ServerName::try_from(alias).ok()
+}
+
 pub fn build_client_tls_config(
     ca_pem: &str,
     identity: Option<(&str, &str)>,
@@ -94,10 +180,16 @@ pub fn build_client_tls_config(
 ) -> SkeinResult<ClientConfig> {
     let provider = crypto_provider();
     let roots = build_root_store(ca_pem)?;
+    let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+        .build()
+        .map_err(|error| SkeinError::validation(format!("invalid CA certificate: {error}")))?;
     let builder = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|error| SkeinError::internal(format!("configure TLS 1.3 client: {error}")))?
-        .with_root_certificates(roots);
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(LocalNameCompatServerVerifier {
+            inner: verifier,
+        }));
     let mut config = match identity {
         Some((cert_pem, key_pem)) => {
             let certs = load_cert_chain(cert_pem)?;
@@ -288,8 +380,30 @@ pub fn tls_connector(config: Arc<ClientConfig>) -> TlsConnector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::CertificateAuthority;
+    use crate::crypto::{
+        CertificateAuthority, NodeIdentity, certificate_dns_name, legacy_certificate_dns_name,
+    };
     use crate::udp_mux::UdpMuxSocket;
+    use skein_types::NetworkId;
+
+    async fn complete_tls_handshake(
+        server_config: ServerConfig,
+        client_config: Arc<ClientConfig>,
+        server_name: &str,
+    ) -> tokio_rustls::client::TlsStream<TcpStream> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_config));
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            acceptor.accept(stream).await.unwrap()
+        });
+        let client = connect_tls_tcp(addr, server_name, client_config, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let _server_stream = server.await.unwrap();
+        client
+    }
 
     #[test]
     fn builds_tls_and_quic_configs_from_issued_certificates() {
@@ -313,6 +427,103 @@ mod tests {
 
         let client_tls = build_client_tls_config(ca.cert_pem(), None, &[b"vela-agent/1"]).unwrap();
         build_quic_client_config(client_tls, Duration::from_secs(10), None).unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_client_accepts_legacy_vela_local_node_certificate() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        let identity = NodeIdentity::generate().unwrap();
+        let csr = identity.build_csr(&NetworkId::new(), "tenant-a").unwrap();
+        let legacy_issued = ca
+            .issue_node_certificate_with_dns_names(
+                &csr,
+                identity.node_id(),
+                "tenant-a",
+                Duration::from_secs(3600),
+                &[legacy_certificate_dns_name(identity.node_id())],
+            )
+            .unwrap();
+        let server_config = build_server_tls_config(
+            &legacy_issued.cert_pem,
+            identity.key_pem(),
+            Some(ca.cert_pem()),
+            &[b"test/1"],
+            true,
+        )
+        .unwrap();
+        let client_config =
+            Arc::new(build_client_tls_config(ca.cert_pem(), None, &[b"test/1"]).unwrap());
+        let stream = complete_tls_handshake(
+            server_config,
+            client_config,
+            &certificate_dns_name(identity.node_id()),
+        )
+        .await;
+        let certs = stream.get_ref().1.peer_certificates().unwrap();
+        assert_eq!(
+            node_id_from_cert_der(certs[0].as_ref()).unwrap(),
+            *identity.node_id()
+        );
+    }
+
+    #[tokio::test]
+    async fn old_vela_local_name_accepts_new_dual_san_node_certificate() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        let identity = NodeIdentity::generate().unwrap();
+        let csr = identity.build_csr(&NetworkId::new(), "tenant-a").unwrap();
+        let issued = ca
+            .issue_node_certificate(
+                &csr,
+                identity.node_id(),
+                "tenant-a",
+                Duration::from_secs(3600),
+            )
+            .unwrap();
+        let server_config = build_server_tls_config(
+            &issued.cert_pem,
+            identity.key_pem(),
+            Some(ca.cert_pem()),
+            &[b"test/1"],
+            true,
+        )
+        .unwrap();
+        let roots = build_root_store(ca.cert_pem()).unwrap();
+        let mut old_client = ClientConfig::builder_with_provider(crypto_provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        old_client.alpn_protocols = vec![b"test/1".to_vec()];
+        let stream = complete_tls_handshake(
+            server_config,
+            Arc::new(old_client),
+            &legacy_certificate_dns_name(identity.node_id()),
+        )
+        .await;
+        let certs = stream.get_ref().1.peer_certificates().unwrap();
+        assert_eq!(
+            node_id_from_cert_der(certs[0].as_ref()).unwrap(),
+            *identity.node_id()
+        );
+    }
+
+    #[tokio::test]
+    async fn new_client_accepts_legacy_vela_local_server_certificate() {
+        let ca = CertificateAuthority::generate("Skein Test CA").unwrap();
+        let legacy_server = ca
+            .issue_server_certificate_with_dns_names(&["vela.local".to_owned()], &[], 7)
+            .unwrap();
+        let server_config = build_server_tls_config(
+            &legacy_server.cert_pem,
+            legacy_server.key_pem.as_deref().unwrap(),
+            Some(ca.cert_pem()),
+            &[b"test/1"],
+            true,
+        )
+        .unwrap();
+        let client_config =
+            Arc::new(build_client_tls_config(ca.cert_pem(), None, &[b"test/1"]).unwrap());
+        let _stream = complete_tls_handshake(server_config, client_config, "skein.local").await;
     }
 
     #[tokio::test]

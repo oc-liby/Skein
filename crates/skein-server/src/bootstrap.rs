@@ -210,6 +210,7 @@ pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> 
     if dns_names.is_empty() {
         dns_names.push("localhost".to_owned());
         dns_names.push("skein.local".to_owned());
+        dns_names.push("vela.local".to_owned());
     }
     let mut ips: Vec<IpAddr> = vec![
         IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -694,7 +695,8 @@ fn atomic_write_private(path: &Path, contents: &[u8]) -> SkeinResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::default_server_data_dir;
+    use super::{ServerInitOptions, default_server_data_dir, init_server};
+    use skein_types::ServerRole;
 
     #[test]
     fn reuses_legacy_server_data_dir_when_new_dir_absent() {
@@ -706,5 +708,51 @@ mod tests {
         let preferred = dir.path().join("skein-server-data");
         std::fs::create_dir_all(&preferred).unwrap();
         assert_eq!(default_server_data_dir(dir.path()), preferred);
+    }
+
+    #[test]
+    fn default_server_certificates_include_current_and_legacy_local_sans() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = init_server(ServerInitOptions {
+            data_dir: dir.path().join("server-data"),
+            config_path: None,
+            region: "test".to_owned(),
+            role: ServerRole::SignalingOnly,
+            coordination_listen: "127.0.0.1:19001".parse().unwrap(),
+            relay_listen: None,
+            relay_advertise_url: None,
+            admin_listen: Some("127.0.0.1:19002".parse().unwrap()),
+            metrics_listen: None,
+            health_listen: None,
+            server_names: Vec::new(),
+            network_id: None,
+            network_name: "test-net".to_owned(),
+            cidr: "10.98.0.0/24".to_owned(),
+            mtu: 1380,
+            interface_metric: 5300,
+            cert_ttl_s: 3600,
+            relay_ticket_ttl_s: 30,
+            node_offline_timeout_s: 5,
+            force: false,
+        })
+        .unwrap();
+
+        for path in [
+            std::path::PathBuf::from(&result.server_cert_file),
+            std::path::Path::new(&result.data_dir).join("admin-server.crt"),
+        ] {
+            let pem = std::fs::read_to_string(&path).unwrap();
+            let (dns_names, _) = skein_network::crypto::certificate_sans_from_pem(&pem).unwrap();
+            assert!(
+                dns_names.contains(&"skein.local".to_owned()),
+                "{} is missing skein.local: {dns_names:?}",
+                path.display()
+            );
+            assert!(
+                dns_names.contains(&"vela.local".to_owned()),
+                "{} is missing vela.local: {dns_names:?}",
+                path.display()
+            );
+        }
     }
 }
