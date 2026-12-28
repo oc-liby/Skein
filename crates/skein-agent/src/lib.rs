@@ -18,6 +18,7 @@ use skein_types::{
     version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, VERSION},
 };
 
+pub mod background;
 pub mod identity;
 pub mod install;
 pub mod link;

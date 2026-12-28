@@ -1142,6 +1142,43 @@ pub struct NetworkConnectParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NetworkTestParams {
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_pem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkTestResult {
+    pub ok: bool,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    pub network_id: NetworkId,
+    pub network_name: String,
+    pub server_role: ServerRole,
+    pub server_version: String,
+    pub protocol_min: u16,
+    pub protocol_max: u16,
+    pub latency_ms: u64,
+    pub checked_at: DateTime<Utc>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeEnrollParams {
     pub network_id: NetworkId,
     pub node_name: String,
@@ -1231,6 +1268,59 @@ pub struct NodeInstallCommandResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NodeAgentExportParams {
+    pub network_id: NetworkId,
+    pub node_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    /// One-time enrollment token. Returned only inside `start_command`; never
+    /// persisted in the daemon database, audit log, or events.
+    pub enrollment_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_cert_pem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_binary_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_dir: Option<String>,
+    #[serde(default)]
+    pub direct_mode: DirectMode,
+    #[serde(default = "default_true")]
+    pub enable_tun: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_proxies: Vec<LoopbackServiceProxy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeAgentExportResult {
+    pub platform: String,
+    pub binary_path: String,
+    pub source_binary_path: String,
+    pub directory: String,
+    pub file_name: String,
+    pub binary_bytes: u64,
+    pub binary_sha256: String,
+    pub network_id: NetworkId,
+    pub node_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    /// Copyable one-liner containing the one-time enrollment token. Returned
+    /// exactly once and never cached, audited, logged, or persisted.
+    pub start_command: String,
+    pub default_data_dir: String,
+    pub log_file_hint: String,
+    pub stop_command_hint: String,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeDeployParams {
     pub host_id: HostId,
     pub network_id: NetworkId,
@@ -1242,8 +1332,14 @@ pub struct NodeDeployParams {
     pub failover_coordination_urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failover_relay_urls: Vec<String>,
-    /// PEM CA certificate uploaded to the target host.
+    /// PEM CA certificate uploaded to the target host; required unless
+    /// `ca_file` is provided.
+    #[serde(default)]
     pub ca_cert_pem: String,
+    /// Local CA certificate path readable by the daemon (alternative to
+    /// `ca_cert_pem`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
     /// One-time enrollment token. Consumed by the remote agent; never
     /// persisted locally or included in audit details.
     pub enrollment_token: String,
@@ -1263,6 +1359,10 @@ pub struct NodeDeployParams {
     pub wait: bool,
     #[serde(default = "default_wait_timeout")]
     pub wait_timeout_ms: u64,
+    /// Upload only the single Agent binary and launch it with `--background`
+    /// plus CLI flags (no config/CA/token files on the target host).
+    #[serde(default)]
+    pub single_binary: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_proxies: Vec<LoopbackServiceProxy>,
 }
@@ -1305,6 +1405,7 @@ pub struct NodeDeployResult {
     pub installed: bool,
     pub started: bool,
     pub service_unit_path: Option<String>,
+    pub single_binary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

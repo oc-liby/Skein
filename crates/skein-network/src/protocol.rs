@@ -37,6 +37,7 @@ pub const IP_FRAME_KIND_PONG: u8 = 2;
 pub const MAX_DATA_FRAME_BYTES: usize = 1 + 2 + MAX_IP_PACKET_BYTES;
 
 pub mod requests {
+    pub const SERVER_INFO: &str = "server.info";
     pub const REGISTER: &str = "node.register";
     pub const HELLO: &str = "node.hello";
     pub const PEER_SYNC: &str = "peer.sync";
@@ -205,6 +206,23 @@ pub struct ServerEvent {
     pub kind: String,
     #[serde(default)]
     pub body: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerInfoRequest {}
+
+/// Public, unauthenticated coordination-server metadata used by onboarding
+/// clients to verify server reachability and discover the single configured
+/// network before enrollment. It never contains node, peer, or credential data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfoResponse {
+    pub network_id: NetworkId,
+    pub network_name: String,
+    pub server_role: ServerRole,
+    pub protocol_min: u16,
+    pub protocol_max: u16,
+    pub server_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

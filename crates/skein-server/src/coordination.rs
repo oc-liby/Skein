@@ -24,8 +24,9 @@ use skein_network::protocol::{
     GoodbyeRequest, HeartbeatRequest, HeartbeatResponse, HelloRequest, KNOWN_CAPABILITIES,
     MAX_CONTROL_FRAME_BYTES, NatObservation, PeerSyncRequest, PeerSyncResponse, ProtocolEnvelope,
     ProtocolResponse, RegisterRequest, RegisterResponse, RelayAllocateRequest, RelayReleaseRequest,
-    RelayServerInfo, ServerEvent, WelcomeResponse, events as event_kinds, intersect_capabilities,
-    negotiate_protocol, read_json_frame, requests, write_json_frame,
+    RelayServerInfo, ServerEvent, ServerInfoRequest, ServerInfoResponse, WelcomeResponse,
+    events as event_kinds, intersect_capabilities, negotiate_protocol, read_json_frame, requests,
+    write_json_frame,
 };
 use skein_network::rate_limit::{ConnectionLimiter, rate_limited};
 use skein_network::transport::{
@@ -35,7 +36,8 @@ use skein_network::udp_mux::UdpMuxSocket;
 use skein_network::vip::VirtualIpPool;
 use skein_types::{
     CandidateAddr, CandidateKind, ErrorCode, NetworkConfig, NetworkId, NodeId, NodeState,
-    RelayAllocation, RelayTicketClaims, SkeinError, SkeinResult, version::AGENT_PROTOCOL_MAX,
+    RelayAllocation, RelayTicketClaims, SkeinError, SkeinResult,
+    version::{AGENT_PROTOCOL_MAX, VERSION},
 };
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
@@ -1878,6 +1880,18 @@ fn dispatch(
     remote: SocketAddr,
     transport: TransportKind,
 ) -> SkeinResult<Value> {
+    if envelope.kind == requests::SERVER_INFO {
+        let _: ServerInfoRequest = envelope.parse_body()?;
+        let settings = inner.settings();
+        return to_value(Ok::<ServerInfoResponse, SkeinError>(ServerInfoResponse {
+            network_id: inner.network.network_id.clone(),
+            network_name: inner.network.name.clone(),
+            server_role: settings.role,
+            protocol_min: settings.rollout.min_protocol_version,
+            protocol_max: settings.rollout.max_protocol_version,
+            server_version: VERSION.to_owned(),
+        }));
+    }
     if envelope.kind == requests::REGISTER {
         let request: RegisterRequest = match envelope.parse_body() {
             Ok(request) => request,

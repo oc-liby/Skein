@@ -744,6 +744,22 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                 request_with_flags(cli, methods::NETWORK_STATUS, json!({})),
                 OutputShape::Pretty,
             )),
+            NetworkCommand::Test(test) => Ok(single(
+                request_with_flags(
+                    cli,
+                    methods::NETWORK_TEST,
+                    json!({
+                        "coordination_url": test.coordination_url,
+                        "relay_url": test.relay_url,
+                        "failover_coordination_urls": test.failover_coordination_urls,
+                        "failover_relay_urls": test.failover_relay_urls,
+                        "ca_file": test.ca_file,
+                        "network_id": test.network_id,
+                        "timeout_ms": test.timeout_ms,
+                    }),
+                ),
+                OutputShape::Pretty,
+            )),
             NetworkCommand::Disconnect => Ok(single(
                 request_with_flags(cli, methods::NETWORK_DISCONNECT, json!({})),
                 OutputShape::Pretty,
@@ -957,6 +973,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     "direct_mode": if deploy.relay_only { "relay_only" } else { "auto" },
                     "enable_tun": !deploy.no_tun,
                     "force_install": deploy.force_install,
+                    "single_binary": deploy.single_binary,
                 });
                 Ok(Prepared::OperationStart {
                     request: request_with_flags(cli, methods::NODE_DEPLOY, params),
@@ -983,6 +1000,31 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                             "agent_binary_path": install.agent_binary,
                             "ca_file": install.ca_file,
                             "service_proxies": parse_service_proxies(&install.service_proxies)?,
+                        }),
+                    ),
+                    OutputShape::Pretty,
+                ))
+            }
+            NodeCommand::AgentExport(export) => {
+                let token = resolve_required_token(&export.enrollment)?;
+                Ok(single(
+                    request_with_flags(
+                        cli,
+                        methods::NODE_AGENT_EXPORT,
+                        json!({
+                            "network_id": export.network_id,
+                            "node_name": export.node_name,
+                            "coordination_url": export.coordination_url,
+                            "relay_url": export.relay_url,
+                            "failover_coordination_urls": export.failover_coordination_urls,
+                            "failover_relay_urls": export.failover_relay_urls,
+                            "enrollment_token": token,
+                            "ca_file": export.ca_file,
+                            "agent_binary_path": export.agent_binary,
+                            "output_dir": export.output_dir,
+                            "direct_mode": if export.relay_only { "relay_only" } else { "auto" },
+                            "enable_tun": !export.no_tun,
+                            "service_proxies": parse_service_proxies(&export.service_proxies)?,
                         }),
                     ),
                     OutputShape::Pretty,

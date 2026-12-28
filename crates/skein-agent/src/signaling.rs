@@ -8,8 +8,8 @@ use std::time::Duration;
 use skein_network::crypto::{NodeIdentity, certificate_dns_name};
 use skein_network::protocol::{
     ALPN_AGENT, EventSubscribeRequest, MAX_CONTROL_FRAME_BYTES, ProtocolEnvelope, ProtocolResponse,
-    RegisterRequest, RegisterResponse, ServerEvent, parse_endpoint_url, read_json_frame, requests,
-    write_json_frame,
+    RegisterRequest, RegisterResponse, ServerEvent, ServerInfoResponse, parse_endpoint_url,
+    read_json_frame, requests, write_json_frame,
 };
 use skein_network::transport::{
     build_client_tls_config, build_quic_client_config, connect_quic, connect_tls_tcp,
@@ -20,6 +20,26 @@ use skein_types::{
 };
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
+
+/// Probe a coordination server with an anonymous TLS/QUIC connection and fetch
+/// its public onboarding metadata (`server.info`).
+pub async fn fetch_server_info(
+    url: &str,
+    ca_pem: &str,
+    timeout: Duration,
+) -> SkeinResult<ServerInfoResponse> {
+    let endpoint = quinn::Endpoint::client(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], 0)))
+        .or_else(|_| quinn::Endpoint::client(SocketAddr::from(([0, 0, 0, 0], 0))))
+        .map_err(|error| {
+            SkeinError::unavailable(format!("cannot create probe QUIC endpoint: {error}"))
+        })?;
+    let client = SignalingClient::connect(Arc::new(endpoint), url, ca_pem, None, timeout).await?;
+    let value = client
+        .call(requests::SERVER_INFO, serde_json::json!({}), None)
+        .await?;
+    serde_json::from_value(value)
+        .map_err(|error| SkeinError::internal(format!("invalid server.info response: {error}")))
+}
 
 pub fn resolve_host_addresses(host: &str, port: u16) -> SkeinResult<Vec<SocketAddr>> {
     if let Ok(ip) = host.parse::<IpAddr>() {

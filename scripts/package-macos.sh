@@ -64,12 +64,14 @@ install -m 0755 "${BIN_DIR}/skein-daemon" \
   "${ROOT_DIR}/crates/skein-gui/binaries/skein-daemon-${TARGET}"
 install -m 0755 "${BIN_DIR}/skein" \
   "${ROOT_DIR}/crates/skein-gui/binaries/skein-${TARGET}"
+install -m 0755 "${BIN_DIR}/skein-agent" \
+  "${ROOT_DIR}/crates/skein-gui/binaries/skein-agent-${TARGET}"
 
 OVERRIDE="${WORK_DIR}/tauri.macos.override.json"
 cat > "${OVERRIDE}" <<'JSON'
 {
   "bundle": {
-    "externalBin": ["binaries/skein-daemon", "binaries/skein"]
+    "externalBin": ["binaries/skein-daemon", "binaries/skein", "binaries/skein-agent"]
   }
 }
 JSON
@@ -86,8 +88,8 @@ fi
 "${TAURI_CMD[@]}" build --config "${OVERRIDE}" --bundles app
 
 APP_PATH="$(find "${TARGET_DIR}/release/bundle/macos" -maxdepth 1 -name '*.app' -type d | head -1)"
-[[ -n "${APP_PATH}" && -x "${APP_PATH}/Contents/MacOS/skein-daemon" ]] || {
-  echo "error: Skein.app or its bundled skein-daemon sidecar was not found" >&2
+[[ -n "${APP_PATH}" && -x "${APP_PATH}/Contents/MacOS/skein-daemon" && -x "${APP_PATH}/Contents/MacOS/skein-agent" ]] || {
+  echo "error: Skein.app or its bundled skein-daemon/skein-agent sidecars were not found" >&2
   exit 1
 }
 

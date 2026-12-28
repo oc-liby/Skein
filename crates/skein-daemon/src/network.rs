@@ -1,13 +1,16 @@
 //! Daemon-owned local virtual-LAN node runtime, status snapshots, event
 //! forwarding, and deployment/admin entrypoints.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde_json::Value;
+use skein_agent::background::display_data_dir as agent_default_data_dir;
 use skein_agent::identity::{NodeFiles, load_enrolled};
+use skein_agent::install::{AgentRunCommand, render_agent_run_command};
+use skein_agent::signaling::fetch_server_info;
 use skein_agent::{
     NodeEvent, NodeRuntimeConfig, RunningNode, enroll_agent, render_install_command, start_node,
     validate_agent_config,
@@ -19,11 +22,14 @@ use skein_server::AdminClient;
 use skein_store::{SqliteStore, StoredNetworkConfig};
 use skein_types::{
     AgentConfig, DirectMode, ErrorCode, EventEnvelope, NetworkConfig, NetworkConnectParams,
-    NetworkNodeList, NetworkRuntimeState, NetworkStatus, NetworkSummary, NetworkTokenCreateParams,
-    NetworkTokenCreateResult, NodeEnrollParams, NodeEnrollResult, NodeId, NodeInstallCommandParams,
+    NetworkNodeList, NetworkRuntimeState, NetworkStatus, NetworkSummary, NetworkTestParams,
+    NetworkTestResult, NetworkTokenCreateParams, NetworkTokenCreateResult, NodeAgentExportParams,
+    NodeAgentExportResult, NodeEnrollParams, NodeEnrollResult, NodeId, NodeInstallCommandParams,
     NodeInstallCommandResult, NodeRevokeParams, NodeRevokeResult, NodeState, PathKind,
     PeerPathState, ServerEndpoints, SkeinError, SkeinResult, VirtualIpAllocation, VirtualIpList,
-    VirtualIpView, events::topics,
+    VirtualIpView,
+    events::topics,
+    version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN},
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -45,6 +51,23 @@ pub struct NetworkManager {
     state: Mutex<NetworkManagerState>,
 }
 
+pub struct AgentExportPlan {
+    pub platform: String,
+    pub source_binary_path: PathBuf,
+    pub target_path: PathBuf,
+    pub directory: PathBuf,
+    pub file_name: String,
+    pub binary_bytes: u64,
+    pub binary_sha256: String,
+    pub ca_pem: String,
+    pub default_data_dir: String,
+    pub log_file_hint: String,
+    pub stop_command_hint: String,
+    pub network_id: skein_types::NetworkId,
+    pub node_name: String,
+    pub ca_file: Option<String>,
+}
+
 impl NetworkManager {
     pub fn new(store: Arc<SqliteStore>, events: EventBus, data_dir: PathBuf) -> Arc<Self> {
         Arc::new(Self {
@@ -57,6 +80,10 @@ impl NetworkManager {
 
     pub fn node_dir(&self) -> &PathBuf {
         &self.node_dir
+    }
+
+    fn data_dir(&self) -> &Path {
+        self.node_dir.parent().unwrap_or(&self.node_dir)
     }
 
     pub fn stored_config(&self) -> SkeinResult<Option<StoredNetworkConfig>> {
@@ -410,6 +437,345 @@ impl NetworkManager {
         })
     }
 
+    pub fn validate_test(&self, params: &NetworkTestParams) -> SkeinResult<()> {
+        skein_agent::validate_endpoint_url("coordination_url", &params.coordination_url)?;
+        if let Some(relay) = params.relay_url.as_deref() {
+            let trimmed = relay.trim();
+            if !trimmed.is_empty() {
+                skein_agent::validate_endpoint_url("relay_url", trimmed)?;
+            }
+        }
+        for (index, url) in params.failover_coordination_urls.iter().enumerate() {
+            skein_agent::validate_endpoint_url(
+                &format!("failover_coordination_urls[{index}]"),
+                url,
+            )?;
+        }
+        for (index, url) in params.failover_relay_urls.iter().enumerate() {
+            skein_agent::validate_endpoint_url(&format!("failover_relay_urls[{index}]"), url)?;
+        }
+        if let Some(timeout) = params.timeout_ms
+            && !(1_000..=30_000).contains(&timeout)
+        {
+            return Err(SkeinError::validation(
+                "timeout_ms must be between 1000 and 30000",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn validate_test_ca(&self, params: &NetworkTestParams) -> SkeinResult<()> {
+        let ca_pem = resolve_ca_pem(
+            &self.node_dir,
+            params.ca_cert_pem.as_deref(),
+            params.ca_file.as_deref(),
+        )?;
+        parse_certificates_pem(&ca_pem)?;
+        Ok(())
+    }
+
+    pub async fn test_server(&self, params: &NetworkTestParams) -> SkeinResult<NetworkTestResult> {
+        self.validate_test(params)?;
+        let ca_pem = resolve_ca_pem(
+            &self.node_dir,
+            params.ca_cert_pem.as_deref(),
+            params.ca_file.as_deref(),
+        )?;
+        parse_certificates_pem(&ca_pem)?;
+        let timeout = Duration::from_millis(params.timeout_ms.unwrap_or(10_000));
+        let mut candidates = vec![params.coordination_url.trim().to_owned()];
+        for url in &params.failover_coordination_urls {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() && !candidates.iter().any(|existing| existing == trimmed) {
+                candidates.push(trimmed.to_owned());
+            }
+        }
+        let mut failures = Vec::new();
+        for url in candidates {
+            let started = Instant::now();
+            match fetch_server_info(&url, &ca_pem, timeout).await {
+                Ok(info) => {
+                    if let Some(expected) = &params.network_id
+                        && expected != &info.network_id
+                    {
+                        return Err(SkeinError::validation(format!(
+                            "coordination server hosts network {}, not the configured {expected}",
+                            info.network_id
+                        )));
+                    }
+                    if info.protocol_max < AGENT_PROTOCOL_MIN
+                        || info.protocol_min > AGENT_PROTOCOL_MAX
+                    {
+                        failures.push(format!(
+                            "{url}: unsupported agent protocol range {}..={}",
+                            info.protocol_min, info.protocol_max
+                        ));
+                        continue;
+                    }
+                    let latency_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+                    return Ok(NetworkTestResult {
+                        ok: true,
+                        coordination_url: url,
+                        relay_url: params
+                            .relay_url
+                            .as_ref()
+                            .map(|value| value.trim().to_owned())
+                            .filter(|value| !value.is_empty()),
+                        network_id: info.network_id,
+                        network_name: info.network_name,
+                        server_role: info.server_role,
+                        server_version: info.server_version,
+                        protocol_min: info.protocol_min,
+                        protocol_max: info.protocol_max,
+                        latency_ms,
+                        checked_at: Utc::now(),
+                        note: "Relay URL syntax was validated; relay reachability is verified when the node connects."
+                            .to_owned(),
+                    });
+                }
+                Err(error) => failures.push(format!("{url}: {}", error.message)),
+            }
+        }
+        Err(SkeinError::unavailable(format!(
+            "cannot reach coordination server: {}",
+            failures.join("; ")
+        )))
+    }
+
+    pub fn plan_agent_export(
+        &self,
+        params: &NodeAgentExportParams,
+    ) -> SkeinResult<AgentExportPlan> {
+        crate::deploy::validate_node_name(&params.node_name)?;
+        crate::deploy::validate_enrollment_token(params.enrollment_token.trim())?;
+        let ca_pem = resolve_ca_pem(
+            &self.node_dir,
+            params.ca_cert_pem.as_deref(),
+            params.ca_file.as_deref(),
+        )?;
+        parse_certificates_pem(&ca_pem)?;
+        let platform = std::env::consts::OS.to_owned();
+        let default_data_dir = agent_default_data_dir(&platform).to_owned();
+        let relay_url = params
+            .relay_url
+            .as_ref()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let normalize_urls = |urls: &[String]| -> Vec<String> {
+            let mut output = Vec::new();
+            for url in urls {
+                let trimmed = url.trim();
+                if !trimmed.is_empty() && !output.iter().any(|existing| existing == trimmed) {
+                    output.push(trimmed.to_owned());
+                }
+            }
+            output
+        };
+        let config = AgentConfig {
+            server: ServerEndpoints {
+                coordination_url: params.coordination_url.trim().to_owned(),
+                relay_url,
+                failover_coordination_urls: normalize_urls(&params.failover_coordination_urls),
+                failover_relay_urls: normalize_urls(&params.failover_relay_urls),
+            },
+            network_id: params.network_id.clone(),
+            node_name: params.node_name.trim().to_owned(),
+            data_dir: Some(default_data_dir.clone()),
+            capabilities: Vec::new(),
+            ca_file: None,
+            interface_name: None,
+            listen_port: None,
+            direct_mode: params.direct_mode,
+            service_proxies: params.service_proxies.clone(),
+        };
+        validate_agent_config(&config)?;
+        if params.service_proxies.iter().any(|proxy| proxy.enabled) && !params.enable_tun {
+            return Err(SkeinError::validation(
+                "service_proxies require the virtual network interface; enable TUN or remove them",
+            ));
+        }
+        let source_binary_path =
+            crate::deploy::locate_agent_binary(params.agent_binary_path.as_deref())?;
+        let resolved_ca_file = params
+            .ca_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                let has_inline_ca = params
+                    .ca_cert_pem
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|value| !value.is_empty());
+                if has_inline_ca {
+                    return None;
+                }
+                let path = self.node_dir.join("ca.crt");
+                path.is_file().then(|| path.display().to_string())
+            });
+        let binary_bytes = std::fs::metadata(&source_binary_path)
+            .map_err(|error| {
+                SkeinError::validation(format!(
+                    "cannot read agent binary {}: {error}",
+                    source_binary_path.display()
+                ))
+            })?
+            .len();
+        let binary_sha256 = crate::deploy::sha256_file(&source_binary_path)?;
+        let output_dir = resolve_export_dir(params.output_dir.as_deref(), self.data_dir())?;
+        let default_file_name = if cfg!(windows) {
+            "skein-agent.exe"
+        } else {
+            "skein-agent"
+        };
+        let (target_path, file_name) = resolve_export_target(
+            &output_dir,
+            default_file_name,
+            &binary_sha256,
+            &source_binary_path,
+        )?;
+        let log_file_hint = if platform == "windows" {
+            format!("{}\\logs\\agent.log", default_data_dir)
+        } else {
+            format!("{}/logs/agent.log", default_data_dir)
+        };
+        let stop_command_hint = if platform == "windows" {
+            "skein-agent.exe stop".to_owned()
+        } else {
+            "./skein-agent stop".to_owned()
+        };
+        Ok(AgentExportPlan {
+            platform,
+            source_binary_path,
+            target_path,
+            directory: output_dir,
+            file_name,
+            binary_bytes,
+            binary_sha256,
+            ca_pem,
+            default_data_dir,
+            log_file_hint,
+            stop_command_hint,
+            network_id: params.network_id.clone(),
+            node_name: params.node_name.trim().to_owned(),
+            ca_file: resolved_ca_file,
+        })
+    }
+
+    pub fn export_agent(
+        &self,
+        params: &NodeAgentExportParams,
+    ) -> SkeinResult<NodeAgentExportResult> {
+        let plan = self.plan_agent_export(params)?;
+        std::fs::create_dir_all(&plan.directory).map_err(|error| {
+            SkeinError::unavailable(format!(
+                "cannot create Agent output directory {}: {error}",
+                plan.directory.display()
+            ))
+        })?;
+        if !same_canonical_file(&plan.source_binary_path, &plan.target_path) {
+            if plan.target_path.exists() {
+                let existing = crate::deploy::sha256_file(&plan.target_path)?;
+                if existing != plan.binary_sha256 {
+                    return Err(SkeinError::conflict(format!(
+                        "export target {} changed concurrently; retry",
+                        plan.target_path.display()
+                    )));
+                }
+            } else {
+                let partial = partial_export_path(&plan.target_path);
+                let _ = std::fs::remove_file(&partial);
+                std::fs::copy(&plan.source_binary_path, &partial).map_err(|error| {
+                    SkeinError::unavailable(format!(
+                        "cannot copy Agent binary to {}: {error}",
+                        partial.display()
+                    ))
+                })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755));
+                }
+                std::fs::rename(&partial, &plan.target_path).map_err(|error| {
+                    let _ = std::fs::remove_file(&partial);
+                    SkeinError::unavailable(format!(
+                        "cannot finalize exported Agent {}: {error}",
+                        plan.target_path.display()
+                    ))
+                })?;
+            }
+        }
+        let verified = crate::deploy::sha256_file(&plan.target_path)?;
+        if verified != plan.binary_sha256 {
+            return Err(SkeinError::new(
+                ErrorCode::IntegrityMismatch,
+                format!(
+                    "exported Agent checksum mismatch: expected {}, got {}",
+                    plan.binary_sha256, verified
+                ),
+            ));
+        }
+        let executable = plan.target_path.display().to_string();
+        let start_command = render_agent_run_command(&AgentRunCommand {
+            platform: &plan.platform,
+            executable: &executable,
+            server: params.coordination_url.trim(),
+            relay: params
+                .relay_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+            failover_coordination_urls: &params.failover_coordination_urls,
+            failover_relay_urls: &params.failover_relay_urls,
+            network_id: params.network_id.as_str(),
+            node_name: plan.node_name.as_str(),
+            token: Some(params.enrollment_token.trim()),
+            token_stdin: false,
+            ca_pem: &plan.ca_pem,
+            direct_mode: params.direct_mode,
+            enable_tun: params.enable_tun,
+            service_proxies: &params.service_proxies,
+            data_dir: None,
+            background: true,
+        })?;
+        let notes = vec![
+            format!(
+                "Single-file Agent for {}; no ZIP, config file, or install script is required.",
+                plan.platform
+            ),
+            "The start command contains the one-time enrollment token and is returned only once; never store it in logs, audit records, or chat.".to_owned(),
+            format!(
+                "Background mode logs to {} and opens no console window on Windows.",
+                plan.log_file_hint
+            ),
+            format!(
+                "Stop the background Agent with `{}` (or `skein-agent stop` with the default data directory).",
+                plan.stop_command_hint
+            ),
+            "Remote SSH one-click deployment supports Linux/macOS targets; Windows targets should copy this single executable and run the start command."
+                .to_owned(),
+        ];
+        Ok(NodeAgentExportResult {
+            platform: plan.platform,
+            binary_path: plan.target_path.display().to_string(),
+            source_binary_path: plan.source_binary_path.display().to_string(),
+            directory: plan.directory.display().to_string(),
+            file_name: plan.file_name,
+            binary_bytes: plan.binary_bytes,
+            binary_sha256: plan.binary_sha256,
+            network_id: plan.network_id,
+            node_name: plan.node_name,
+            ca_file: plan.ca_file,
+            start_command,
+            default_data_dir: plan.default_data_dir,
+            log_file_hint: plan.log_file_hint,
+            stop_command_hint: plan.stop_command_hint,
+            notes,
+        })
+    }
+
     pub fn install_command(
         &self,
         params: &NodeInstallCommandParams,
@@ -510,6 +876,83 @@ impl NetworkManager {
             server_role: enrolled.server_role,
         })
     }
+}
+
+fn resolve_export_dir(raw: Option<&str>, data_dir: &Path) -> SkeinResult<PathBuf> {
+    if let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(raw);
+        if !path.is_absolute() {
+            return Err(SkeinError::validation(
+                "output_dir must be an absolute path",
+            ));
+        }
+        if path.exists() && !path.is_dir() {
+            return Err(SkeinError::validation(format!(
+                "output_dir {} is not a directory",
+                path.display()
+            )));
+        }
+        return Ok(path);
+    }
+    if let Some(user_dirs) = directories::UserDirs::new()
+        && let Some(downloads) = user_dirs.download_dir()
+    {
+        return Ok(downloads.to_path_buf());
+    }
+    Ok(data_dir.join("exports"))
+}
+
+fn same_canonical_file(left: &Path, right: &Path) -> bool {
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn partial_export_path(target: &Path) -> PathBuf {
+    let mut name = target.as_os_str().to_os_string();
+    name.push(".partial");
+    PathBuf::from(name)
+}
+
+fn resolve_export_target(
+    output_dir: &Path,
+    base_name: &str,
+    sha256: &str,
+    source: &Path,
+) -> SkeinResult<(PathBuf, String)> {
+    let base = output_dir.join(base_name);
+    if !base.exists() {
+        return Ok((base, base_name.to_owned()));
+    }
+    if same_canonical_file(source, &base)
+        || crate::deploy::sha256_file(&base).ok().as_deref() == Some(sha256)
+    {
+        return Ok((base, base_name.to_owned()));
+    }
+    let base_path = Path::new(base_name);
+    let stem = base_path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("skein-agent");
+    let extension = base_path.extension().and_then(|value| value.to_str());
+    for index in 2..=999 {
+        let candidate_name = match extension {
+            Some(extension) => format!("{stem}-{index}.{extension}"),
+            None => format!("{stem}-{index}"),
+        };
+        let candidate = output_dir.join(&candidate_name);
+        if !candidate.exists() {
+            return Ok((candidate, candidate_name));
+        }
+        if crate::deploy::sha256_file(&candidate).ok().as_deref() == Some(sha256) {
+            return Ok((candidate, candidate_name));
+        }
+    }
+    Err(SkeinError::conflict(format!(
+        "too many exported Agent files in {}",
+        output_dir.display()
+    )))
 }
 
 impl skein_core::ssh::NetworkNodeResolver for NetworkManager {
@@ -789,5 +1232,33 @@ mod tests {
         assert_eq!(loaded.service_proxies, connect.service_proxies);
         assert!(loaded.auto_connect);
         assert!(loaded.enable_tun);
+    }
+
+    #[test]
+    fn export_dir_requires_absolute_path_and_export_target_avoids_overwrite() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = resolve_export_dir(Some("relative/out"), directory.path()).unwrap_err();
+        assert!(error.message.contains("absolute"));
+        let absolute = directory.path().join("exports");
+        assert_eq!(
+            resolve_export_dir(Some(absolute.to_str().unwrap()), directory.path()).unwrap(),
+            absolute
+        );
+
+        std::fs::create_dir_all(&absolute).unwrap();
+        std::fs::write(absolute.join("skein-agent"), b"other-content").unwrap();
+        let source = directory.path().join("source-agent");
+        std::fs::write(&source, b"new-content").unwrap();
+        let sha = crate::deploy::sha256_file(&source).unwrap();
+        let (target, name) =
+            resolve_export_target(&absolute, "skein-agent", &sha, &source).unwrap();
+        assert_eq!(name, "skein-agent-2");
+        assert_eq!(target, absolute.join("skein-agent-2"));
+
+        std::fs::write(absolute.join("skein-agent-2"), b"new-content").unwrap();
+        let (reused, name) =
+            resolve_export_target(&absolute, "skein-agent", &sha, &source).unwrap();
+        assert_eq!(name, "skein-agent-2");
+        assert_eq!(reused, absolute.join("skein-agent-2"));
     }
 }

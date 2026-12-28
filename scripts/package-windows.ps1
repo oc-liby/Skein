@@ -56,6 +56,8 @@ Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-daemon.e
     -Destination (Join-Path $BinariesDir "skein-daemon-$Target.exe")
 Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein.exe") `
     -Destination (Join-Path $BinariesDir "skein-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-agent.exe") `
+    -Destination (Join-Path $BinariesDir "skein-agent-$Target.exe")
 
 $WintunStaged = $false
 $WintunLicenseStaged = $false
@@ -85,7 +87,7 @@ $Override = @{
         beforeBuildCommand = $null
     }
     bundle = @{
-        externalBin = @("binaries/skein-daemon", "binaries/skein")
+        externalBin = @("binaries/skein-daemon", "binaries/skein", "binaries/skein-agent")
     }
 }
 if ($WintunStaged) {

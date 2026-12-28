@@ -1571,16 +1571,40 @@ enum ExecInterrupt {
 /// capped per stream while continuing to drain the remote channel so the
 /// remote process is never blocked by local backpressure.
 pub async fn execute_channel(
+    channel: Channel<client::Msg>,
+    command: &str,
+    limits: ExecLimits,
+    cancel_rx: Option<oneshot::Receiver<()>>,
+) -> SkeinResult<ExecOutcome> {
+    execute_channel_with_input(channel, command, limits, cancel_rx, None).await
+}
+
+/// Same as [`execute_channel`], with optional stdin bytes written before EOF.
+/// Remote callers use this to pass one-time enrollment tokens over stdin
+/// without placing them on a command line or in a remote file.
+pub async fn execute_channel_with_input(
     mut channel: Channel<client::Msg>,
     command: &str,
     limits: ExecLimits,
     mut cancel_rx: Option<oneshot::Receiver<()>>,
+    input: Option<Vec<u8>>,
 ) -> SkeinResult<ExecOutcome> {
     let started = Instant::now();
     channel
         .exec(true, command.as_bytes().to_vec())
         .await
         .map_err(|error| map_russh_error(error, "cannot start SSH exec request"))?;
+    if let Some(input) = input {
+        let mut cursor = std::io::Cursor::new(input);
+        channel
+            .data(&mut cursor)
+            .await
+            .map_err(|error| map_russh_error(error, "cannot send SSH stdin"))?;
+        channel
+            .eof()
+            .await
+            .map_err(|error| map_russh_error(error, "cannot close SSH stdin"))?;
+    }
 
     let deadline = limits
         .timeout

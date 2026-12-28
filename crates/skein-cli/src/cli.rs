@@ -85,6 +85,8 @@ pub struct NetworkArgs {
 pub enum NetworkCommand {
     /// Show the complete real-time virtual-LAN snapshot.
     Status,
+    /// Test coordination-server reachability and discover network metadata.
+    Test(NetworkTestArgs),
     /// Connect the local daemon's embedded node to a coordination server.
     Connect(NetworkConnectArgs),
     /// Disconnect the local node and clean up its interface and routes.
@@ -94,6 +96,24 @@ pub enum NetworkCommand {
     /// Switch the local peer path policy between automatic direct and relay-only.
     #[command(name = "direct-mode")]
     DirectMode(NetworkDirectModeArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkTestArgs {
+    #[arg(long = "coordination-url")]
+    pub coordination_url: String,
+    #[arg(long = "relay-url")]
+    pub relay_url: Option<String>,
+    #[arg(long = "failover-coordination-url")]
+    pub failover_coordination_urls: Vec<String>,
+    #[arg(long = "failover-relay-url")]
+    pub failover_relay_urls: Vec<String>,
+    #[arg(long = "ca-file")]
+    pub ca_file: Option<String>,
+    #[arg(long = "network-id")]
+    pub network_id: Option<String>,
+    #[arg(long = "timeout-ms")]
+    pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -478,6 +498,9 @@ pub enum NodeCommand {
     /// Generate a regular Agent install command and service definition.
     #[command(name = "install-command")]
     InstallCommand(NodeInstallCommandArgs),
+    /// Export the single-file Agent binary and a copyable start command.
+    #[command(name = "agent-export", alias = "agent-bundle")]
+    AgentExport(NodeAgentExportArgs),
     /// Revoke a node through the coordination server admin plane.
     Revoke(NodeRevokeArgs),
 }
@@ -559,6 +582,9 @@ pub struct NodeDeployArgs {
     /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
     #[arg(long = "service-proxy", alias = "loopback-proxy")]
     pub service_proxies: Vec<String>,
+    /// Upload only the Agent binary and launch it with --background (no remote config/script files).
+    #[arg(long = "single-binary")]
+    pub single_binary: bool,
     #[arg(long = "no-wait")]
     pub no_wait: bool,
     #[arg(long = "wait-timeout-ms", default_value_t = 60_000)]
@@ -590,6 +616,39 @@ pub struct NodeInstallCommandArgs {
     /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
     #[arg(long = "service-proxy", alias = "loopback-proxy")]
     pub service_proxies: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct NodeAgentExportArgs {
+    #[arg(long = "network-id")]
+    pub network_id: String,
+    #[arg(long = "node-name")]
+    pub node_name: String,
+    #[arg(long = "coordination-url")]
+    pub coordination_url: String,
+    #[arg(long = "relay-url")]
+    pub relay_url: Option<String>,
+    #[arg(long = "failover-coordination-url")]
+    pub failover_coordination_urls: Vec<String>,
+    #[arg(long = "failover-relay-url")]
+    pub failover_relay_urls: Vec<String>,
+    #[arg(long = "ca-file")]
+    pub ca_file: Option<String>,
+    /// Override the Agent binary to export; defaults to the packaged sidecar.
+    #[arg(long = "agent-binary")]
+    pub agent_binary: Option<String>,
+    /// Directory for the exported single binary; defaults to the user download directory.
+    #[arg(long = "output-dir")]
+    pub output_dir: Option<String>,
+    #[arg(long = "relay-only")]
+    pub relay_only: bool,
+    #[arg(long = "no-tun")]
+    pub no_tun: bool,
+    /// Expose a target 127.0.0.1 service on the virtual IP (repeatable), e.g. tcp:8080=8080.
+    #[arg(long = "service-proxy", alias = "loopback-proxy")]
+    pub service_proxies: Vec<String>,
+    #[command(flatten)]
+    pub enrollment: EnrollmentTokenArgs,
 }
 
 #[derive(Debug, Args)]

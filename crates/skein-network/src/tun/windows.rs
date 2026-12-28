@@ -21,6 +21,7 @@ use super::{VirtualInterface, VirtualInterfaceOptions};
 type Handle = *mut c_void;
 const WAIT_OBJECT_0: u32 = 0;
 const WINTUN_SESSION_CAPACITY: u32 = 0x10_0000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const POWERSHELL_UTF8_PREAMBLE: &str = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}; ";
 
 #[link(name = "kernel32")]
@@ -246,9 +247,12 @@ fn decode_powershell_output(bytes: &[u8]) -> String {
 
 async fn run_powershell(script: &str) -> SkeinResult<String> {
     let script = powershell_script(script);
-    let output = tokio::process::Command::new("powershell.exe")
+    let mut command = tokio::process::Command::new("powershell.exe");
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .env_remove("PSModulePath")
+        .creation_flags(CREATE_NO_WINDOW);
+    let output = command
         .output()
         .await
         .map_err(|error| SkeinError::unavailable(format!("run powershell: {error}")))?;
@@ -335,10 +339,15 @@ impl WindowsTun {
              Remove-NetIPAddress -InterfaceAlias '{}' -IPAddress '{}' -Confirm:$false",
             self.cidr, self.name, self.name, self.local_ip
         );
-        let _ = std::process::Command::new("powershell.exe")
+        let mut command = std::process::Command::new("powershell.exe");
+        command
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .env_remove("PSModulePath")
-            .status();
+            .env_remove("PSModulePath");
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = command.status();
     }
 
     fn stop_thread_and_adapter(&self) {
@@ -491,6 +500,32 @@ mod tests {
         let script = powershell_script("Write-Output 'ok'");
         assert!(script.starts_with(POWERSHELL_UTF8_PREAMBLE));
         assert!(script.contains("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8"));
+    }
+
+    #[test]
+    fn every_powershell_spawn_suppresses_console_windows() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+        let source = include_str!("windows.rs");
+        let spawns = source
+            .lines()
+            .filter(|line| line.contains("process::Command::new(\"powershell.exe\")"))
+            .count();
+        let hidden = source
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                trimmed == ".creation_flags(CREATE_NO_WINDOW);"
+                    || trimmed == "command.creation_flags(CREATE_NO_WINDOW);"
+            })
+            .count();
+        assert_eq!(
+            spawns, 2,
+            "update the hidden-console test when adding spawns"
+        );
+        assert_eq!(
+            hidden, spawns,
+            "every powershell spawn must use CREATE_NO_WINDOW"
+        );
     }
 
     #[test]

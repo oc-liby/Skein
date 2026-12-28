@@ -6,14 +6,16 @@
 //! regular Agent service. The enrollment token is staged as a 0600 file and
 //! removed after use; it is never placed on a command line or in audit logs.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use skein_agent::install::linux_systemd_user_unit;
+use skein_agent::install::{AgentRunCommand, linux_systemd_user_unit, render_agent_run_command};
 use skein_core::encoding::EncodingSpec;
 use skein_core::sftp::{SftpTransferOptions, sftp_put};
-use skein_core::ssh::{ExecLimits, SshConnection, SshEngine, execute_channel};
+use skein_core::ssh::{
+    ExecLimits, SshConnection, SshEngine, execute_channel, execute_channel_with_input,
+};
 use skein_network::crypto::{parse_certificates_pem, random_hex};
 use skein_types::{
     AgentConfig, ErrorCode, NodeDeployParams, NodeDeployResult, NodeServiceMode, ServerEndpoints,
@@ -30,6 +32,7 @@ pub struct DeployPreview {
     pub binary_bytes: u64,
     pub binary_sha256: String,
     pub ca_fingerprint_sha256: String,
+    pub ca_pem: String,
 }
 
 #[derive(Debug, Clone)]
@@ -38,12 +41,8 @@ pub struct DeployRequestMetadata {
     pub ca_fingerprint_sha256: String,
 }
 
-/// Fast request-path validation that avoids hashing the whole Agent binary
-/// before the RPC response returns. The full checksum is computed once inside
-/// the background deployment operation.
-pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployRequestMetadata> {
-    let node_name = params.node_name.trim();
-    if node_name.is_empty()
+pub(crate) fn validate_node_name(node_name: &str) -> SkeinResult<()> {
+    if node_name.trim().is_empty()
         || node_name.chars().count() > 64
         || node_name.chars().any(char::is_control)
     {
@@ -51,19 +50,126 @@ pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployR
             "node_name must be 1-64 printable characters",
         ));
     }
-    skein_agent::validate_endpoint_url("coordination_url", &params.coordination_url)?;
-    if let Some(relay_url) = &params.relay_url {
-        skein_agent::validate_endpoint_url("relay_url", relay_url)?;
-    }
-    if params.enrollment_token.is_empty()
-        || params.enrollment_token.len() > 512
-        || params.enrollment_token.chars().any(char::is_control)
-    {
+    Ok(())
+}
+
+pub(crate) fn validate_enrollment_token(token: &str) -> SkeinResult<()> {
+    if token.is_empty() || token.len() > 512 || token.chars().any(char::is_control) {
         return Err(SkeinError::validation(
             "enrollment_token must be a non-empty single-line token",
         ));
     }
-    parse_certificates_pem(&params.ca_cert_pem)?;
+    Ok(())
+}
+
+/// Resolve the CA trust anchor either from inline PEM or a daemon-readable
+/// file. The parsed PEM is returned so callers can hash/embed it without
+/// re-reading disk.
+pub(crate) fn resolve_deploy_ca_pem(params: &NodeDeployParams) -> SkeinResult<String> {
+    let pem = if !params.ca_cert_pem.trim().is_empty() {
+        params.ca_cert_pem.clone()
+    } else if let Some(path) = params
+        .ca_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        std::fs::read_to_string(path).map_err(|error| {
+            SkeinError::validation(format!("cannot read CA file {path}: {error}"))
+        })?
+    } else {
+        return Err(SkeinError::validation("ca_cert_pem or ca_file is required"));
+    };
+    parse_certificates_pem(&pem)?;
+    Ok(pem)
+}
+
+pub(crate) fn locate_agent_binary(explicit: Option<&str>) -> SkeinResult<PathBuf> {
+    if let Some(raw) = explicit.map(str::trim).filter(|value| !value.is_empty()) {
+        return validate_agent_binary(Path::new(raw));
+    }
+    for variable in ["SKEIN_AGENT_BIN", "VELA_AGENT_BIN"] {
+        if let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return validate_agent_binary(&path);
+            }
+        }
+    }
+    let names: &[&str] = if cfg!(windows) {
+        &["skein-agent.exe", "skein-agent"]
+    } else {
+        &["skein-agent"]
+    };
+    let mut directories = Vec::new();
+    if let Ok(current) = std::env::current_exe()
+        && let Some(parent) = current.parent()
+    {
+        directories.push(parent.to_path_buf());
+        if let Some(prefix) = parent.parent() {
+            directories.push(prefix.join("bin"));
+            if cfg!(target_os = "macos") {
+                directories.push(prefix.join("Resources"));
+                directories.push(prefix.join("Helpers"));
+            }
+        }
+    }
+    for directory in &directories {
+        for name in names {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return validate_agent_binary(&candidate);
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path_var) {
+            for name in names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return validate_agent_binary(&candidate);
+                }
+            }
+        }
+    }
+    Err(SkeinError::validation(
+        "cannot locate skein-agent; pass agent_binary_path or set SKEIN_AGENT_BIN",
+    ))
+}
+
+fn validate_agent_binary(path: &Path) -> SkeinResult<PathBuf> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        SkeinError::validation(format!(
+            "cannot read agent binary {}: {error}",
+            path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(SkeinError::validation(format!(
+            "agent binary {} is not a regular file",
+            path.display()
+        )));
+    }
+    if metadata.len() == 0 || metadata.len() > MAX_AGENT_BINARY_BYTES {
+        return Err(SkeinError::validation(format!(
+            "agent binary size {} bytes is outside 1..={MAX_AGENT_BINARY_BYTES}",
+            metadata.len()
+        )));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// Fast request-path validation that avoids hashing the whole Agent binary
+/// before the RPC response returns. The full checksum is computed once inside
+/// the background deployment operation.
+pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployRequestMetadata> {
+    validate_node_name(&params.node_name)?;
+    skein_agent::validate_endpoint_url("coordination_url", &params.coordination_url)?;
+    if let Some(relay_url) = &params.relay_url {
+        skein_agent::validate_endpoint_url("relay_url", relay_url)?;
+    }
+    validate_enrollment_token(&params.enrollment_token)?;
+    let ca_pem = resolve_deploy_ca_pem(params)?;
     validate_service_proxies(&params.service_proxies)?;
     if params.service_proxies.iter().any(|proxy| proxy.enabled) && !params.enable_tun {
         return Err(SkeinError::validation(
@@ -77,25 +183,14 @@ pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployR
             "remote_bin_dir must be a non-empty single-line path",
         ));
     }
-    let metadata = std::fs::metadata(&params.agent_binary_path).map_err(|error| {
+    let binary = validate_agent_binary(Path::new(&params.agent_binary_path))?;
+    let metadata = std::fs::metadata(&binary).map_err(|error| {
         SkeinError::validation(format!(
             "cannot read agent binary {}: {error}",
-            params.agent_binary_path
+            binary.display()
         ))
     })?;
-    if !metadata.is_file() {
-        return Err(SkeinError::validation(format!(
-            "agent binary {} is not a regular file",
-            params.agent_binary_path
-        )));
-    }
-    if metadata.len() == 0 || metadata.len() > MAX_AGENT_BINARY_BYTES {
-        return Err(SkeinError::validation(format!(
-            "agent binary size {} bytes is outside 1..={MAX_AGENT_BINARY_BYTES}",
-            metadata.len()
-        )));
-    }
-    let ca_hash = hex::encode(Sha256::digest(params.ca_cert_pem.as_bytes()));
+    let ca_hash = hex::encode(Sha256::digest(ca_pem.as_bytes()));
     Ok(DeployRequestMetadata {
         binary_bytes: metadata.len(),
         ca_fingerprint_sha256: ca_hash,
@@ -104,11 +199,13 @@ pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployR
 
 pub fn validate_deploy_params(params: &NodeDeployParams) -> SkeinResult<DeployPreview> {
     let metadata = validate_deploy_request(params)?;
+    let ca_pem = resolve_deploy_ca_pem(params)?;
     let binary_sha256 = sha256_file(Path::new(&params.agent_binary_path))?;
     Ok(DeployPreview {
         binary_bytes: metadata.binary_bytes,
         binary_sha256,
         ca_fingerprint_sha256: metadata.ca_fingerprint_sha256,
+        ca_pem,
     })
 }
 
@@ -154,6 +251,9 @@ async fn deploy_connected(
         return Err(SkeinError::unavailable(format!(
             "remote home directory is not an absolute path: {home}"
         )));
+    }
+    if params.single_binary {
+        return deploy_single_binary(connection, params, preview, cancel_rx, &home).await;
     }
     let nonce = random_hex(6);
     let stage_dir = format!("{home}/.skein-deploy-{nonce}");
@@ -233,7 +333,7 @@ async fn deploy_connected(
         &local_config,
         &serde_json::to_string_pretty(&config).unwrap_or_default(),
     )?;
-    write_local(&local_ca, params.ca_cert_pem.trim())?;
+    write_local(&local_ca, preview.ca_pem.trim())?;
     write_local(&local_token, params.enrollment_token.trim())?;
 
     let no_tun_flag = if params.enable_tun { "" } else { " --no-tun" };
@@ -304,6 +404,224 @@ impl Cleanup {
             .await;
         }
     }
+}
+
+async fn deploy_single_binary(
+    connection: &SshConnection,
+    params: &NodeDeployParams,
+    preview: &DeployPreview,
+    cancel_rx: &mut oneshot::Receiver<()>,
+    home: &str,
+) -> SkeinResult<NodeDeployResult> {
+    let system_mode = matches!(params.service_mode, NodeServiceMode::SystemdSystem);
+    let bin_path = if system_mode {
+        "/usr/local/bin/skein-agent".to_owned()
+    } else {
+        let bin_dir = match &params.remote_bin_dir {
+            Some(dir) if dir.starts_with('/') => dir.clone(),
+            Some(dir) => format!("{home}/{dir}"),
+            None => format!("{home}/.local/bin"),
+        };
+        format!("{bin_dir}/skein-agent")
+    };
+    let data_dir = if system_mode {
+        "/var/lib/skein-agent".to_owned()
+    } else {
+        format!("{home}/.local/share/skein-agent")
+    };
+    let stage_dir = format!("{home}/.skein-agent-{}", random_hex(6));
+    let outcome = async {
+        if !params.force_install {
+            let check = remote_exec(
+                connection,
+                &format!("if [ -e {} ]; then echo exists; fi", shq(&bin_path)),
+                Some(cancel_rx),
+            )
+            .await?;
+            require_success(&check, "check existing remote binary")?;
+            if check.stdout.trim() == "exists" {
+                return Err(SkeinError::conflict(format!(
+                    "remote binary {bin_path} already exists; set force_install to replace it"
+                )));
+            }
+        }
+        let bin_dir = Path::new(&bin_path)
+            .parent()
+            .and_then(|path| path.to_str())
+            .unwrap_or("/usr/local/bin");
+        if system_mode {
+            run_checked(
+                connection,
+                &format!(
+                    "mkdir -p {} && chmod 700 {}",
+                    shq(&stage_dir),
+                    shq(&stage_dir)
+                ),
+                Some(cancel_rx),
+                "create remote stage directory",
+            )
+            .await?;
+            upload(
+                connection,
+                Path::new(&params.agent_binary_path),
+                &format!("{stage_dir}/skein-agent"),
+                MAX_AGENT_BINARY_BYTES,
+                cancel_rx,
+            )
+            .await?;
+            run_checked(
+                connection,
+                &format!(
+                    "set -e; chmod 755 {stage}/skein-agent; sudo -n install -d -m 0755 {dir}; sudo -n install -m 0755 {stage}/skein-agent {bin}",
+                    stage = shq(&stage_dir),
+                    dir = shq(bin_dir),
+                    bin = shq(&bin_path),
+                ),
+                Some(cancel_rx),
+                "install single binary",
+            )
+            .await?;
+        } else {
+            run_checked(
+                connection,
+                &format!("mkdir -p {}", shq(bin_dir)),
+                Some(cancel_rx),
+                "create remote bin directory",
+            )
+            .await?;
+            upload(
+                connection,
+                Path::new(&params.agent_binary_path),
+                &bin_path,
+                MAX_AGENT_BINARY_BYTES,
+                cancel_rx,
+            )
+            .await?;
+            run_checked(
+                connection,
+                &format!("chmod 755 {}", shq(&bin_path)),
+                Some(cancel_rx),
+                "set remote binary permissions",
+            )
+            .await?;
+        }
+        let checksum_output = remote_exec(
+            connection,
+            &format!("sha256sum {}", shq(&bin_path)),
+            Some(cancel_rx),
+        )
+        .await?;
+        require_success(&checksum_output, "verify remote binary checksum")?;
+        let remote_sha = checksum_output
+            .stdout
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        if remote_sha != preview.binary_sha256 {
+            return Err(SkeinError::new(
+                ErrorCode::IntegrityMismatch,
+                format!(
+                    "remote binary checksum mismatch: expected {}, got {}",
+                    preview.binary_sha256, remote_sha
+                ),
+            ));
+        }
+        let mut started = false;
+        if !matches!(params.service_mode, NodeServiceMode::FilesOnly) {
+            let command = render_agent_run_command(&AgentRunCommand {
+                platform: "linux",
+                executable: &bin_path,
+                server: &params.coordination_url,
+                relay: params.relay_url.as_deref(),
+                failover_coordination_urls: &params.failover_coordination_urls,
+                failover_relay_urls: &params.failover_relay_urls,
+                network_id: params.network_id.as_str(),
+                node_name: &params.node_name,
+                token: None,
+                token_stdin: true,
+                ca_pem: &preview.ca_pem,
+                direct_mode: params.direct_mode,
+                enable_tun: params.enable_tun,
+                service_proxies: &params.service_proxies,
+                data_dir: Some(&data_dir),
+                background: true,
+            })?;
+            let launch = if system_mode {
+                format!("sudo -n {command}")
+            } else {
+                command
+            };
+            let launch_output = remote_exec_with_stdin(
+                connection,
+                &launch,
+                Some(cancel_rx),
+                params.enrollment_token.as_bytes().to_vec(),
+            )
+            .await?;
+            require_success(&launch_output, "start background agent")?;
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let pid_path = format!("{data_dir}/agent.pid");
+            let log_path = format!("{data_dir}/logs/agent.log");
+            let verify = remote_exec(
+                connection,
+                &if system_mode {
+                    format!(
+                        "sudo -n kill -0 \"$(sudo -n cat {pid})\" 2>/dev/null && echo running || echo dead",
+                        pid = shq(&pid_path)
+                    )
+                } else {
+                    format!(
+                        "kill -0 \"$(cat {pid})\" 2>/dev/null && echo running || echo dead",
+                        pid = shq(&pid_path)
+                    )
+                },
+                None,
+            )
+            .await?;
+            if verify.stdout.trim() != "running" {
+                let tail = remote_exec(
+                    connection,
+                    &if system_mode {
+                        format!(
+                            "sudo -n tail -n 20 {log} 2>/dev/null || true",
+                            log = shq(&log_path)
+                        )
+                    } else {
+                        format!("tail -n 20 {log} 2>/dev/null || true", log = shq(&log_path))
+                    },
+                    None,
+                )
+                .await
+                .map(|outcome| outcome.stdout)
+                .unwrap_or_default();
+                return Err(SkeinError::unavailable(format!(
+                    "agent process exited immediately after launch: {}",
+                    tail.trim()
+                )));
+            }
+            started = true;
+        }
+        Ok(NodeDeployResult {
+            host_id: params.host_id.clone(),
+            node_name: params.node_name.clone(),
+            service_mode: params.service_mode,
+            remote_binary_path: bin_path.clone(),
+            remote_config_path: String::new(),
+            remote_ca_path: String::new(),
+            binary_sha256: preview.binary_sha256.clone(),
+            binary_bytes: preview.binary_bytes,
+            installed: true,
+            started,
+            service_unit_path: None,
+            single_binary: true,
+        })
+    }
+    .await;
+    if system_mode {
+        let _ = remote_exec(connection, &format!("rm -rf {}", shq(&stage_dir)), None).await;
+    }
+    outcome
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -618,6 +936,7 @@ async fn deploy_steps(
         installed: true,
         started,
         service_unit_path,
+        single_binary: false,
     })
 }
 
@@ -688,6 +1007,29 @@ async fn remote_exec(
     }
 }
 
+async fn remote_exec_with_stdin(
+    connection: &SshConnection,
+    command: &str,
+    cancel: Option<&mut oneshot::Receiver<()>>,
+    input: Vec<u8>,
+) -> SkeinResult<skein_core::ssh::ExecOutcome> {
+    let channel = connection.open_channel().await?;
+    let limits = ExecLimits {
+        encoding: EncodingSpec::parse("utf-8")?,
+        max_output_bytes: MAX_EXEC_OUTPUT,
+        timeout: Some(Duration::from_secs(180)),
+    };
+    match cancel {
+        Some(cancel_rx) => {
+            tokio::select! {
+                _ = cancel_rx => Err(cancelled_error()),
+                result = execute_channel_with_input(channel, command, limits, None, Some(input)) => result,
+            }
+        }
+        None => execute_channel_with_input(channel, command, limits, None, Some(input)).await,
+    }
+}
+
 fn require_success(outcome: &skein_core::ssh::ExecOutcome, label: &str) -> SkeinResult<()> {
     if outcome.exit_status == Some(0) {
         return Ok(());
@@ -720,7 +1062,7 @@ fn write_local(path: &Path, contents: &str) -> SkeinResult<()> {
     Ok(())
 }
 
-fn sha256_file(path: &Path) -> SkeinResult<String> {
+pub(crate) fn sha256_file(path: &Path) -> SkeinResult<String> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path).map_err(|error| {
         SkeinError::validation(format!("cannot read {}: {error}", path.display()))
@@ -745,4 +1087,92 @@ fn shq(value: &str) -> String {
 
 fn cancelled_error() -> SkeinError {
     SkeinError::new(ErrorCode::Cancelled, "node deployment cancelled")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skein_network::crypto::CertificateAuthority;
+    use skein_types::{DirectMode, HostId, NetworkId, NodeServiceMode};
+
+    fn deploy_params(
+        ca_cert_pem: String,
+        ca_file: Option<String>,
+        binary: &Path,
+        single_binary: bool,
+    ) -> NodeDeployParams {
+        NodeDeployParams {
+            host_id: HostId::new(),
+            network_id: NetworkId::new(),
+            node_name: "deploy-node".to_owned(),
+            coordination_url: "quic://127.0.0.1:7443".to_owned(),
+            relay_url: None,
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+            ca_cert_pem,
+            ca_file,
+            enrollment_token: "one-time-token".to_owned(),
+            agent_binary_path: binary.display().to_string(),
+            service_mode: NodeServiceMode::UserProcess,
+            remote_bin_dir: None,
+            direct_mode: DirectMode::Auto,
+            enable_tun: true,
+            force_install: false,
+            wait: false,
+            wait_timeout_ms: 30_000,
+            single_binary,
+            service_proxies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn deploy_accepts_local_ca_file_and_single_binary_flag() {
+        let directory = tempfile::tempdir().unwrap();
+        let ca = CertificateAuthority::generate("deploy-test-ca").unwrap();
+        let ca_path = directory.path().join("ca.crt");
+        std::fs::write(&ca_path, ca.cert_pem()).unwrap();
+        let binary = directory.path().join("skein-agent");
+        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+
+        let params = deploy_params(
+            String::new(),
+            Some(ca_path.display().to_string()),
+            &binary,
+            true,
+        );
+        let metadata = validate_deploy_request(&params).unwrap();
+        assert_eq!(metadata.binary_bytes, 17);
+        assert_eq!(metadata.ca_fingerprint_sha256.len(), 64);
+        let preview = validate_deploy_params(&params).unwrap();
+        assert_eq!(preview.ca_pem, ca.cert_pem());
+        assert_eq!(preview.binary_sha256.len(), 64);
+    }
+
+    #[test]
+    fn deploy_rejects_missing_ca_and_missing_binary() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("skein-agent");
+        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+        let no_ca = deploy_params(String::new(), None, &binary, true);
+        let error = validate_deploy_request(&no_ca).unwrap_err();
+        assert!(error.message.contains("ca_cert_pem or ca_file"));
+
+        let ca = CertificateAuthority::generate("deploy-test-ca").unwrap();
+        let missing_binary = directory.path().join("missing-agent");
+        let no_binary = deploy_params(ca.cert_pem().to_owned(), None, &missing_binary, true);
+        let error = validate_deploy_request(&no_binary).unwrap_err();
+        assert!(error.message.contains("agent binary"));
+    }
+
+    #[test]
+    fn locate_agent_binary_accepts_explicit_file_and_rejects_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("skein-agent");
+        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+        assert_eq!(
+            locate_agent_binary(Some(binary.to_str().unwrap())).unwrap(),
+            binary
+        );
+        assert!(locate_agent_binary(Some("definitely-missing-skein-agent")).is_err());
+    }
 }

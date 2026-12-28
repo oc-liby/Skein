@@ -2,10 +2,11 @@
 //! definitions for the regular Skein node Agent. No hidden persistence or
 //! command-and-control behavior is generated.
 
+use base64::Engine as _;
 use serde_json::json;
 use skein_types::{
-    AgentConfig, DirectMode, NodeInstallCommandParams, NodeInstallCommandResult, ServerEndpoints,
-    SkeinError, SkeinResult, validate_service_proxies,
+    AgentConfig, DirectMode, LoopbackServiceProxy, NodeInstallCommandParams,
+    NodeInstallCommandResult, ServerEndpoints, SkeinError, SkeinResult, validate_service_proxies,
 };
 
 pub fn render_install_command(
@@ -197,4 +198,194 @@ pub fn linux_systemd_user_unit(binary: &str, config_path: &str, enable_tun: bool
 
 pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub struct AgentRunCommand<'a> {
+    pub platform: &'a str,
+    pub executable: &'a str,
+    pub server: &'a str,
+    pub relay: Option<&'a str>,
+    pub failover_coordination_urls: &'a [String],
+    pub failover_relay_urls: &'a [String],
+    pub network_id: &'a str,
+    pub node_name: &'a str,
+    /// Omit when `token_stdin` is used (remote SSH deployment).
+    pub token: Option<&'a str>,
+    pub token_stdin: bool,
+    pub ca_pem: &'a str,
+    pub direct_mode: DirectMode,
+    pub enable_tun: bool,
+    pub service_proxies: &'a [LoopbackServiceProxy],
+    pub data_dir: Option<&'a str>,
+    pub background: bool,
+}
+
+fn double_quote(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+/// Render the copyable single-binary start command. The enrollment token is
+/// deliberately embedded in this command (returned once) and must never be
+/// written to daemon storage, audit records, or logs.
+pub fn render_agent_run_command(spec: &AgentRunCommand<'_>) -> SkeinResult<String> {
+    let ca_base64 = base64::engine::general_purpose::STANDARD.encode(spec.ca_pem.as_bytes());
+    let mut parts = vec![
+        quote_executable(spec.platform, spec.executable),
+        "run".to_owned(),
+    ];
+    push_pair(&mut parts, spec.platform, "--server", spec.server);
+    if let Some(relay) = spec.relay.filter(|value| !value.trim().is_empty()) {
+        push_pair(&mut parts, spec.platform, "--relay", relay.trim());
+    }
+    for url in spec.failover_coordination_urls {
+        push_pair(
+            &mut parts,
+            spec.platform,
+            "--failover-coordination-url",
+            url.trim(),
+        );
+    }
+    for url in spec.failover_relay_urls {
+        push_pair(
+            &mut parts,
+            spec.platform,
+            "--failover-relay-url",
+            url.trim(),
+        );
+    }
+    push_pair(&mut parts, spec.platform, "--network-id", spec.network_id);
+    push_pair(&mut parts, spec.platform, "--node-name", spec.node_name);
+    if spec.token_stdin {
+        parts.push("--token-stdin".to_owned());
+    } else if let Some(token) = spec.token {
+        push_pair(&mut parts, spec.platform, "--token", token);
+    }
+    push_pair(&mut parts, spec.platform, "--ca-pem-base64", &ca_base64);
+    if let Some(data_dir) = spec.data_dir.filter(|value| !value.trim().is_empty()) {
+        push_pair(&mut parts, spec.platform, "--data-dir", data_dir.trim());
+    }
+    if !spec.enable_tun {
+        parts.push("--no-tun".to_owned());
+    }
+    if spec.direct_mode == DirectMode::RelayOnly {
+        parts.push("--relay-only".to_owned());
+    }
+    for proxy in spec.service_proxies {
+        push_pair(
+            &mut parts,
+            spec.platform,
+            "--service-proxy",
+            &proxy.to_string(),
+        );
+    }
+    if spec.background {
+        parts.push("--background".to_owned());
+    }
+    Ok(parts.join(" "))
+}
+
+fn push_pair(parts: &mut Vec<String>, platform: &str, flag: &str, value: &str) {
+    parts.push(flag.to_owned());
+    parts.push(quote_arg(platform, value));
+}
+
+fn quote_arg(platform: &str, value: &str) -> String {
+    if platform == "windows" {
+        double_quote(value)
+    } else {
+        shell_quote(value)
+    }
+}
+
+fn quote_executable(platform: &str, executable: &str) -> String {
+    if platform == "windows" {
+        if executable.chars().any(char::is_whitespace) {
+            format!("& {}", double_quote(executable))
+        } else {
+            executable.to_owned()
+        }
+    } else if executable
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | ':' | '~'))
+    {
+        executable.to_owned()
+    } else {
+        shell_quote(executable)
+    }
+}
+
+#[cfg(test)]
+mod run_command_tests {
+    use super::*;
+
+    fn spec<'a>(
+        platform: &'a str,
+        executable: &'a str,
+        ca_pem: &'a str,
+        proxies: &'a [LoopbackServiceProxy],
+    ) -> AgentRunCommand<'a> {
+        AgentRunCommand {
+            platform,
+            executable,
+            server: "quic://coordination.example:7443",
+            relay: Some("quic://relay.example:7444"),
+            failover_coordination_urls: &[],
+            failover_relay_urls: &[],
+            network_id: "net_00000000000000000000000000000001",
+            node_name: "office-pc",
+            token: Some("skein_enroll_one_time"),
+            token_stdin: false,
+            ca_pem,
+            direct_mode: DirectMode::Auto,
+            enable_tun: true,
+            service_proxies: proxies,
+            data_dir: None,
+            background: true,
+        }
+    }
+
+    #[test]
+    fn windows_command_is_single_binary_with_background_flag() {
+        let proxies = vec![LoopbackServiceProxy {
+            protocol: skein_types::ForwardProtocol::Tcp,
+            virtual_port: 8080,
+            loopback_port: 3000,
+            enabled: true,
+        }];
+        let command =
+            render_agent_run_command(&spec("windows", r".\skein-agent.exe", "CA-PEM", &proxies))
+                .unwrap();
+        assert!(command.starts_with(r".\skein-agent.exe run "));
+        assert!(command.contains(r#"--server "quic://coordination.example:7443""#));
+        assert!(command.contains(r#"--token "skein_enroll_one_time""#));
+        assert!(command.contains("--ca-pem-base64 "));
+        assert!(command.contains(r#"--service-proxy "tcp:8080=3000""#));
+        assert!(command.ends_with("--background"));
+        assert!(!command.contains("config.json"));
+    }
+
+    #[test]
+    fn linux_command_uses_posix_quotes_and_omits_tun_when_disabled() {
+        let mut command_spec = spec("linux", "./skein-agent", "CA-PEM", &[]);
+        command_spec.enable_tun = false;
+        command_spec.direct_mode = DirectMode::RelayOnly;
+        let command = render_agent_run_command(&command_spec).unwrap();
+        assert!(command.starts_with("./skein-agent run "));
+        assert!(command.contains("--no-tun"));
+        assert!(command.contains("--relay-only"));
+        assert!(command.ends_with("--background"));
+        assert!(command.contains("'skein_enroll_one_time'"));
+    }
+
+    #[test]
+    fn token_stdin_command_never_embeds_token_text() {
+        let mut command_spec = spec("linux", "/usr/local/bin/skein-agent", "CA-PEM", &[]);
+        command_spec.token = None;
+        command_spec.token_stdin = true;
+        command_spec.data_dir = Some("/var/lib/skein-agent");
+        let command = render_agent_run_command(&command_spec).unwrap();
+        assert!(command.contains("--token-stdin"));
+        assert!(!command.contains("skein_enroll"));
+        assert!(command.contains("--data-dir '/var/lib/skein-agent'"));
+    }
 }

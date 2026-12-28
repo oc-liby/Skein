@@ -43,9 +43,9 @@ use skein_types::{
 use skein_types::{
     ForwardCreate, ForwardDeleteParams, ForwardIdParams, ForwardList, ForwardStatusParams,
     ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams, NetworkNodeList,
-    NetworkTokenCreateParams, NodeDeployParams, NodeEnrollParams, NodeInstallCommandParams,
-    NodeListQuery, NodeRevokeParams, ServiceCreate, ServiceDeleteParams, ServiceIdParams,
-    ServiceList, ServiceUpdate, VirtualIpList,
+    NetworkTestParams, NetworkTokenCreateParams, NodeAgentExportParams, NodeDeployParams,
+    NodeEnrollParams, NodeInstallCommandParams, NodeListQuery, NodeRevokeParams, ServiceCreate,
+    ServiceDeleteParams, ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
 };
 use zeroize::Zeroizing;
 
@@ -102,11 +102,13 @@ pub const CAPABILITIES: &[&str] = &[
     "network.token.create",
     "network.vip.list",
     "network.set_direct_mode",
+    "network.test",
     "network.failover",
     "network.relay_failover",
     "node.enroll",
     "node.deploy",
     "node.install_command",
+    "node.agent.export",
     "node.revoke",
     "service",
     "service.crud",
@@ -657,9 +659,11 @@ impl Dispatcher {
                     })
                 }
                 methods::NETWORK_SET_DIRECT_MODE => self.network_set_direct_mode(request, ctx),
+                methods::NETWORK_TEST => self.network_test(request, ctx).await,
                 methods::NODE_ENROLL => self.node_enroll(request, ctx).await,
                 methods::NODE_DEPLOY => self.node_deploy(request, ctx),
                 methods::NODE_INSTALL_COMMAND => self.node_install_command(request, ctx),
+                methods::NODE_AGENT_EXPORT => self.node_agent_export(request, ctx),
                 methods::NODE_REVOKE => self.node_revoke(request, ctx).await,
                 methods::SERVICE_LIST => {
                     ensure_empty_params(&request.method, &request.params)?;
@@ -2234,6 +2238,7 @@ impl Dispatcher {
             "binary_bytes": metadata.binary_bytes,
             "binary_sha256": binary_sha256,
             "force_install": params.force_install,
+            "single_binary": params.single_binary,
             "service_proxies": params.service_proxies,
         });
         if request.dry_run {
@@ -2258,6 +2263,7 @@ impl Dispatcher {
                     "enable_tun": params.enable_tun,
                     "direct_mode": params.direct_mode,
                     "force_install": params.force_install,
+                    "single_binary": params.single_binary,
                     "service_proxies": params.service_proxies,
                 }),
                 operation_id: None,
@@ -2311,6 +2317,112 @@ impl Dispatcher {
         );
         Ok(DispatchOutcome {
             result: to_value("node install command", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_test(
+        &self,
+        request: &Request,
+        _ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkTestParams = parse_params(&request.method, &request.params)?;
+        self.network.validate_test(&params)?;
+        self.network.validate_test_ca(&params)?;
+        if request.dry_run {
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.test",
+                    "coordination_url": params.coordination_url.trim(),
+                    "relay_url": params.relay_url,
+                    "failover_coordination_urls": params.failover_coordination_urls,
+                    "failover_relay_urls": params.failover_relay_urls,
+                    "timeout_ms": params.timeout_ms.unwrap_or(10_000),
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.test_server(&params).await?;
+        Ok(DispatchOutcome {
+            result: to_value("network test", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn node_agent_export(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NodeAgentExportParams = parse_params(&request.method, &request.params)?;
+        if request.dry_run {
+            let plan = self.network.plan_agent_export(&params)?;
+            let details = json!({
+                "platform": plan.platform,
+                "node_name": plan.node_name,
+                "binary_path": plan.target_path,
+                "source_binary_path": plan.source_binary_path,
+                "directory": plan.directory,
+                "file_name": plan.file_name,
+                "binary_bytes": plan.binary_bytes,
+                "binary_sha256": plan.binary_sha256,
+                "service_proxies": params.service_proxies,
+            });
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network"),
+                Some(params.network_id.as_str()),
+                AuditOutcome::DryRun,
+                Some(details),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "node.agent.export",
+                    "platform": plan.platform,
+                    "binary_path": plan.target_path,
+                    "source_binary_path": plan.source_binary_path,
+                    "directory": plan.directory,
+                    "file_name": plan.file_name,
+                    "binary_bytes": plan.binary_bytes,
+                    "binary_sha256": plan.binary_sha256,
+                    "network_id": params.network_id,
+                    "node_name": plan.node_name,
+                    "default_data_dir": plan.default_data_dir,
+                    "log_file_hint": plan.log_file_hint,
+                    "stop_command_hint": plan.stop_command_hint,
+                    "service_proxies": params.service_proxies,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.export_agent(&params)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network"),
+            Some(params.network_id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "platform": result.platform,
+                "node_name": result.node_name,
+                "binary_path": result.binary_path,
+                "source_binary_path": result.source_binary_path,
+                "directory": result.directory,
+                "file_name": result.file_name,
+                "binary_bytes": result.binary_bytes,
+                "binary_sha256": result.binary_sha256,
+                "service_proxies": params.service_proxies,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("node agent export", &result)?,
             operation_id: None,
             replayed: false,
         })
@@ -2516,6 +2628,7 @@ impl Dispatcher {
                     | methods::CREDENTIAL_EXPORT
                     | methods::CREDENTIAL_IMPORT_BUNDLE
                     | methods::NETWORK_TOKEN_CREATE
+                    | methods::NODE_AGENT_EXPORT
             ) {
                 return Err(SkeinError::validation(format!(
                     "batch item {index} uses a connection-scoped, secret-bearing, or nested method {}",
@@ -2816,6 +2929,7 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::NETWORK_TOKEN_CREATE
             | methods::NODE_ENROLL
             | methods::NODE_DEPLOY
+            | methods::NODE_AGENT_EXPORT
             | methods::NODE_REVOKE
             | methods::NETWORK_SET_DIRECT_MODE
             | methods::SERVICE_CREATE

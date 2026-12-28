@@ -75,10 +75,12 @@ pub mod methods {
     pub const NETWORK_TOKEN_CREATE: &str = "network.token.create";
     pub const NETWORK_VIP_LIST: &str = "network.vip.list";
     pub const NETWORK_SET_DIRECT_MODE: &str = "network.set_direct_mode";
+    pub const NETWORK_TEST: &str = "network.test";
 
     pub const NODE_ENROLL: &str = "node.enroll";
     pub const NODE_DEPLOY: &str = "node.deploy";
     pub const NODE_INSTALL_COMMAND: &str = "node.install_command";
+    pub const NODE_AGENT_EXPORT: &str = "node.agent.export";
     pub const NODE_REVOKE: &str = "node.revoke";
 
     pub const SERVICE_LIST: &str = "service.list";
@@ -154,9 +156,11 @@ pub mod methods {
         NETWORK_TOKEN_CREATE,
         NETWORK_VIP_LIST,
         NETWORK_SET_DIRECT_MODE,
+        NETWORK_TEST,
         NODE_ENROLL,
         NODE_DEPLOY,
         NODE_INSTALL_COMMAND,
+        NODE_AGENT_EXPORT,
         NODE_REVOKE,
         SERVICE_LIST,
         SERVICE_GET,
