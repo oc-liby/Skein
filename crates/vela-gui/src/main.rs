@@ -230,6 +230,7 @@ fn write_export_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }

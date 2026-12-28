@@ -28,6 +28,8 @@ const MACOS_LAUNCH_AGENT_LABEL: &str = "dev.vela.daemon";
 const MACOS_AUTOSTART_LABEL: &str = "dev.vela.ssh-manager.autostart";
 #[cfg(windows)]
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_LAUNCH_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -348,7 +350,7 @@ pub fn autostart_status() -> VelaResult<AutostartStatus> {
     }
     #[cfg(windows)]
     {
-        let output = Command::new("reg.exe")
+        let output = console_command("reg.exe")
             .args(["query", WINDOWS_RUN_KEY, "/v", DEFAULT_AUTOSTART_NAME])
             .stdin(Stdio::null())
             .output()
@@ -423,7 +425,7 @@ pub fn set_autostart(enabled: bool) -> VelaResult<AutostartStatus> {
             if enabled {
                 let executable = current_executable()?;
                 let command = format!("\"{}\" --minimized", executable.display());
-                let status = Command::new("reg.exe")
+                let status = console_command("reg.exe")
                     .args([
                         "add",
                         WINDOWS_RUN_KEY,
@@ -448,7 +450,7 @@ pub fn set_autostart(enabled: bool) -> VelaResult<AutostartStatus> {
                     ));
                 }
             } else {
-                let status = Command::new("reg.exe")
+                let status = console_command("reg.exe")
                     .args([
                         "delete",
                         WINDOWS_RUN_KEY,
@@ -619,10 +621,24 @@ fn detach(command: &mut Command) {
         use std::os::windows::process::CommandExt;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
 }
+
+fn console_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    hide_console_window(&mut command);
+    command
+}
+
+#[cfg(windows)]
+fn hide_console_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console_window(_command: &mut Command) {}
 
 fn current_executable() -> VelaResult<PathBuf> {
     env::current_exe().map_err(|error| {
@@ -897,7 +913,7 @@ fn start_installed_service() -> bool {
 
 #[cfg(windows)]
 fn service_state() -> (bool, bool) {
-    match Command::new("sc.exe")
+    match console_command("sc.exe")
         .args(["query", "VelaDaemon"])
         .stdin(Stdio::null())
         .output()
@@ -912,7 +928,7 @@ fn service_state() -> (bool, bool) {
 
 #[cfg(windows)]
 fn start_installed_service() -> bool {
-    Command::new("sc.exe")
+    console_command("sc.exe")
         .args(["start", "VelaDaemon"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -967,6 +983,25 @@ mod tests {
         let lock = dir.path().join("daemon.lock");
         std::fs::write(&lock, "4242\n").unwrap();
         assert_eq!(read_lock_pid(&lock), Some(4242));
+    }
+
+    #[test]
+    fn console_commands_keep_the_program_name() {
+        assert_eq!(console_command("reg.exe").get_program(), "reg.exe");
+        assert_eq!(console_command("sc.exe").get_program(), "sc.exe");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_console_commands_all_suppress_console_windows() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+        let source = include_str!("daemon_control.rs");
+        let raw_reg = ["Command::new(", "\"reg.exe\"", ")"].concat();
+        let raw_sc = ["Command::new(", "\"sc.exe\"", ")"].concat();
+        assert!(!source.contains(raw_reg.as_str()));
+        assert!(!source.contains(raw_sc.as_str()));
+        assert!(source.contains("console_command(\"reg.exe\")"));
+        assert!(source.contains("console_command(\"sc.exe\")"));
     }
 
     #[cfg(unix)]
