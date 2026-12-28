@@ -64,18 +64,17 @@ import {
   mergeServiceProxySnapshot,
   parseServiceProxyStatusFromEvent,
 } from "../utils/serviceProxyState";
+import {
+  locationStorageValue,
+  resolveNavigation,
+  resolveStoredLocation,
+  type HostsSection,
+  type SettingsSection,
+  type ViewId,
+} from "../utils/navigation";
 import { sessionOutputHub } from "./sessionOutputHub";
 
-export type ViewId =
-  | "overview"
-  | "hosts"
-  | "sessions"
-  | "files"
-  | "operations"
-  | "network"
-  | "forward"
-  | "credentials"
-  | "settings";
+export type { HostsSection, SettingsSection, ViewId } from "../utils/navigation";
 
 export type ToastTone = "info" | "success" | "warning" | "error";
 
@@ -87,24 +86,12 @@ export interface ToastMessage {
 }
 
 const VIEW_STORAGE_KEY = "vela.view";
-const VIEWS: ViewId[] = [
-  "overview",
-  "hosts",
-  "sessions",
-  "files",
-  "operations",
-  "network",
-  "forward",
-  "credentials",
-  "settings",
-];
 
-function initialView(): ViewId {
-  if (typeof window === "undefined") return "overview";
-  const stored = window.localStorage.getItem(VIEW_STORAGE_KEY);
-  return stored && (VIEWS as string[]).includes(stored)
-    ? (stored as ViewId)
-    : "overview";
+function initialLocation() {
+  if (typeof window === "undefined") {
+    return resolveStoredLocation(null);
+  }
+  return resolveStoredLocation(window.localStorage.getItem(VIEW_STORAGE_KEY));
 }
 
 const initialBridgeStatus: BridgeStatus = {
@@ -147,11 +134,18 @@ interface AppStoreValue {
   lastRefreshAt: string | null;
   refreshing: boolean;
   activeView: ViewId;
+  hostsSection: HostsSection;
+  settingsSection: SettingsSection;
   intent: string | null;
   toasts: ToastMessage[];
   updateStartupResult: UpdateCheckResponse | null;
   updateStartupError: string | null;
   navigate: (view: ViewId, intent?: string) => void;
+  setHostsSection: (section: HostsSection) => void;
+  setSettingsSection: (section: SettingsSection) => void;
+  openHostSession: (
+    host: Pick<Host, "id" | "encoding">,
+  ) => Promise<boolean>;
   clearIntent: () => void;
   refreshAll: () => Promise<void>;
   refreshHealth: () => Promise<void>;
@@ -218,6 +212,7 @@ function isGroupPayload(payload: unknown): payload is Group {
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n();
+  const [startupLocation] = useState(initialLocation);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>(initialBridgeStatus);
   const [bridgeStatusKnown, setBridgeStatusKnown] = useState(false);
   const [daemonControl, setDaemonControl] = useState<DaemonLaunchStatus | null>(null);
@@ -251,7 +246,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refreshDepthRef = useRef(0);
-  const [activeView, setActiveView] = useState<ViewId>(initialView);
+  const [activeView, setActiveView] = useState<ViewId>(startupLocation.view);
+  const [hostsSection, setHostsSectionState] = useState<HostsSection>(
+    startupLocation.hostsSection,
+  );
+  const [settingsSection, setSettingsSectionState] = useState<SettingsSection>(
+    startupLocation.settingsSection,
+  );
   const [intent, setIntent] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [updateStartupResult, setUpdateStartupResult] =
@@ -778,13 +779,63 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, [bridgeStatus.daemon_connected, refreshCredentials]);
 
   useEffect(() => {
-    window.localStorage.setItem(VIEW_STORAGE_KEY, activeView);
-  }, [activeView]);
+    window.localStorage.setItem(
+      VIEW_STORAGE_KEY,
+      locationStorageValue({ view: activeView, hostsSection, settingsSection }),
+    );
+  }, [activeView, hostsSection, settingsSection]);
 
-  const navigate = useCallback((view: ViewId, nextIntent?: string) => {
-    setActiveView(view);
-    setIntent(nextIntent ?? null);
+  const navigate = useCallback(
+    (view: ViewId, nextIntent?: string) => {
+      const target = resolveNavigation(view, nextIntent, {
+        hostsSection,
+        settingsSection,
+      });
+      setActiveView(target.view);
+      setHostsSectionState(target.hostsSection);
+      setSettingsSectionState(target.settingsSection);
+      setIntent(nextIntent ?? null);
+    },
+    [hostsSection, settingsSection],
+  );
+
+  const setHostsSection = useCallback((section: HostsSection) => {
+    setHostsSectionState(section);
+    setIntent(null);
   }, []);
+
+  const setSettingsSection = useCallback((section: SettingsSection) => {
+    setSettingsSectionState(section);
+    setIntent(null);
+  }, []);
+
+  const openHostSession = useCallback(
+    async (host: Pick<Host, "id" | "encoding">): Promise<boolean> => {
+      try {
+        const session = await daemonApi.sessionOpen(
+          {
+            host_id: host.id,
+            cols: 120,
+            rows: 32,
+            encoding: host.encoding,
+          },
+          { idempotency_key: newIdempotencyKey("gui-session-open") },
+        );
+        upsertSession(session);
+        showToast({ tone: "success", title: t("sessions.opened") });
+        navigate("hosts", "sessions");
+        return true;
+      } catch (error) {
+        showToast({
+          tone: "error",
+          title: t("hosts.startSessionFailed"),
+          message: errorMessage(error),
+        });
+        return false;
+      }
+    },
+    [navigate, showToast, t, upsertSession],
+  );
 
   const clearIntent = useCallback(() => setIntent(null), []);
 
@@ -901,11 +952,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       lastRefreshAt,
       refreshing,
       activeView,
+      hostsSection,
+      settingsSection,
       intent,
       toasts,
       updateStartupResult,
       updateStartupError,
       navigate,
+      setHostsSection,
+      setSettingsSection,
+      openHostSession,
       clearIntent,
       refreshAll,
       refreshHealth,
@@ -953,9 +1009,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       groups,
       health,
       hosts,
+      hostsSection,
       intent,
       lastRefreshAt,
       navigate,
+      openHostSession,
       forwards,
       forwardSeq,
       serviceProxies,
@@ -983,6 +1041,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       sessions,
       sessionsLoaded,
       settings,
+      settingsSection,
+      setHostsSection,
+      setSettingsSection,
       sftpProgress,
       showToast,
       startDaemon,

@@ -70,10 +70,10 @@ describe("I18nProvider", () => {
       </I18nProvider>,
     );
     const initial =
-      window.navigator.language.toLowerCase().startsWith("zh") ? "总览" : "Overview";
+      window.navigator.language.toLowerCase().startsWith("zh") ? "开始" : "Start";
     expect(screen.getByText(initial)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "switch" }));
-    const toggled = initial === "总览" ? "Overview" : "总览";
+    const toggled = initial === "开始" ? "Start" : "开始";
     expect(screen.getByText(toggled)).toBeInTheDocument();
   });
 });

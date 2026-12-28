@@ -1,45 +1,53 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Copy,
   Download,
   Edit3,
+  Ellipsis,
   FolderPlus,
+  FolderUp,
+  Play,
   Plus,
   RefreshCw,
   Search,
   Server,
+  Settings2,
   SquareTerminal,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { errorMessage, normalizeVelaError } from "../../api/client";
 import { daemonApi } from "../../api/daemon";
 import type { Group, Host, VelaError } from "../../api/types";
-import { useDebouncedValue } from "../../hooks/useDebouncedValue";
-import { useI18n } from "../../i18n";
-import { useAppStore } from "../../state/store";
-import { formatNumber } from "../../utils/format";
-import { newIdempotencyKey } from "../../utils/ids";
 import {
   ConfirmDialog,
   EmptyState,
   InlineError,
   StatusBadge,
 } from "../../components/ui";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
+import { useI18n } from "../../i18n";
+import { useAppStore } from "../../state/store";
+import { copyTextToClipboard } from "../../utils/clipboard";
+import { formatNumber } from "../../utils/format";
+import { hostConnectionStatus } from "../../utils/hostStatus";
+import { newIdempotencyKey } from "../../utils/ids";
 import { GroupDialog } from "./GroupDialog";
-import { HostDetail } from "./HostDetail";
 import { HostEditor } from "./HostEditor";
 import { HostTransferDialog } from "./HostTransferDialog";
+import { HostWizard } from "./HostWizard";
 
-type EditorState = { mode: "create" } | { mode: "edit"; host: Host };
 const PAGE_SIZE = 200;
 
 export function HostsPage() {
-  const { t } = useI18n();
+  const { t, tDynamic } = useI18n();
   const {
     hosts: allHosts,
     groups,
     credentials,
     operations,
+    sessions,
     dataRevision,
     intent,
     clearIntent,
@@ -49,9 +57,8 @@ export function HostsPage() {
     refreshCredentials,
     upsertHost,
     upsertOperation,
-    upsertSession,
     waitForOperation,
-    cancelOperation,
+    openHostSession,
     navigate,
     showToast,
   } = useAppStore();
@@ -65,15 +72,19 @@ export function HostsPage() {
   const [pageOffset, setPageOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<VelaError | null>(null);
-  const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [localRevision, setLocalRevision] = useState(0);
-  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const [menuHostId, setMenuHostId] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [editingHost, setEditingHost] = useState<Host | null>(null);
   const [groupDialog, setGroupDialog] = useState<Group | "create" | null>(null);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<Group | null>(null);
   const [deleteHostTarget, setDeleteHostTarget] = useState<Host | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [transferMode, setTransferMode] = useState<"import" | "export" | null>(null);
+  const [transferMode, setTransferMode] = useState<"import" | "export" | null>(
+    null,
+  );
   const [testingHostId, setTestingHostId] = useState<string | null>(null);
   const [openingHostId, setOpeningHostId] = useState<string | null>(null);
 
@@ -92,7 +103,7 @@ export function HostsPage() {
   useEffect(() => {
     if (intent === "new-host") {
       clearIntent();
-      setEditor({ mode: "create" });
+      setWizardOpen(true);
     } else if (intent === "import-hosts") {
       clearIntent();
       setTransferMode("import");
@@ -102,6 +113,26 @@ export function HostsPage() {
   useEffect(() => {
     setPageOffset(0);
   }, [debouncedSearch, selectedGroupId, selectedTags]);
+
+  useEffect(() => {
+    if (!menuHostId) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (!target.closest(`[data-host-menu="${menuHostId}"]`)) {
+        setMenuHostId(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuHostId(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuHostId]);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -123,13 +154,6 @@ export function HostsPage() {
           setHosts(page.items);
           setTotal(page.total);
           setLoadError(null);
-          setSelectedHostId((current) => {
-            if (!current) return current;
-            const exists =
-              page.items.some((host) => host.id === current) ||
-              allHosts.some((host) => host.id === current);
-            return exists ? current : null;
-          });
         })
         .catch((error) => {
           if (!cancelled) setLoadError(normalizeVelaError(error));
@@ -166,27 +190,6 @@ export function HostsPage() {
     [groups, selectedGroupId],
   );
 
-  const selectedHost = useMemo(
-    () =>
-      hosts.find((host) => host.id === selectedHostId) ??
-      allHosts.find((host) => host.id === selectedHostId) ??
-      null,
-    [allHosts, hosts, selectedHostId],
-  );
-
-  const latestTestOperation = useMemo(() => {
-    if (!selectedHost) return null;
-    const matching = operations.filter(
-      (operation) =>
-        operation.kind === "host.test_connection" &&
-        operation.resource_id === selectedHost.id,
-    );
-    matching.sort((left, right) =>
-      right.created_at.localeCompare(left.created_at),
-    );
-    return matching[0] ?? null;
-  }, [operations, selectedHost]);
-
   const hasFilters =
     search.trim().length > 0 ||
     selectedGroupId !== null ||
@@ -214,12 +217,34 @@ export function HostsPage() {
 
   const handleHostSaved = (saved: Host) => {
     upsertHost(saved);
-    setSelectedHostId(saved.id);
-    setEditor(null);
+    setEditingHost(null);
     reload();
   };
 
+  const handleOpenTerminal = async (host: Host) => {
+    setMenuHostId(null);
+    setOpeningHostId(host.id);
+    try {
+      await openHostSession(host);
+    } finally {
+      setOpeningHostId(null);
+    }
+  };
+
+  const handleCopyAddress = async (host: Host) => {
+    setMenuHostId(null);
+    const ok = await copyTextToClipboard(
+      `${host.username}@${host.hostname}:${host.port}`,
+    );
+    showToast(
+      ok
+        ? { tone: "success", title: t("hosts.copyAddressDone") }
+        : { tone: "warning", title: t("common.copyFailed") },
+    );
+  };
+
   const handleRunTest = async (host: Host) => {
+    setMenuHostId(null);
     setTestingHostId(host.id);
     try {
       const outcome = await daemonApi.hostTestConnection(host.id, {
@@ -243,32 +268,6 @@ export function HostsPage() {
     }
   };
 
-  const handleOpenTerminal = async (host: Host) => {
-    setOpeningHostId(host.id);
-    try {
-      const session = await daemonApi.sessionOpen(
-        {
-          host_id: host.id,
-          cols: 120,
-          rows: 32,
-          encoding: host.encoding,
-        },
-        { idempotency_key: newIdempotencyKey("gui-session-open") },
-      );
-      upsertSession(session);
-      showToast({ tone: "success", title: t("sessions.opened") });
-      navigate("sessions");
-    } catch (error) {
-      showToast({
-        tone: "error",
-        title: t("hosts.startSessionFailed"),
-        message: errorMessage(error),
-      });
-    } finally {
-      setOpeningHostId(null);
-    }
-  };
-
   const handleDeleteHost = async () => {
     if (!deleteHostTarget) return;
     setDeleteBusy(true);
@@ -277,9 +276,6 @@ export function HostsPage() {
       await daemonApi.hostDelete(deleteHostTarget.id, deleteHostTarget.revision, {
         idempotency_key: newIdempotencyKey("gui-host-delete"),
       });
-      if (selectedHostId === deleteHostTarget.id) {
-        setSelectedHostId(null);
-      }
       setDeleteHostTarget(null);
       reload();
       showToast({ tone: "success", title: t("common.success") });
@@ -317,124 +313,178 @@ export function HostsPage() {
     }
   };
 
-  const editorHost = editor?.mode === "edit" ? editor.host : null;
-
   return (
     <div className="page hosts-page">
-      <div className="hosts-layout">
-        <aside className="host-explorer">
-          <div className="pane-header">
-            <h2>{t("hosts.explorerTitle")}</h2>
+      <div className="page-head">
+        <div>
+          <h2>{t("hosts.listTitle")}</h2>
+          <p>{t("hosts.listDesc")}</p>
+        </div>
+        <div className="toolbar">
+          <button
+            type="button"
+            className={`btn secondary${manageOpen ? " active" : ""}`}
+            onClick={() => setManageOpen((value) => !value)}
+            aria-expanded={manageOpen}
+          >
+            <Settings2 size={14} />
+            {t("hosts.manageButton")}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => setWizardOpen(true)}
+          >
+            <Plus size={14} />
+            {t("hosts.newHost")}
+          </button>
+        </div>
+      </div>
+
+      <div className="hosts-toolbar">
+        <div className="search-box hosts-search">
+          <Search size={14} />
+          <input
+            className="input"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={t("hosts.searchPlaceholder")}
+          />
+        </div>
+        <button
+          type="button"
+          className={`btn sm secondary${hasFilters ? " active" : ""}`}
+          onClick={() => setManageOpen(true)}
+        >
+          <Settings2 size={13} />
+          {t("hosts.filters")}
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          title={t("common.refresh")}
+          onClick={reload}
+          disabled={loading}
+        >
+          <RefreshCw size={15} className={loading ? "spin-icon" : undefined} />
+        </button>
+      </div>
+
+      {manageOpen ? (
+        <section className="card hosts-manage-panel">
+          <div className="card-header">
+            <div>
+              <h3>{t("hosts.manageTitle")}</h3>
+              <p>{t("hosts.manageDesc")}</p>
+            </div>
             <button
               type="button"
               className="icon-btn"
-              title={t("hosts.newGroup")}
-              onClick={() => setGroupDialog("create")}
+              onClick={() => setManageOpen(false)}
+              aria-label={t("common.close")}
             >
-              <FolderPlus size={15} />
+              <X size={15} />
             </button>
           </div>
-          <div className="pane-scroll">
-            <div className="explorer-section">
-              <div className="explorer-section-title">
+          <div className="card-body hosts-manage-grid">
+            <div className="hosts-manage-group">
+              <div className="hosts-manage-title">
                 <span>{t("hosts.groups")}</span>
-                <span>{groups.length}</span>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setGroupDialog("create")}
+                >
+                  <FolderPlus size={13} />
+                  {t("hosts.newGroup")}
+                </button>
               </div>
-              <button
-                type="button"
-                className={`explorer-item${selectedGroupId === null ? " active" : ""}`}
-                onClick={() => setSelectedGroupId(null)}
-              >
-                <Server size={14} />
-                <span className="explorer-item-label">{t("hosts.allHosts")}</span>
-                <span className="explorer-count">{allHosts.length}</span>
-              </button>
-              {groups.length === 0 ? (
-                <div className="muted" style={{ padding: "7px 6px", fontSize: 11 }}>
-                  {t("hosts.noGroups")}
-                </div>
-              ) : (
-                groups.map((group) => (
-                  <div
-                    key={group.id}
-                    className={`explorer-item${selectedGroupId === group.id ? " active" : ""}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedGroupId(group.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setSelectedGroupId(group.id);
-                      }
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: 999,
-                        background: "var(--violet)",
-                        flex: "0 0 auto",
-                      }}
-                    />
-                    <span className="explorer-item-label">{group.name}</span>
-                    <span className="explorer-count">{group.host_count}</span>
-                    <span className="explorer-actions">
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 22, height: 22 }}
-                        title={t("common.edit")}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setGroupDialog(group);
-                        }}
-                      >
-                        <Edit3 size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 22, height: 22 }}
-                        title={t("common.delete")}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setDeleteError(null);
-                          setDeleteGroupTarget(group);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </span>
+              <div className="hosts-group-list">
+                <button
+                  type="button"
+                  className={`explorer-item${selectedGroupId === null ? " active" : ""}`}
+                  onClick={() => setSelectedGroupId(null)}
+                >
+                  <Server size={14} />
+                  <span className="explorer-item-label">
+                    {t("hosts.allHosts")}
+                  </span>
+                  <span className="explorer-count">{allHosts.length}</span>
+                </button>
+                {groups.length === 0 ? (
+                  <div className="muted hosts-manage-empty">
+                    {t("hosts.noGroups")}
                   </div>
-                ))
-              )}
-              <div className="muted" style={{ padding: "5px 6px", fontSize: 10 }}>
-                {t("hosts.noGroupsHint")}
+                ) : (
+                  groups.map((group) => (
+                    <div
+                      key={group.id}
+                      className={`explorer-item${selectedGroupId === group.id ? " active" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedGroupId(group.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelectedGroupId(group.id);
+                        }
+                      }}
+                    >
+                      <span className="hosts-group-dot" />
+                      <span className="explorer-item-label">{group.name}</span>
+                      <span className="explorer-count">{group.host_count}</span>
+                      <span className="explorer-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          title={t("common.edit")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setGroupDialog(group);
+                          }}
+                        >
+                          <Edit3 size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 22, height: 22 }}
+                          title={t("common.delete")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setDeleteError(null);
+                            setDeleteGroupTarget(group);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
-            <div className="explorer-section">
-              <div className="explorer-section-title">
+            <div className="hosts-manage-group">
+              <div className="hosts-manage-title">
                 <span>{t("hosts.tags")}</span>
                 {selectedTags.length > 0 ? (
                   <button
                     type="button"
-                    className="icon-btn"
-                    style={{ width: 20, height: 20 }}
-                    title={t("common.clear")}
+                    className="btn sm ghost"
                     onClick={() => setSelectedTags([])}
                   >
-                    <Trash2 size={11} />
+                    {t("common.clear")}
                   </button>
                 ) : null}
               </div>
               {allTags.length === 0 ? (
-                <div className="muted" style={{ padding: "4px 6px", fontSize: 11 }}>
+                <div className="muted hosts-manage-empty">
                   {t("hosts.noTags")}
                 </div>
               ) : (
-                <div className="tag-list">
+                <div className="tag-list hosts-manage-tags">
                   {allTags.map((tag) => (
                     <button
                       key={tag}
@@ -448,201 +498,267 @@ export function HostsPage() {
                 </div>
               )}
             </div>
-          </div>
-        </aside>
 
-        <section className="host-list-pane">
-          <div className="pane-header">
-            <div className="row">
-              <h2>{selectedGroup ? selectedGroup.name : t("hosts.listTitle")}</h2>
-              <StatusBadge tone="neutral">
-                {t("hosts.count", { count: formatNumber(total) })}
-              </StatusBadge>
-            </div>
-            <div className="row" style={{ gap: 3 }}>
-              <button
-                type="button"
-                className="icon-btn"
-                title={t("common.refresh")}
-                onClick={reload}
-                disabled={loading}
-              >
-                <RefreshCw size={15} className={loading ? "spin-icon" : undefined} />
-              </button>
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => setEditor({ mode: "create" })}
-              >
-                <Plus size={14} />
-                {t("hosts.newHost")}
-              </button>
+            <div className="hosts-manage-group">
+              <div className="hosts-manage-title">
+                <span>
+                  {t("hosts.import")} / {t("hosts.export")}
+                </span>
+              </div>
+              <div className="hosts-manage-actions">
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setTransferMode("import")}
+                >
+                  <Upload size={14} />
+                  {t("hosts.import")}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setTransferMode("export")}
+                >
+                  <Download size={14} />
+                  {t("hosts.export")}
+                </button>
+              </div>
+              <p className="muted hosts-manage-note">
+                {t("hostTransfer.noSecrets")}
+              </p>
             </div>
           </div>
-          <div className="host-toolbar">
-            <div className="search-box" style={{ flex: 1 }}>
-              <Search size={14} />
-              <input
-                className="input"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("hosts.searchPlaceholder")}
-              />
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              title={t("hosts.import")}
-              onClick={() => setTransferMode("import")}
-            >
-              <Upload size={15} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title={t("hosts.export")}
-              onClick={() => setTransferMode("export")}
-            >
-              <Download size={15} />
-            </button>
-          </div>
-          {hasFilters ? (
-            <div
-              className="row wrap"
-              style={{
-                padding: "7px 12px",
-                borderBottom: "1px solid var(--border)",
-                fontSize: 10.5,
-              }}
-            >
-              <span className="muted">{t("common.filters")}:</span>
-              {selectedGroup ? (
-                <StatusBadge tone="violet">{selectedGroup.name}</StatusBadge>
-              ) : null}
-              {selectedTags.map((tag) => (
-                <StatusBadge key={tag} tone="teal">
-                  #{tag}
-                </StatusBadge>
-              ))}
-              <button type="button" className="btn sm ghost" onClick={clearFilters}>
-                {t("common.clear")}
-              </button>
-            </div>
+        </section>
+      ) : null}
+
+      {hasFilters ? (
+        <div className="hosts-active-filters">
+          <span className="muted">{t("hosts.activeFilters")}:</span>
+          {selectedGroup ? (
+            <StatusBadge tone="violet">{selectedGroup.name}</StatusBadge>
           ) : null}
-          <div className="pane-scroll">
-            {loadError ? (
-              <div style={{ padding: 12 }}>
-                <InlineError
-                  title={t("common.error")}
-                  message={errorMessage(loadError)}
-                  onRetry={reload}
-                />
-              </div>
-            ) : null}
-            {loading && hosts.length === 0 ? (
-              <div style={{ padding: 28, textAlign: "center" }}>
-                <span className="spinner" />
-              </div>
-            ) : hosts.length === 0 && !loadError ? (
-              <EmptyState
-                icon={<Server size={22} />}
-                title={
-                  hasFilters ? t("common.noData") : t("hosts.emptyTitle")
-                }
-                description={
-                  hasFilters
-                    ? t("hosts.emptyFilterBody")
-                    : t("hosts.emptyBody")
-                }
-                action={
-                  hasFilters ? (
-                    <button type="button" className="btn secondary" onClick={clearFilters}>
-                      {t("common.clear")}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn primary"
-                      onClick={() => setEditor({ mode: "create" })}
-                    >
-                      <Plus size={14} />
-                      {t("hosts.newHost")}
-                    </button>
-                  )
-                }
-              />
-            ) : (
-              <div className="host-list">
-                {hosts.map((host) => (
-                  <div
-                    key={host.id}
-                    className={`host-row${selectedHostId === host.id ? " selected" : ""}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setSelectedHostId(host.id)}
-                    onDoubleClick={() => void handleOpenTerminal(host)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        void handleOpenTerminal(host);
-                      } else if (event.key === " ") {
-                        event.preventDefault();
-                        setSelectedHostId(host.id);
-                      }
-                    }}
+          {selectedTags.map((tag) => (
+            <StatusBadge key={tag} tone="teal">
+              #{tag}
+            </StatusBadge>
+          ))}
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={clearFilters}
+          >
+            {t("common.clear")}
+          </button>
+        </div>
+      ) : null}
+
+      {loadError ? (
+        <div style={{ marginBottom: 12 }}>
+          <InlineError
+            title={t("common.error")}
+            message={errorMessage(loadError)}
+            onRetry={reload}
+          />
+        </div>
+      ) : null}
+
+      {loading && hosts.length === 0 ? (
+        <div className="hosts-loading">
+          <span className="spinner" />
+        </div>
+      ) : hosts.length === 0 && !loadError ? (
+        <div className="card hosts-empty-wrap">
+          <EmptyState
+            icon={<Server size={24} />}
+            title={hasFilters ? t("common.noData") : t("hosts.emptyTitle")}
+            description={
+              hasFilters ? t("hosts.emptyFilterBody") : t("hosts.emptyBody")
+            }
+            action={
+              hasFilters ? (
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={clearFilters}
+                >
+                  {t("common.clear")}
+                </button>
+              ) : (
+                <div className="row wrap" style={{ justifyContent: "center" }}>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => setWizardOpen(true)}
                   >
+                    <Plus size={14} />
+                    {t("hosts.newHost")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => setTransferMode("import")}
+                  >
+                    <Upload size={14} />
+                    {t("hosts.import")}
+                  </button>
+                </div>
+              )
+            }
+          />
+        </div>
+      ) : (
+        <>
+          <div className="host-cards-grid">
+            {hosts.map((host) => {
+              const status = hostConnectionStatus(
+                host.id,
+                sessions,
+                operations,
+              );
+              return (
+                <article key={host.id} className="host-card">
+                  <div className="host-card-head">
                     <span className="host-avatar">
-                      <Server size={16} />
+                      <Server size={17} />
                     </span>
-                    <div className="host-row-main">
-                      <div className="host-row-name">
-                        <span className="truncate">{host.name}</span>
-                        {host.group ? (
-                          <span className="mini-tag">{host.group.name}</span>
-                        ) : null}
-                      </div>
-                      <div className="host-row-address">
-                        {host.username}@{host.hostname}:{host.port}
-                      </div>
-                      {host.tags.length > 0 ? (
-                        <div className="host-row-tags">
-                          {host.tags.slice(0, 4).map((tag) => (
+                    <div className="host-card-title">
+                      <h3 title={host.name}>{host.name}</h3>
+                      {host.group || host.tags.length > 0 ? (
+                        <div className="host-card-tags">
+                          {host.group ? (
+                            <span className="mini-tag">{host.group.name}</span>
+                          ) : null}
+                          {host.tags.slice(0, 3).map((tag) => (
                             <span key={tag} className="mini-tag">
-                              {tag}
+                              #{tag}
                             </span>
                           ))}
-                          {host.tags.length > 4 ? (
-                            <span className="mini-tag">+{host.tags.length - 4}</span>
+                          {host.tags.length > 3 ? (
+                            <span className="mini-tag">
+                              +{host.tags.length - 3}
+                            </span>
                           ) : null}
                         </div>
                       ) : null}
                     </div>
-                    <div className="host-row-actions">
+                    <div
+                      className="host-card-menu-wrap"
+                      data-host-menu={host.id}
+                    >
                       <button
                         type="button"
                         className="icon-btn"
-                        title={t("hosts.openTerminal")}
-                        disabled={openingHostId === host.id}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void handleOpenTerminal(host);
-                        }}
+                        title={t("hosts.moreActions")}
+                        aria-label={t("hosts.moreActions")}
+                        aria-haspopup="menu"
+                        aria-expanded={menuHostId === host.id}
+                        onClick={() =>
+                          setMenuHostId((current) =>
+                            current === host.id ? null : host.id,
+                          )
+                        }
                       >
-                        {openingHostId === host.id ? (
-                          <span className="spinner small" />
-                        ) : (
-                          <SquareTerminal size={14} />
-                        )}
+                        <Ellipsis size={16} />
                       </button>
+                      {menuHostId === host.id ? (
+                        <div className="host-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuHostId(null);
+                              setEditingHost(host);
+                            }}
+                          >
+                            <Edit3 size={14} />
+                            {t("common.edit")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => void handleCopyAddress(host)}
+                          >
+                            <Copy size={14} />
+                            {t("hosts.copyAddress")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={testingHostId === host.id}
+                            onClick={() => void handleRunTest(host)}
+                          >
+                            {testingHostId === host.id ? (
+                              <span className="spinner small" />
+                            ) : (
+                              <Play size={14} />
+                            )}
+                            {testingHostId === host.id
+                              ? t("hosts.testing")
+                              : t("hosts.testAction")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuHostId(null);
+                              navigate("hosts", `host:${host.id}`);
+                            }}
+                          >
+                            <FolderUp size={14} />
+                            {t("hosts.transfer")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="danger"
+                            onClick={() => {
+                              setMenuHostId(null);
+                              setDeleteError(null);
+                              setDeleteHostTarget(host);
+                            }}
+                          >
+                            <Trash2 size={14} />
+                            {t("common.delete")}
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="host-card-address mono">
+                    {host.username}@{host.hostname}:{host.port}
+                  </div>
+                  <div className="host-card-footer">
+                    <StatusBadge
+                      tone={status.tone}
+                      dot
+                      pulse={status.pulse}
+                    >
+                      {tDynamic(status.key, status.key)}
+                    </StatusBadge>
+                    <button
+                      type="button"
+                      className="btn primary host-card-connect"
+                      disabled={openingHostId === host.id}
+                      onClick={() => void handleOpenTerminal(host)}
+                    >
+                      {openingHostId === host.id ? (
+                        <span className="spinner small" />
+                      ) : (
+                        <SquareTerminal size={14} />
+                      )}
+                      {openingHostId === host.id
+                        ? t("hosts.connecting")
+                        : t("hosts.connect")}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
           {total > PAGE_SIZE ? (
-            <div className="pagination">
+            <div className="hosts-pagination">
               <span>
-                {t("common.total")}: {total}
+                {t("common.total")}: {formatNumber(total)}
               </span>
               <button
                 type="button"
@@ -664,47 +780,28 @@ export function HostsPage() {
               </button>
             </div>
           ) : null}
-        </section>
+        </>
+      )}
 
-        {selectedHost ? (
-          <HostDetail
-            host={selectedHost}
-            credentials={credentials}
-            allHosts={allHosts}
-            testing={testingHostId === selectedHost.id}
-            testOperation={latestTestOperation}
-            onEdit={() => setEditor({ mode: "edit", host: selectedHost })}
-            onDelete={() => {
-              setDeleteError(null);
-              setDeleteHostTarget(selectedHost);
-            }}
-            onTest={() => void handleRunTest(selectedHost)}
-            onOpenTerminal={() => void handleOpenTerminal(selectedHost)}
-            onTransfer={() => navigate("files", `host:${selectedHost.id}`)}
-            onCancelOperation={(id) => void cancelOperation(id)}
-          />
-        ) : (
-          <aside className="host-inspector">
-            <div className="host-empty-pane">
-              <EmptyState
-                icon={<Server size={22} />}
-                title={t("hosts.selectTitle")}
-                description={t("hosts.selectBody")}
-              />
-            </div>
-          </aside>
-        )}
-      </div>
+      {wizardOpen ? (
+        <HostWizard
+          groups={groups}
+          credentials={credentials}
+          allHosts={allHosts}
+          onClose={() => setWizardOpen(false)}
+          onSaved={handleHostSaved}
+        />
+      ) : null}
 
-      {editor ? (
+      {editingHost ? (
         <HostEditor
-          key={editor.mode === "create" ? "create" : `edit-${editor.host.id}`}
-          host={editorHost}
+          key={`edit-${editingHost.id}`}
+          host={editingHost}
           groups={groups}
           credentials={credentials}
           allHosts={allHosts}
           defaultGroupId={selectedGroupId}
-          onClose={() => setEditor(null)}
+          onClose={() => setEditingHost(null)}
           onSaved={handleHostSaved}
         />
       ) : null}

@@ -36,6 +36,9 @@ import {
   shortId,
 } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
+import type { SettingsSection } from "../utils/navigation";
+import { CredentialsPage } from "./CredentialsPage";
+import { OperationsPage } from "./OperationsPage";
 import { UpdatesPanel } from "./UpdatesPanel";
 import {
   coerceSettingValue,
@@ -44,8 +47,6 @@ import {
   settingDescriptionKey,
   settingSchema,
 } from "../utils/settings";
-
-type SettingsTab = "settings" | "updates" | "diagnostics";
 
 export function SettingsPage() {
   const { t, locale } = useI18n();
@@ -59,6 +60,9 @@ export function SettingsPage() {
     daemonStarting,
     autostartBusy,
     credentials,
+    operations,
+    settingsSection,
+    setSettingsSection,
     intent,
     clearIntent,
     refreshSettings,
@@ -68,16 +72,19 @@ export function SettingsPage() {
     startDaemon,
     setAutostart,
   } = useAppStore();
-  const [tab, setTab] = useState<SettingsTab>("settings");
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (intent === "diagnostics") {
-      setTab("diagnostics");
+    if (
+      intent === "diagnostics" ||
+      intent === "updates" ||
+      intent === "credentials"
+    ) {
+      setSettingsSection(intent);
       clearIntent();
     }
-  }, [clearIntent, intent]);
+  }, [clearIntent, intent, setSettingsSection]);
 
   const refresh = async () => {
     if (!bridgeStatus.daemon_connected) return;
@@ -99,13 +106,16 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
+    if (settingsSection !== "settings" && settingsSection !== "diagnostics") {
+      return;
+    }
     void refresh();
     // Refresh on entering the page and when the daemon reconnects.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bridgeStatus.daemon_connected]);
+  }, [bridgeStatus.daemon_connected, settingsSection]);
 
   useEffect(() => {
-    if (tab === "diagnostics" && bridgeStatus.daemon_connected) {
+    if (settingsSection === "diagnostics" && bridgeStatus.daemon_connected) {
       void refreshDiagnosis().catch(() => {});
       void refreshVersion().catch(() => {});
     }
@@ -113,62 +123,94 @@ export function SettingsPage() {
     bridgeStatus.daemon_connected,
     refreshDiagnosis,
     refreshVersion,
-    tab,
+    settingsSection,
   ]);
 
   const proxyCredentials = useMemo(
     () => credentials.filter((item) => item.kind === "proxy_password"),
     [credentials],
   );
+  const showPageHead =
+    settingsSection === "settings" ||
+    settingsSection === "updates" ||
+    settingsSection === "diagnostics";
+  const activeOperations = operations.filter(
+    (operation) =>
+      operation.status === "running" || operation.status === "queued",
+  ).length;
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h2>
-            {tab === "settings"
-              ? t("settings.title")
-              : tab === "updates"
-                ? t("settings.updateTitle")
-                : t("settings.diagnosticTitle")}
-          </h2>
-          <p>
-            {tab === "settings"
-              ? t("settings.desc")
-              : tab === "updates"
-                ? t("settings.updateDesc")
-                : t("settings.diagnosticDesc")}
-          </p>
-        </div>
-        {tab !== "updates" ? (
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => void refresh()}
-            disabled={loading || !bridgeStatus.daemon_connected}
-          >
-            <RefreshCw size={14} className={loading ? "spin-icon" : undefined} />
-            {tab === "settings"
-              ? t("common.refresh")
-              : t("settings.refreshDiagnostics")}
-          </button>
-        ) : null}
-      </div>
-
+    <div className="page settings-page">
       <Tabs
-        className="operations-page-tabs"
-        active={tab}
-        onChange={(next) => setTab(next as SettingsTab)}
+        className="settings-section-tabs"
+        active={settingsSection}
+        onChange={(next) => setSettingsSection(next as SettingsSection)}
         items={[
-          { id: "settings", label: t("settings.tabSettings"), count: settings.length },
+          {
+            id: "settings",
+            label: t("settings.tabSettings"),
+            count: settings.length,
+          },
+          {
+            id: "credentials",
+            label: t("settings.tabCredentials"),
+            count: credentials.length,
+          },
+          {
+            id: "operations",
+            label: t("settings.tabOperations"),
+            count: activeOperations > 0 ? activeOperations : undefined,
+          },
           { id: "updates", label: t("settings.tabUpdates") },
           { id: "diagnostics", label: t("settings.tabDiagnostics") },
         ]}
       />
 
-      {loadError ? <InlineError message={loadError} onRetry={() => void refresh()} /> : null}
+      {settingsSection === "credentials" ? <CredentialsPage /> : null}
+      {settingsSection === "operations" ? <OperationsPage /> : null}
 
-      {tab === "settings" ? (
+      {showPageHead ? (
+        <div className="page-head settings-page-head">
+          <div>
+            <h2>
+              {settingsSection === "settings"
+                ? t("settings.title")
+                : settingsSection === "updates"
+                  ? t("settings.updateTitle")
+                  : t("settings.diagnosticTitle")}
+            </h2>
+            <p>
+              {settingsSection === "settings"
+                ? t("settings.desc")
+                : settingsSection === "updates"
+                  ? t("settings.updateDesc")
+                  : t("settings.diagnosticDesc")}
+            </p>
+          </div>
+          {settingsSection !== "updates" ? (
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => void refresh()}
+              disabled={loading || !bridgeStatus.daemon_connected}
+            >
+              <RefreshCw
+                size={14}
+                className={loading ? "spin-icon" : undefined}
+              />
+              {settingsSection === "settings"
+                ? t("common.refresh")
+                : t("settings.refreshDiagnostics")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {loadError && showPageHead && settingsSection !== "updates" ? (
+        <InlineError message={loadError} onRetry={() => void refresh()} />
+      ) : null}
+
+      {settingsSection === "settings" ? (
         <div className="settings-layout">
           <section className="card desktop-card">
             <div className="card-header">
@@ -310,7 +352,7 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      {tab === "diagnostics" ? (
+      {settingsSection === "diagnostics" ? (
         <div className="stack">
           {!diagnosis ? (
             <EmptyState
@@ -656,7 +698,7 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      {tab === "updates" ? <UpdatesPanel /> : null}
+      {settingsSection === "updates" ? <UpdatesPanel /> : null}
     </div>
   );
 }

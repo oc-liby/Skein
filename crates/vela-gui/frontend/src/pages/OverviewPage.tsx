@@ -1,102 +1,69 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
+  ArrowLeftRight,
   ArrowRight,
-  Database,
-  FileUp,
-  KeyRound,
-  ListChecks,
+  Globe2,
+  Plus,
   Server,
-  ShieldCheck,
   SquareTerminal,
-  UsersRound,
 } from "lucide-react";
+import type { Host } from "../api/types";
+import { EmptyState, StatusBadge } from "../components/ui";
 import { useI18n } from "../i18n";
 import { useAppStore } from "../state/store";
-import {
-  formatDateTime,
-  formatUptime,
-  shortId,
-  truncate,
-} from "../utils/format";
-import { describePayload } from "../utils/events";
-import {
-  EmptyState,
-  JsonBlock,
-  ProgressBar,
-  StatusBadge,
-  operationTone,
-} from "../components/ui";
+import { formatDateTime } from "../utils/format";
 
 export function OverviewPage() {
   const { t, locale } = useI18n();
   const {
     bridgeStatus,
     health,
-    versionInfo,
-    diagnosis,
     hosts,
-    groups,
-    credentials,
-    sessions,
-    operations,
-    eventFeed,
+    networkStatus,
+    forwards,
     navigate,
+    openHostSession,
     refreshHealth,
-    refreshVersion,
-    refreshDiagnosis,
-    refreshOperations,
   } = useAppStore();
+  const [connectingId, setConnectingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
     void refreshHealth().catch(() => {});
-    void refreshVersion().catch(() => {});
-    void refreshDiagnosis().catch(() => {});
-    void refreshOperations().catch(() => {});
-  }, [
-    bridgeStatus.daemon_connected,
-    refreshDiagnosis,
-    refreshHealth,
-    refreshOperations,
-    refreshVersion,
-  ]);
+  }, [bridgeStatus.daemon_connected, refreshHealth]);
 
-  const derived = useMemo(() => {
-    const tags = new Set<string>();
-    for (const host of hosts) {
-      for (const tag of host.tags) tags.add(tag.toLowerCase());
-    }
-    const activeSessions = sessions.filter((session) =>
-      ["created", "connecting", "authenticating", "connected", "reconnecting"].includes(
-        session.status,
-      ),
-    ).length;
-    const runningOperations = operations.filter(
-      (operation) =>
-        operation.status === "running" || operation.status === "queued",
-    ).length;
-    const recentOperations = [...operations]
-      .sort((left, right) => right.created_at.localeCompare(left.created_at))
-      .slice(0, 5);
-    const recentEvents = [...eventFeed]
-      .sort((left, right) => right.seq - left.seq)
-      .slice(0, 6);
-    return {
-      tagCount: tags.size,
-      activeSessions,
-      runningOperations,
-      recentOperations,
-      recentEvents,
-    };
-  }, [eventFeed, operations, sessions, hosts]);
-
-  const logs = diagnosis?.log_summary.recent.slice(-4).reverse() ?? [];
-  const vaultBackend = diagnosis?.vault.backend ?? "—";
+  const recentHosts = useMemo(
+    () =>
+      [...hosts]
+        .sort((left, right) => right.updated_at.localeCompare(left.updated_at))
+        .slice(0, 4),
+    [hosts],
+  );
+  const activeForwards = forwards.filter(
+    (forward) => forward.status === "active",
+  ).length;
+  const virtualInterface = networkStatus?.virtual_interface ?? null;
+  const interfacePresent = Boolean(virtualInterface?.present);
+  const interfaceName = interfacePresent
+    ? (virtualInterface?.interface_name ?? "Vela")
+    : t("overview.statusNotCreated");
+  const localVirtualIp =
+    virtualInterface?.local_virtual_ip ??
+    networkStatus?.local_node?.virtual_ip ??
+    null;
   const daemonOnline = bridgeStatus.daemon_connected;
 
+  const handleConnect = async (host: Host) => {
+    setConnectingId(host.id);
+    try {
+      await openHostSession(host);
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
   return (
-    <div className="page">
+    <div className="page overview-page">
       <section className="overview-hero">
         <div>
           <p className="eyebrow">{t("overview.eyebrow")}</p>
@@ -108,435 +75,204 @@ export function OverviewPage() {
           dot
           pulse={daemonOnline || bridgeStatus.state === "reconnecting"}
         >
-          {daemonOnline
-            ? t("overview.heroBadge")
-            : t("overview.offlineHint")}
+          {daemonOnline ? t("connection.online") : t("connection.offline")}
         </StatusBadge>
       </section>
 
-      <section className="stats-grid" aria-label={t("overview.title")}>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statHosts")}</span>
-            <span className="stat-icon">
-              <Server size={15} />
-            </span>
+      <section className="task-grid" aria-label={t("overview.title")}>
+        <article className="task-card">
+          <div className="task-icon">
+            <Server size={20} />
           </div>
-          <div className="stat-value">{hosts.length}</div>
-          <div className="stat-hint">
-            {t("overview.statHostsHint", {
-              groups: groups.length,
-              tags: derived.tagCount,
-            })}
+          <div className="task-copy">
+            <h3>{t("overview.taskSshTitle")}</h3>
+            <p>{t("overview.taskSshBody")}</p>
           </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => navigate("hosts")}
+          >
+            {t("overview.taskSshAction")}
+            <ArrowRight size={14} />
+          </button>
         </article>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statGroups")}</span>
-            <span className="stat-icon blue">
-              <UsersRound size={15} />
-            </span>
+        <article className="task-card">
+          <div className="task-icon blue">
+            <Globe2 size={20} />
           </div>
-          <div className="stat-value">{groups.length}</div>
-          <div className="stat-hint">{t("overview.statGroupsHint")}</div>
+          <div className="task-copy">
+            <h3>{t("overview.taskNetworkTitle")}</h3>
+            <p>{t("overview.taskNetworkBody")}</p>
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => navigate("network")}
+          >
+            {t("overview.taskNetworkAction")}
+            <ArrowRight size={14} />
+          </button>
         </article>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statSessions")}</span>
-            <span className="stat-icon violet">
-              <SquareTerminal size={15} />
-            </span>
+        <article className="task-card">
+          <div className="task-icon violet">
+            <ArrowLeftRight size={20} />
           </div>
-          <div className="stat-value">{derived.activeSessions}</div>
-          <div className="stat-hint">
-            {t("overview.statSessionsHint", { total: sessions.length })}
+          <div className="task-copy">
+            <h3>{t("overview.taskForwardTitle")}</h3>
+            <p>{t("overview.taskForwardBody")}</p>
           </div>
-        </article>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statOperations")}</span>
-            <span className="stat-icon amber">
-              <Activity size={15} />
-            </span>
-          </div>
-          <div className="stat-value">{operations.length}</div>
-          <div className="stat-hint">
-            {t("overview.statOperationsHint", {
-              running: derived.runningOperations,
-            })}
-          </div>
-        </article>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statCredentials")}</span>
-            <span className="stat-icon">
-              <KeyRound size={15} />
-            </span>
-          </div>
-          <div className="stat-value">{credentials.length}</div>
-          <div className="stat-hint">{t("overview.statCredentialsHint")}</div>
-        </article>
-        <article className="stat-card">
-          <div className="stat-top">
-            <span className="stat-label">{t("overview.statEvents")}</span>
-            <span className="stat-icon blue">
-              <ListChecks size={15} />
-            </span>
-          </div>
-          <div className="stat-value">
-            {diagnosis?.events.retained_count ?? eventFeed.length}
-          </div>
-          <div className="stat-hint">
-            {t("overview.statEventsHint", {
-              seq: bridgeStatus.last_event_seq,
-              buffered: eventFeed.length,
-            })}
-          </div>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => navigate("forward")}
+          >
+            {t("overview.taskForwardAction")}
+            <ArrowRight size={14} />
+          </button>
         </article>
       </section>
 
-      <section className="metric-strip" aria-label={t("overview.daemonCard")}>
-        <article className="metric-card">
-          <div className="metric-label">{t("overview.daemonCard")}</div>
-          <div className="metric-value">
-            {daemonOnline
-              ? health?.status === "ok"
-                ? t("status.ok")
-                : t("status.degraded")
-              : t("connection.offline")}
-          </div>
-          <div className="metric-detail">
-            {health
-              ? `${t("overview.pid", { pid: health.pid })} · ${formatUptime(health.uptime_s)}`
-              : t("overview.offlineHint")}
-          </div>
-        </article>
-        <article className="metric-card">
-          <div className="metric-label">{t("overview.storageCard")}</div>
-          <div className="metric-value">
-            {versionInfo ? `v${versionInfo.version}` : health ? `v${health.version}` : "—"}
-          </div>
-          <div className="metric-detail">
-            {versionInfo
-              ? `${versionInfo.api_version} · IPC ${versionInfo.ipc_protocol_min}–${versionInfo.ipc_protocol_max}`
-              : "—"}
-          </div>
-        </article>
-        <article className="metric-card">
-          <div className="metric-label">{t("settings.activeConnections")}</div>
-          <div className="metric-value">{health?.active_connections ?? "—"}</div>
-          <div className="metric-detail">
-            {health
-              ? `${t("settings.runningOperations")}: ${health.running_operations}`
-              : "—"}
-          </div>
-        </article>
-        <article className="metric-card">
-          <div className="metric-label">{t("overview.connectionsCard")}</div>
-          <div className="metric-value">
-            {health?.storage.ok
-              ? `Schema v${health.storage.schema_version}`
-              : "—"}
-          </div>
-          <div className="metric-detail">
-            {t("connection.eventSeq")} {health?.event_seq ?? bridgeStatus.last_event_seq}
-          </div>
-        </article>
-      </section>
-
-      <section className="card" style={{ marginBottom: 14 }}>
+      <section
+        className="card overview-status-card"
+        aria-label={t("overview.statusTitle")}
+      >
         <div className="card-header">
           <div>
-            <h3>{t("overview.quickTitle")}</h3>
+            <h3>{t("overview.statusTitle")}</h3>
           </div>
         </div>
         <div className="card-body">
-          <div className="quick-grid">
-            <button
-              type="button"
-              className="quick-action"
-              onClick={() => navigate("hosts", "new-host")}
-            >
-              <Server size={18} />
-              {t("overview.quickNewHost")}
-            </button>
-            <button
-              type="button"
-              className="quick-action"
-              onClick={() => navigate("sessions", "open-session")}
-            >
-              <SquareTerminal size={18} />
-              {t("overview.quickNewSession")}
-            </button>
-            <button
-              type="button"
-              className="quick-action"
-              onClick={() => navigate("files")}
-            >
-              <FileUp size={18} />
-              {t("overview.quickTransfer")}
-            </button>
-            <button
-              type="button"
-              className="quick-action"
-              onClick={() => navigate("settings", "diagnostics")}
-            >
-              <ShieldCheck size={18} />
-              {t("overview.quickDiagnostics")}
-            </button>
-          </div>
+          <dl className="overview-status-grid">
+            <div className="overview-status-item">
+              <dt>{t("overview.statusDaemon")}</dt>
+              <dd>
+                <StatusBadge tone={daemonOnline ? "success" : "danger"} dot>
+                  {daemonOnline
+                    ? t("connection.online")
+                    : t("connection.offline")}
+                </StatusBadge>
+                <span className="overview-status-detail">
+                  {daemonOnline && health
+                    ? t("overview.pid", { pid: health.pid })
+                    : t("overview.offlineHint")}
+                </span>
+              </dd>
+            </div>
+            <div className="overview-status-item">
+              <dt>{t("overview.statusInterface")}</dt>
+              <dd>
+                <strong className={interfacePresent ? "mono" : "text-muted"}>
+                  {interfaceName}
+                </strong>
+                <span className="overview-status-detail">
+                  {interfacePresent
+                    ? virtualInterface?.up
+                      ? t("overview.statusInterfaceUp")
+                      : t("overview.statusInterfaceDown")
+                    : t("overview.statusNoNetwork")}
+                </span>
+              </dd>
+            </div>
+            <div className="overview-status-item">
+              <dt>{t("overview.statusLocalIp")}</dt>
+              <dd>
+                <strong className={localVirtualIp ? "mono" : "text-muted"}>
+                  {localVirtualIp ?? "—"}
+                </strong>
+                <span className="overview-status-detail">
+                  {networkStatus?.network_name ?? t("overview.statusNoNetwork")}
+                </span>
+              </dd>
+            </div>
+            <div className="overview-status-item">
+              <dt>{t("overview.statusActiveForwards")}</dt>
+              <dd>
+                <strong>
+                  {t("overview.statusForwardsValue", {
+                    count: activeForwards,
+                  })}
+                </strong>
+                <span className="overview-status-detail">
+                  {t("nav.forward")}
+                </span>
+              </dd>
+            </div>
+          </dl>
         </div>
       </section>
 
-      <section className="overview-grid">
-        <article className="card">
-          <div className="card-header">
-            <div>
-              <h3>{t("overview.recentOperations")}</h3>
-              <p>
-                {t("operations.runningCount", { count: derived.runningOperations })}
-              </p>
-            </div>
+      <section className="card overview-recent-card">
+        <div className="card-header">
+          <div>
+            <h3>{t("overview.recentHostsTitle")}</h3>
+            <p>{t("overview.recentHostsDesc")}</p>
+          </div>
+          {hosts.length > 0 ? (
             <button
               type="button"
               className="btn sm ghost"
-              onClick={() => navigate("operations", "operations")}
+              onClick={() => navigate("hosts")}
             >
-              {t("common.viewAll")}
+              {t("overview.viewAllHosts")}
               <ArrowRight size={13} />
             </button>
-          </div>
-          {derived.recentOperations.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<Activity size={20} />}
-              title={t("overview.noOperations")}
-              description={t("operations.emptyBody")}
-            />
-          ) : (
-            <div className="compact-list">
-              {derived.recentOperations.map((operation) => (
-                <button
-                  key={operation.id}
-                  type="button"
-                  className="compact-row"
-                  style={{
-                    borderLeft: 0,
-                    borderRight: 0,
-                    borderTop: 0,
-                    background: "transparent",
-                    textAlign: "left",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => navigate("operations", "operations")}
-                >
-                  <StatusBadge tone={operationTone(operation.status)}>
-                    {t(
-                      `status.${operation.status}` as Parameters<typeof t>[0],
-                    )}
-                  </StatusBadge>
-                  <div className="compact-row-main">
-                    <div className="compact-row-title">
-                      {operation.kind} · {shortId(operation.id)}
-                    </div>
-                    <div className="compact-row-sub">
-                      {operation.message ??
-                        formatDateTime(operation.created_at, locale)}
-                    </div>
-                    {operation.status === "running" &&
-                    operation.progress !== null &&
-                    operation.progress !== undefined ? (
-                      <div style={{ marginTop: 6 }}>
-                        <ProgressBar value={operation.progress} animated />
-                      </div>
-                    ) : null}
-                  </div>
-                  <span className="muted" style={{ fontSize: 10.5 }}>
-                    {formatDateTime(operation.created_at, locale)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </article>
-
-        <article className="card">
-          <div className="card-header">
-            <div>
-              <h3>{t("overview.recentEvents")}</h3>
-              <p>{t("events.desc")}</p>
-            </div>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => navigate("operations", "events")}
-            >
-              {t("common.viewAll")}
-              <ArrowRight size={13} />
-            </button>
-          </div>
-          {derived.recentEvents.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<ListChecks size={20} />}
-              title={t("overview.noEvents")}
-              description={t("events.desc")}
-            />
-          ) : (
-            <div className="compact-list">
-              {derived.recentEvents.map((event) => (
-                <div key={event.id} className="compact-row">
-                  <span className="badge badge-neutral mono">
-                    #{event.seq}
-                  </span>
-                  <div className="compact-row-main">
-                    <div className="compact-row-title mono">{event.topic}</div>
-                    <div className="compact-row-sub">
-                      {describePayload(event.payload, 96)}
-                    </div>
-                  </div>
-                  <span className="muted" style={{ fontSize: 10.5 }}>
-                    {formatDateTime(event.ts, locale)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-      </section>
-
-      <section className="overview-grid" style={{ marginBottom: 0 }}>
-        <article className="card">
-          <div className="card-header">
-            <div>
-              <h3>{t("overview.security")}</h3>
-              <p>{t("overview.securityBody")}</p>
-            </div>
-            <ShieldCheck size={18} className="muted" />
-          </div>
+          ) : null}
+        </div>
+        {recentHosts.length === 0 ? (
           <div className="card-body">
-            <dl className="kv-grid">
-              <div className="kv-item">
-                <dt>{t("overview.vault")}</dt>
-                <dd className="row wrap">
-                  <StatusBadge
-                    tone={diagnosis?.vault.available ? "success" : "warning"}
-                    dot
-                  >
-                    {diagnosis?.vault.available
-                      ? t("credentials.available")
-                      : t("credentials.unavailable")}
-                  </StatusBadge>
-                  <span className="mono" style={{ fontSize: 10.5 }}>
-                    {vaultBackend}
-                  </span>
-                </dd>
-              </div>
-              <div className="kv-item">
-                <dt>{t("overview.database")}</dt>
-                <dd>
-                  {diagnosis?.database.ok ? (
-                    <StatusBadge tone="success">
-                      Schema v{diagnosis.database.schema_version} ·{" "}
-                      {diagnosis.database.journal_mode}
-                    </StatusBadge>
-                  ) : (
-                    <StatusBadge tone="danger">{t("common.unknown")}</StatusBadge>
-                  )}
-                </dd>
-              </div>
-              <div className="kv-item">
-                <dt>{t("overview.retention")}</dt>
-                <dd>
-                  {diagnosis
-                    ? `${diagnosis.events.retention_max_rows} rows · ${diagnosis.events.retention_max_age_hours}h`
-                    : "—"}
-                </dd>
-              </div>
-              <div className="kv-item">
-                <dt>{t("overview.recentLogs")}</dt>
-                <dd>
-                  {diagnosis
-                    ? `${diagnosis.log_summary.captured_entries} captured · ${diagnosis.log_summary.error_count} err · ${diagnosis.log_summary.warn_count} warn`
-                    : "—"}
-                </dd>
-              </div>
-            </dl>
-            {diagnosis ? (
-              <div style={{ marginTop: 12 }}>
-                <details>
-                  <summary className="muted" style={{ cursor: "pointer", fontSize: 11.5 }}>
-                    {t("settings.capabilities")}
-                  </summary>
-                  <div style={{ marginTop: 9 }}>
-                    <div className="capability-list">
-                      {diagnosis.capabilities.map((capability) => (
-                        <span key={capability} className="badge badge-neutral mono">
-                          {capability}
-                        </span>
-                      ))}
-                    </div>
-                    <div style={{ marginTop: 10 }}>
-                      <JsonBlock
-                        value={{
-                          product: diagnosis.product,
-                          version: diagnosis.version,
-                          db: diagnosis.database,
-                          event: diagnosis.events,
-                        }}
-                        maxHeight={180}
-                      />
-                    </div>
-                  </div>
-                </details>
-              </div>
-            ) : null}
-          </div>
-        </article>
-
-        <article className="card">
-          <div className="card-header">
-            <div>
-              <h3>{t("overview.recentLogs")}</h3>
-              <p>{t("settings.diagnosticDesc")}</p>
-            </div>
-            <Database size={18} className="muted" />
-          </div>
-          {logs.length === 0 ? (
             <EmptyState
               compact
-              icon={<Database size={20} />}
-              title={t("settings.noLogs")}
+              icon={<Server size={22} />}
+              title={t("overview.noHostsTitle")}
+              description={t("overview.noHostsBody")}
+              action={
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => navigate("hosts", "new-host")}
+                >
+                  <Plus size={14} />
+                  {t("overview.addFirstHost")}
+                </button>
+              }
             />
-          ) : (
-            <div className="compact-list">
-              {logs.map((entry, index) => (
-                <div key={`${entry.ts}-${index}`} className="compact-row">
-                  <span
-                    className={`log-level ${
-                      entry.level === "error"
-                        ? "error"
-                        : entry.level === "warn"
-                          ? "warn"
-                          : ""
-                    }`}
-                    style={{ width: 44 }}
-                  >
-                    {entry.level}
-                  </span>
-                  <div className="compact-row-main">
-                    <div className="compact-row-title mono" style={{ fontSize: 10.5 }}>
-                      {truncate(entry.message, 110)}
-                    </div>
-                    <div className="compact-row-sub">
-                      {entry.target} · {formatDateTime(entry.ts, locale)}
-                    </div>
+          </div>
+        ) : (
+          <div className="recent-host-list">
+            {recentHosts.map((host) => (
+              <div key={host.id} className="recent-host-row">
+                <span className="host-avatar">
+                  <Server size={16} />
+                </span>
+                <div className="recent-host-main">
+                  <div className="recent-host-name">{host.name}</div>
+                  <div className="recent-host-address mono">
+                    {host.username}@{host.hostname}:{host.port}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </article>
+                <span className="recent-host-time muted">
+                  {formatDateTime(host.updated_at, locale)}
+                </span>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  disabled={connectingId === host.id}
+                  onClick={() => void handleConnect(host)}
+                >
+                  {connectingId === host.id ? (
+                    <span className="spinner small" />
+                  ) : (
+                    <SquareTerminal size={14} />
+                  )}
+                  {connectingId === host.id
+                    ? t("overview.connectingHost")
+                    : t("overview.connectHost")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

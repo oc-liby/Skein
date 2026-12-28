@@ -1,11 +1,9 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity,
   AlertTriangle,
   ArrowLeftRight,
   FileUp,
   Globe2,
-  KeyRound,
   Languages,
   LayoutDashboard,
   Monitor,
@@ -19,18 +17,21 @@ import {
 } from "lucide-react";
 import { Toasts } from "./components/Toasts";
 import { useI18n, type MessageKey } from "./i18n";
-import { CredentialsPage } from "./pages/CredentialsPage";
 import { FilesPage } from "./pages/FilesPage";
 import { ForwardPage } from "./pages/ForwardPage";
 import { HostsPage } from "./pages/hosts/HostsPage";
 import { NetworkPage } from "./pages/NetworkPage";
-import { OperationsPage } from "./pages/OperationsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { SessionsPage } from "./pages/sessions/SessionsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAppStore, type ViewId } from "./state/store";
 import { useTheme } from "./state/theme";
 import { formatDateTime } from "./utils/format";
+import {
+  SYSTEM_VIEWS,
+  WORKSPACE_VIEWS,
+  type HostsSection,
+} from "./utils/navigation";
 
 interface ViewMeta {
   title: MessageKey;
@@ -49,16 +50,6 @@ const VIEW_META: Record<ViewId, ViewMeta> = {
     subtitle: "nav.hosts.subtitle",
     icon: Server,
   },
-  sessions: {
-    title: "nav.sessions",
-    subtitle: "nav.sessions.subtitle",
-    icon: SquareTerminal,
-  },
-  files: {
-    title: "nav.files",
-    subtitle: "nav.files.subtitle",
-    icon: FileUp,
-  },
   network: {
     title: "nav.network",
     subtitle: "nav.network.subtitle",
@@ -69,33 +60,12 @@ const VIEW_META: Record<ViewId, ViewMeta> = {
     subtitle: "nav.forward.subtitle",
     icon: ArrowLeftRight,
   },
-  operations: {
-    title: "nav.operations",
-    subtitle: "nav.operations.subtitle",
-    icon: Activity,
-  },
-  credentials: {
-    title: "nav.credentials",
-    subtitle: "nav.credentials.subtitle",
-    icon: KeyRound,
-  },
   settings: {
     title: "nav.settings",
     subtitle: "nav.settings.subtitle",
     icon: Settings,
   },
 };
-
-const WORKSPACE_VIEWS: ViewId[] = [
-  "overview",
-  "hosts",
-  "sessions",
-  "files",
-  "network",
-  "forward",
-  "operations",
-  "credentials",
-];
 
 export default function App() {
   const { t, language, locale, toggleLanguage } = useI18n();
@@ -109,10 +79,10 @@ export default function App() {
     versionInfo,
     hosts,
     sessions,
-    operations,
     forwards,
-    credentials,
     activeView,
+    hostsSection,
+    setHostsSection,
     navigate,
     refreshAll,
     refreshing,
@@ -122,10 +92,6 @@ export default function App() {
   } = useAppStore();
 
   const activeMeta = VIEW_META[activeView];
-  const runningOperations = operations.filter(
-    (operation) =>
-      operation.status === "running" || operation.status === "queued",
-  ).length;
   const openSessions = sessions.filter(
     (session) => session.status !== "closed" && session.status !== "failed",
   ).length;
@@ -149,17 +115,39 @@ export default function App() {
 
   const badgeFor = (view: ViewId): number | null => {
     if (view === "hosts") return hosts.length;
-    if (view === "sessions") return openSessions > 0 ? openSessions : null;
     if (view === "forward") {
       const activeForwards = forwards.filter(
         (forward) => forward.status === "active",
       ).length;
       return activeForwards > 0 ? activeForwards : null;
     }
-    if (view === "operations") return runningOperations > 0 ? runningOperations : null;
-    if (view === "credentials") return credentials.length;
     return null;
   };
+
+  const hostsSubnavItems: Array<{
+    id: HostsSection;
+    label: MessageKey;
+    icon: LucideIcon;
+    count?: number | null;
+  }> = [
+    {
+      id: "list",
+      label: "nav.hosts.tabHosts",
+      icon: Server,
+      count: hosts.length > 0 ? hosts.length : null,
+    },
+    {
+      id: "sessions",
+      label: "nav.hosts.tabSessions",
+      icon: SquareTerminal,
+      count: openSessions > 0 ? openSessions : null,
+    },
+    {
+      id: "files",
+      label: "nav.hosts.tabFiles",
+      icon: FileUp,
+    },
+  ];
 
   const renderNavItem = (view: ViewId) => {
     const meta = VIEW_META[view];
@@ -211,7 +199,7 @@ export default function App() {
             </div>
             <div className="nav-group">
               <div className="nav-section-label">{t("nav.section.system")}</div>
-              {renderNavItem("settings")}
+              {SYSTEM_VIEWS.map(renderNavItem)}
             </div>
           </nav>
 
@@ -347,24 +335,74 @@ export default function App() {
             </div>
           ) : null}
 
+          {activeView === "hosts" ? (
+            <div
+              className="view-subnav"
+              role="tablist"
+              aria-label={t("nav.hosts.tabsLabel")}
+            >
+              {hostsSubnavItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={hostsSection === item.id}
+                    className={`view-subtab${hostsSection === item.id ? " active" : ""}`}
+                    onClick={() => setHostsSection(item.id)}
+                  >
+                    <Icon size={14} />
+                    <span>{t(item.label)}</span>
+                    {item.count !== undefined && item.count !== null ? (
+                      <span className="tab-count">{item.count}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
           <main className="content">
             <div
               className={
-                activeView === "sessions" ? "page-layer" : "page-layer hidden"
+                activeView === "hosts" && hostsSection === "sessions"
+                  ? "page-layer"
+                  : "page-layer hidden"
               }
             >
-              <SessionsPage active={activeView === "sessions"} />
+              <SessionsPage
+                active={activeView === "hosts" && hostsSection === "sessions"}
+              />
             </div>
-            {activeView !== "sessions" ? (
+            {activeView === "overview" ? (
               <div className="page-layer">
-                {activeView === "overview" ? <OverviewPage /> : null}
-                {activeView === "hosts" ? <HostsPage /> : null}
-                {activeView === "files" ? <FilesPage /> : null}
-                {activeView === "network" ? <NetworkPage /> : null}
-                {activeView === "forward" ? <ForwardPage /> : null}
-                {activeView === "operations" ? <OperationsPage /> : null}
-                {activeView === "credentials" ? <CredentialsPage /> : null}
-                {activeView === "settings" ? <SettingsPage /> : null}
+                <OverviewPage />
+              </div>
+            ) : null}
+            {activeView === "hosts" && hostsSection === "list" ? (
+              <div className="page-layer">
+                <HostsPage />
+              </div>
+            ) : null}
+            {activeView === "hosts" && hostsSection === "files" ? (
+              <div className="page-layer">
+                <FilesPage />
+              </div>
+            ) : null}
+            {activeView === "network" ? (
+              <div className="page-layer">
+                <NetworkPage />
+              </div>
+            ) : null}
+            {activeView === "forward" ? (
+              <div className="page-layer">
+                <ForwardPage />
+              </div>
+            ) : null}
+            {activeView === "settings" ? (
+              <div className="page-layer">
+                <SettingsPage />
               </div>
             ) : null}
           </main>

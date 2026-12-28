@@ -366,7 +366,7 @@ export function HostEditor({
                 type="button"
                 className="btn sm ghost"
                 onClick={() => {
-                  navigate("credentials");
+                  navigate("settings", "credentials");
                   onClose();
                 }}
               >
