@@ -159,7 +159,7 @@ export function SettingsPage() {
       {showPageHead ? (
         <div className="page-head settings-page-head">
           <div>
-            <h2>
+            <h2 className={settingsSection === "settings" ? "sr-only" : undefined}>
               {settingsSection === "settings"
                 ? t("settings.title")
                 : settingsSection === "updates"
@@ -174,25 +174,25 @@ export function SettingsPage() {
                   : t("settings.diagnosticDesc")}
             </p>
           </div>
-          <div className="toolbar">
-            {settingsSection !== "settings" ? backToSettings : null}
-            {settingsSection !== "updates" ? (
-              <button
-                type="button"
-                className="btn secondary"
-                onClick={() => void refresh()}
-                disabled={loading || !bridgeStatus.daemon_connected}
-              >
-                <RefreshCw
-                  size={14}
-                  className={loading ? "spin-icon" : undefined}
-                />
-                {settingsSection === "settings"
-                  ? t("common.refresh")
-                  : t("settings.refreshDiagnostics")}
-              </button>
-            ) : null}
-          </div>
+          {settingsSection !== "settings" ? (
+            <div className="toolbar">
+              {backToSettings}
+              {settingsSection !== "updates" ? (
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => void refresh()}
+                  disabled={loading || !bridgeStatus.daemon_connected}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={loading ? "spin-icon" : undefined}
+                  />
+                  {t("settings.refreshDiagnostics")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -414,7 +414,7 @@ export function SettingsPage() {
                     </div>
                     <div className="kv-item">
                       <dt>{t("connection.endpoint")}</dt>
-                      <dd className="mono" style={{ fontSize: 10.5 }}>
+                      <dd className="mono" style={{ fontSize: 12 }}>
                         {daemonControl?.endpoint ?? bridgeStatus.endpoint}
                       </dd>
                     </div>
@@ -424,7 +424,7 @@ export function SettingsPage() {
                         style={{ gridColumn: "1 / -1" }}
                       >
                         <dt>{t("settings.desktopBinary")}</dt>
-                        <dd className="mono" style={{ fontSize: 10.5 }}>
+                        <dd className="mono" style={{ fontSize: 12 }}>
                           {daemonControl.binary_path}
                         </dd>
                       </div>
@@ -655,7 +655,7 @@ export function SettingsPage() {
                               <summary
                                 style={{
                                   cursor: "pointer",
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                 }}
                               >
                                 {t("settings.methods")} (
@@ -725,7 +725,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("settings.endpoint")}</dt>
-                            <dd className="mono" style={{ fontSize: 10.5 }}>
+                            <dd className="mono" style={{ fontSize: 12 }}>
                               {diagnosis.daemon.endpoint}
                             </dd>
                           </div>
@@ -781,7 +781,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.endpoint")}</dt>
-                            <dd className="mono" style={{ fontSize: 10.5 }}>
+                            <dd className="mono" style={{ fontSize: 12 }}>
                               {bridgeStatus.endpoint}
                             </dd>
                           </div>
@@ -790,7 +790,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.dataDir")}</dt>
-                            <dd className="mono" style={{ fontSize: 10.5 }}>
+                            <dd className="mono" style={{ fontSize: 12 }}>
                               {bridgeStatus.data_dir}
                             </dd>
                           </div>
@@ -802,7 +802,7 @@ export function SettingsPage() {
                               <dt>{t("connection.lastError")}</dt>
                               <dd
                                 className="text-danger mono"
-                                style={{ fontSize: 10.5 }}
+                                style={{ fontSize: 12 }}
                               >
                                 [{bridgeStatus.last_error.code}]{" "}
                                 {bridgeStatus.last_error.message}
@@ -871,7 +871,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("common.details")}</dt>
-                            <dd className="mono" style={{ fontSize: 10.5 }}>
+                            <dd className="mono" style={{ fontSize: 12 }}>
                               ops {diagnosis.database.operations_total} · events{" "}
                               {diagnosis.database.events_total} · audit{" "}
                               {diagnosis.database.audit_total} · idem{" "}
@@ -883,7 +883,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.dataDir")}</dt>
-                            <dd className="mono" style={{ fontSize: 10.5 }}>
+                            <dd className="mono" style={{ fontSize: 12 }}>
                               {diagnosis.database.path}
                             </dd>
                           </div>
@@ -966,7 +966,7 @@ export function SettingsPage() {
                       style={{
                         cursor: "pointer",
                         fontSize: 12,
-                        fontWeight: 650,
+                        fontWeight: 500,
                       }}
                     >
                       {t("common.details")} · JSON

@@ -171,7 +171,7 @@ export function HostDetail({
             )}
           </div>
           {!testOperation ? (
-            <div className="muted" style={{ fontSize: 11 }}>
+            <div className="muted" style={{ fontSize: 12 }}>
               {t("hosts.loadingTest")}
             </div>
           ) : null}
@@ -181,7 +181,7 @@ export function HostDetail({
                 value={testOperation.progress ?? 0.2}
                 animated
               />
-              <span className="muted" style={{ fontSize: 10 }}>
+              <span className="muted" style={{ fontSize: 12 }}>
                 {testOperation.message ?? t("hosts.testing")}
               </span>
             </div>
@@ -320,9 +320,9 @@ export function HostDetail({
             {jumps.map((hop, index) => (
               <div key={hop.id} className="jump-hop">
                 <span className="jump-index">{index + 1}</span>
-                <span style={{ fontWeight: 600 }}>{hop.name}</span>
+                <span style={{ fontWeight: 500 }}>{hop.name}</span>
                 {hop.address ? (
-                  <span className="muted mono" style={{ fontSize: 10 }}>
+                  <span className="muted mono" style={{ fontSize: 12 }}>
                     {hop.address}
                   </span>
                 ) : null}
@@ -384,7 +384,7 @@ export function HostDetail({
                   {algorithmEntries.map(([key, values]) => (
                     <div key={key} className="full">
                       <div className="detail-label mono">{key}</div>
-                      <div className="detail-value mono" style={{ fontSize: 10 }}>
+                      <div className="detail-value mono" style={{ fontSize: 12 }}>
                         {values.join(", ")}
                       </div>
                     </div>

@@ -493,8 +493,8 @@ export function CredentialsPage() {
                       <div key={reference.key} className="reference-row">
                         <KeyRound size={13} />
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600 }}>{reference.title}</div>
-                          <div className="muted" style={{ fontSize: 10.5 }}>
+                          <div style={{ fontWeight: 500 }}>{reference.title}</div>
+                          <div className="muted" style={{ fontSize: 12 }}>
                             {reference.detail}
                           </div>
                         </div>
@@ -503,7 +503,7 @@ export function CredentialsPage() {
                     ))}
                   </div>
                 )}
-                <div className="muted" style={{ marginTop: 10, fontSize: 10.5 }}>
+                <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
                   {t("credentials.verifyNote")}
                 </div>
               </div>
@@ -782,7 +782,7 @@ function CredentialImportDialog({
               />
             </label>
             {fileLoaded ? (
-              <span className="row muted" style={{ fontSize: 11 }}>
+              <span className="row muted" style={{ fontSize: 12 }}>
                 <FileKey2 size={13} />
                 {t("credentials.loadedFile")}
               </span>
@@ -861,7 +861,7 @@ function CredentialLabelDialog({
             autoFocus
           />
         </Field>
-        <div className="muted mono" style={{ fontSize: 10.5 }}>
+        <div className="muted mono" style={{ fontSize: 12 }}>
           {credential.id}
         </div>
       </div>
@@ -964,7 +964,7 @@ function CredentialExportDialog({
             autoComplete="new-password"
           />
         </Field>
-        <div className="muted" style={{ fontSize: 11 }}>
+        <div className="muted" style={{ fontSize: 12 }}>
           {t("credentials.exportCount", { count: selectedOnly && selectedId ? 1 : credentials.length })}
         </div>
       </div>
@@ -1129,7 +1129,7 @@ function CredentialBundleImportDialog({
           />
           {t("credentials.preserveRefs")}
         </label>
-        <div className="muted" style={{ fontSize: 11 }}>
+        <div className="muted" style={{ fontSize: 12 }}>
           {t("credentials.preserveRefsHint")}
         </div>
         {preview ? (

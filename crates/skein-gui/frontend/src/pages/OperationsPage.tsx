@@ -406,10 +406,10 @@ export function OperationsPage() {
                           )}
                         </StatusBadge>
                       </td>
-                      <td className="mono" style={{ fontSize: 11 }}>
+                      <td className="mono" style={{ fontSize: 12 }}>
                         {operation.kind}
                       </td>
-                      <td className="mono" style={{ fontSize: 10.5 }}>
+                      <td className="mono" style={{ fontSize: 12 }}>
                         {shortId(operation.id, 10)}
                       </td>
                       <td style={{ minWidth: 110 }}>
@@ -421,7 +421,7 @@ export function OperationsPage() {
                                 animated={isActive(operation.status)}
                               />
                             </div>
-                            <span className="mono" style={{ fontSize: 10 }}>
+                            <span className="mono" style={{ fontSize: 12 }}>
                               {Math.round((operation.progress ?? 0) * 100)}%
                             </span>
                           </div>
@@ -434,7 +434,7 @@ export function OperationsPage() {
                           {operation.message ?? "—"}
                         </span>
                       </td>
-                      <td style={{ whiteSpace: "nowrap", fontSize: 10.5 }}>
+                      <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
                         {formatDateTime(operation.created_at, locale)}
                       </td>
                       <td onClick={(event) => event.stopPropagation()}>
@@ -519,8 +519,8 @@ export function OperationsPage() {
                   borderBottom: "1px solid var(--border)",
                   background: "var(--surface-2)",
                   color: "var(--text-muted)",
-                  fontSize: 10.5,
-                  fontWeight: 700,
+                  fontSize: 12,
+                  fontWeight: 500,
                 }}
               >
                 <span>{t("events.seq")}</span>
@@ -544,14 +544,14 @@ export function OperationsPage() {
                   }}
                 >
                   <span className="mono muted">#{event.seq}</span>
-                  <span className="muted" style={{ fontSize: 10.5 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>
                     {formatDateTime(event.ts, locale)}
                   </span>
                   <span className="event-topic">{event.topic}</span>
-                  <span className="mono truncate" style={{ fontSize: 10.5 }}>
+                  <span className="mono truncate" style={{ fontSize: 12 }}>
                     {event.resource_id ? shortId(event.resource_id, 8) : "—"}
                   </span>
-                  <span className="muted truncate event-payload-cell" style={{ fontSize: 10.5 }}>
+                  <span className="muted truncate event-payload-cell" style={{ fontSize: 12 }}>
                     {describePayload(event.payload, 96)}
                   </span>
                 </div>
@@ -690,19 +690,19 @@ export function OperationsPage() {
                         className="clickable"
                         onClick={() => setSelectedAudit(record)}
                       >
-                        <td style={{ whiteSpace: "nowrap", fontSize: 10.5 }}>
+                        <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
                           {formatDateTime(record.ts, locale)}
                         </td>
-                        <td className="mono" style={{ fontSize: 10.5 }}>
+                        <td className="mono" style={{ fontSize: 12 }}>
                           {record.actor}
                         </td>
-                        <td className="mono" style={{ fontSize: 10.5 }}>
+                        <td className="mono" style={{ fontSize: 12 }}>
                           {record.method}
                         </td>
                         <td>
                           <div>{record.resource_type ?? "—"}</div>
                           {record.resource_id ? (
-                            <div className="muted mono" style={{ fontSize: 9.5 }}>
+                            <div className="muted mono" style={{ fontSize: 12 }}>
                               {shortId(record.resource_id, 8)}
                             </div>
                           ) : null}
@@ -724,7 +724,7 @@ export function OperationsPage() {
                             )}
                           </StatusBadge>
                         </td>
-                        <td className="mono text-danger" style={{ fontSize: 10.5 }}>
+                        <td className="mono text-danger" style={{ fontSize: 12 }}>
                           {record.error_code ?? "—"}
                         </td>
                       </tr>
@@ -830,7 +830,7 @@ export function OperationsPage() {
               <div className="kv-item">
                 <dt>{t("operations.id")}</dt>
                 <dd className="row">
-                  <span className="mono" style={{ fontSize: 10.5 }}>
+                  <span className="mono" style={{ fontSize: 12 }}>
                     {selectedOperation.id}
                   </span>
                   <CopyButton text={selectedOperation.id} />
@@ -842,7 +842,7 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("operations.resourceId")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedOperation.resource_id ?? "—"}
                 </dd>
               </div>
@@ -933,19 +933,19 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("events.resource")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedEvent.resource_id ?? "—"}
                 </dd>
               </div>
               <div className="kv-item">
                 <dt>{t("audit.requestId")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedEvent.request_id ?? "—"}
                 </dd>
               </div>
               <div className="kv-item">
                 <dt>{t("common.id")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedEvent.id}
                 </dd>
               </div>
@@ -1010,7 +1010,7 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("audit.requestId")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedAudit.request_id ?? "—"}
                 </dd>
               </div>
@@ -1024,7 +1024,7 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("audit.resourceId")}</dt>
-                <dd className="mono" style={{ fontSize: 10.5 }}>
+                <dd className="mono" style={{ fontSize: 12 }}>
                   {selectedAudit.resource_id ?? "—"}
                 </dd>
               </div>

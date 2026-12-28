@@ -358,7 +358,7 @@ export function UpdatesPanel() {
             </div>
             <div className="kv-item">
               <dt>{t("updates.publicKeyFingerprint")}</dt>
-              <dd className="mono" style={{ fontSize: 10.5 }}>
+              <dd className="mono" style={{ fontSize: 12 }}>
                 {checkResult?.public_key_fingerprint ?? "—"}
               </dd>
             </div>
@@ -370,7 +370,7 @@ export function UpdatesPanel() {
             <dl className="detail-grid">
               <div>
                 <div className="detail-label">{t("updates.asset")}</div>
-                <div className="detail-value mono" style={{ fontSize: 11 }}>
+                <div className="detail-value mono" style={{ fontSize: 12 }}>
                   {asset.name}
                 </div>
               </div>
@@ -391,7 +391,7 @@ export function UpdatesPanel() {
                 <div className="detail-label">{t("updates.assetSource")}</div>
                 <div
                   className="detail-value mono"
-                  style={{ fontSize: 10.5, wordBreak: "break-all" }}
+                  style={{ fontSize: 12, wordBreak: "break-all" }}
                 >
                   {asset.source}
                 </div>
@@ -400,7 +400,7 @@ export function UpdatesPanel() {
                 <div className="detail-label">SHA-256</div>
                 <div
                   className="detail-value mono"
-                  style={{ fontSize: 10.5, wordBreak: "break-all" }}
+                  style={{ fontSize: 12, wordBreak: "break-all" }}
                 >
                   {asset.sha256}
                 </div>
@@ -412,7 +412,7 @@ export function UpdatesPanel() {
                   </div>
                   <div
                     className="detail-value mono"
-                    style={{ fontSize: 10.5, wordBreak: "break-all" }}
+                    style={{ fontSize: 12, wordBreak: "break-all" }}
                   >
                     {downloadResult.artifact_path}
                   </div>
@@ -421,13 +421,13 @@ export function UpdatesPanel() {
             </dl>
           ) : null}
           {checkResult?.notes_url ? (
-            <div className="muted" style={{ fontSize: 11, wordBreak: "break-all" }}>
+            <div className="muted" style={{ fontSize: 12, wordBreak: "break-all" }}>
               {t("updates.notesUrl")}:{" "}
               <span className="mono">{checkResult.notes_url}</span>
             </div>
           ) : null}
           {checkResult ? (
-            <div className="muted" style={{ fontSize: 10.5 }}>
+            <div className="muted" style={{ fontSize: 12 }}>
               {t("updates.checkedAt")}:{" "}
               {formatDateTime(checkResult.checked_at, locale)}
             </div>

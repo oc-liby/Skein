@@ -1313,7 +1313,7 @@ export function HostWizard({
                         value={activeTestOperation.progress ?? 0.2}
                         animated
                       />
-                      <span className="muted" style={{ fontSize: 10 }}>
+                      <span className="muted" style={{ fontSize: 12 }}>
                         {activeTestOperation.message ??
                           t("hostWizard.testing")}
                       </span>

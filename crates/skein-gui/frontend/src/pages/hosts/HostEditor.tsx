@@ -428,7 +428,7 @@ export function HostEditor({
           >
             <div className="jump-builder">
               {form.jumpHostIds.length === 0 ? (
-                <div className="muted" style={{ fontSize: 11.5 }}>
+                <div className="muted" style={{ fontSize: 12 }}>
                   {t("hosts.direct")}
                 </div>
               ) : (
@@ -440,7 +440,7 @@ export function HostEditor({
                       <div className="jump-name">
                         <div>{hop?.name ?? shortId(id)}</div>
                         {hop ? (
-                          <div className="muted mono" style={{ fontSize: 10 }}>
+                          <div className="muted mono" style={{ fontSize: 12 }}>
                             {hop.username}@{hop.hostname}:{hop.port}
                           </div>
                         ) : null}

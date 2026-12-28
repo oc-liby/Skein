@@ -184,7 +184,7 @@ export default function App() {
         <aside className="sidebar">
           <div className="sidebar-brand">
             <div className="brand-mark" aria-hidden="true">
-              V
+              S
             </div>
             <div className="brand-copy">
               <strong>Skein</strong>
@@ -238,7 +238,6 @@ export default function App() {
         <div className="workspace">
           <header className="topbar">
             <div className="topbar-title">
-              <p className="eyebrow">{t("app.localFirst")}</p>
               <h1>{t(activeMeta.title)}</h1>
               <p className="topbar-subtitle">{t(activeMeta.subtitle)}</p>
             </div>

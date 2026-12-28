@@ -135,7 +135,6 @@ export function ForwardPage() {
     showToast,
     navigate,
   } = useAppStore();
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("services");
@@ -165,16 +164,13 @@ export function ForwardPage() {
   const quickCardRef = useRef<HTMLElement>(null);
   const targetSelectRef = useRef<HTMLSelectElement>(null);
 
-  const refresh = async (manual = false) => {
+  const refresh = async () => {
     if (!bridgeStatus.daemon_connected) return;
-    if (manual) setLoading(true);
     setError(null);
     try {
       await Promise.all([refreshNetwork(), refreshServices(), refreshForwards()]);
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      if (manual) setLoading(false);
     }
   };
 
@@ -516,18 +512,6 @@ export function ForwardPage() {
         <div className="toolbar">
           <button
             type="button"
-            className="btn secondary"
-            onClick={() => void refresh(true)}
-            disabled={loading || !bridgeStatus.daemon_connected}
-          >
-            <RefreshCw
-              size={14}
-              className={loading ? "spin-icon" : undefined}
-            />
-            {t("common.refresh")}
-          </button>
-          <button
-            type="button"
             className="btn primary"
             onClick={focusQuickCreate}
             disabled={!bridgeStatus.daemon_connected}
@@ -539,7 +523,7 @@ export function ForwardPage() {
       </div>
 
       {error ? (
-        <InlineError message={error} onRetry={() => void refresh(true)} />
+        <InlineError message={error} onRetry={() => void refresh()} />
       ) : null}
       {!networkReady ? (
         <div className="inline-info forward-network-hint">
@@ -1530,7 +1514,7 @@ export function ForwardPage() {
                                     className="mono"
                                     style={{
                                       color: "var(--danger)",
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       overflowWrap: "anywhere",
                                     }}
                                   >

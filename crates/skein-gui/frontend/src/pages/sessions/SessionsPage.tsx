@@ -358,7 +358,7 @@ export function SessionsPage({ active }: { active: boolean }) {
           message={
             <div>
               <div>{t("sessions.closeBody")}</div>
-              <div className="mono muted" style={{ marginTop: 8, fontSize: 10.5 }}>
+              <div className="mono muted" style={{ marginTop: 8, fontSize: 12 }}>
                 {closeTarget.id} · {sessionTargetLabel(closeTarget)}
               </div>
             </div>

@@ -66,14 +66,13 @@ export function OverviewPage() {
     <div className="page overview-page">
       <section className="overview-hero">
         <div>
-          <p className="eyebrow">{t("overview.eyebrow")}</p>
           <h2>{t("overview.heroTitle")}</h2>
           <p>{t("overview.heroBody")}</p>
         </div>
         <StatusBadge
-          tone={daemonOnline ? "teal" : "danger"}
+          tone={daemonOnline ? "success" : "danger"}
           dot
-          pulse={daemonOnline || bridgeStatus.state === "reconnecting"}
+          pulse={!daemonOnline && bridgeStatus.state === "reconnecting"}
         >
           {daemonOnline ? t("connection.online") : t("connection.offline")}
         </StatusBadge>
@@ -107,7 +106,7 @@ export function OverviewPage() {
           </div>
           <button
             type="button"
-            className="btn primary"
+            className="btn secondary"
             onClick={() => navigate("network")}
           >
             {t("overview.taskNetworkAction")}
@@ -124,7 +123,7 @@ export function OverviewPage() {
           </div>
           <button
             type="button"
-            className="btn primary"
+            className="btn secondary"
             onClick={() => navigate("forward")}
           >
             {t("overview.taskForwardAction")}
@@ -256,7 +255,7 @@ export function OverviewPage() {
                 </span>
                 <button
                   type="button"
-                  className="btn primary sm"
+                  className="btn secondary sm"
                   disabled={connectingId === host.id}
                   onClick={() => void handleConnect(host)}
                 >

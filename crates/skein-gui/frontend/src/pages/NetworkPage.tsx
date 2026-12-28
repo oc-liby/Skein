@@ -621,19 +621,8 @@ export function NetworkPage() {
     <div className="page">
       <div className="page-head">
         <div>
-          <h2>{t("network.title")}</h2>
+          <h2 className="sr-only">{t("network.title")}</h2>
           <p>{t("network.desc")}</p>
-        </div>
-        <div className="toolbar">
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => void refresh(true)}
-            disabled={loading || !bridgeStatus.daemon_connected}
-          >
-            <RefreshCw size={14} className={loading ? "spin-icon" : undefined} />
-            {t("common.refresh")}
-          </button>
         </div>
       </div>
 
@@ -2014,7 +2003,7 @@ export function NetworkPage() {
                                   className="mono"
                                   style={{
                                     color: "var(--danger)",
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     overflowWrap: "anywhere",
                                   }}
                                 >

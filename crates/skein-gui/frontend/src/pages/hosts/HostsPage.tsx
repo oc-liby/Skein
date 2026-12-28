@@ -317,7 +317,7 @@ export function HostsPage() {
     <div className="page hosts-page">
       <div className="page-head">
         <div>
-          <h2>{t("hosts.listTitle")}</h2>
+          <h2 className="sr-only">{t("hosts.listTitle")}</h2>
           <p>{t("hosts.listDesc")}</p>
         </div>
         <div className="toolbar">
@@ -737,7 +737,7 @@ export function HostsPage() {
                     </StatusBadge>
                     <button
                       type="button"
-                      className="btn primary host-card-connect"
+                      className="btn secondary host-card-connect"
                       disabled={openingHostId === host.id}
                       onClick={() => void handleOpenTerminal(host)}
                     >

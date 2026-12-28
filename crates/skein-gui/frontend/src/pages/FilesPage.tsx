@@ -666,11 +666,11 @@ export function FilesPage() {
                 {t("files.browserDownloadSelected")}
               </button>
               {selectedEntry ? (
-                <span className="muted mono" style={{ fontSize: 11 }}>
+                <span className="muted mono" style={{ fontSize: 12 }}>
                   {t("files.browserSelected", { path: selectedEntry.path })}
                 </span>
               ) : (
-                <span className="muted" style={{ fontSize: 11 }}>
+                <span className="muted" style={{ fontSize: 12 }}>
                   {t("files.browserSelectFileHint")}
                 </span>
               )}
@@ -804,7 +804,7 @@ export function FilesPage() {
                   </div>
                 )}
                 {directoryLoading ? (
-                  <div className="muted row" style={{ fontSize: 11 }}>
+                  <div className="muted row" style={{ fontSize: 12 }}>
                     <span className="spinner small" />
                     {t("files.browserLoading")}
                   </div>
@@ -901,7 +901,7 @@ export function FilesPage() {
               </div>
 
               <details>
-                <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 650 }}>
+                <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 500 }}>
                   {t("files.advanced")}
                 </summary>
                 <div className="form-grid" style={{ marginTop: 10 }}>
@@ -1089,7 +1089,7 @@ export function FilesPage() {
                           ? t("direction.put")
                           : t("direction.get")}
                       </StatusBadge>
-                      <span className="mono" style={{ fontSize: 10.5 }}>
+                      <span className="mono" style={{ fontSize: 12 }}>
                         {shortId(selectedOperation.id, 10)}
                       </span>
                     </div>
@@ -1109,11 +1109,11 @@ export function FilesPage() {
                         }
                         animated={activeStatus(selectedOperation.status)}
                       />
-                      <span className="mono" style={{ fontSize: 10.5 }}>
+                      <span className="mono" style={{ fontSize: 12 }}>
                         {Math.round(parsedProgress * 100)}%
                       </span>
                     </div>
-                    <div className="muted" style={{ fontSize: 10.5 }}>
+                    <div className="muted" style={{ fontSize: 12 }}>
                       {selectedProgress
                         ? `${formatBytes(selectedProgress.transferred_bytes)} / ${formatBytes(selectedProgress.total_bytes)}`
                         : (selectedOperation.message ??
@@ -1225,7 +1225,7 @@ export function FilesPage() {
                           : t("direction.get")}
                       </StatusBadge>
                       <div className="compact-row-main">
-                        <div className="compact-row-title mono" style={{ fontSize: 10.5 }}>
+                        <div className="compact-row-title mono" style={{ fontSize: 12 }}>
                           {opResult?.remote_path ?? operation.resource_id ?? operation.id}
                         </div>
                         <div className="compact-row-sub">
@@ -1235,7 +1235,7 @@ export function FilesPage() {
                           · {formatDateTime(operation.created_at, locale)}
                         </div>
                       </div>
-                      <span className="muted" style={{ fontSize: 10 }}>
+                      <span className="muted" style={{ fontSize: 12 }}>
                         {activeStatus(operation.status)
                           ? `${Math.round((operation.progress ?? 0) * 100)}%`
                           : ""}
