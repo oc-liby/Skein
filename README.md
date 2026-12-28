@@ -42,7 +42,7 @@ Skein 是一个本地原生的跨平台 SSH 连接管理器与终端工作台，
 - 桌面生命周期（M6）：GUI 检测 daemon/系统服务/可执行文件，离线时提供“启动守护进程”并自动重连；开机自启开关（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）默认以 `--minimized` 进入托盘；提供 systemd user/system、launchd、WinSW 模板与 `install-daemon.sh`/`.ps1`；Windows 下 GUI 调用 `reg.exe`/`sc.exe` 探测与自启时使用 `CREATE_NO_WINDOW`，不弹出控制台窗口
 - 前端测试：Vitest + Testing Library 共 **22 个文件 / 78 项**，覆盖格式化、主机表单/PATCH/校验、`user@host:port` 解析、三步向导步骤校验与保存、导航映射与旧 `skein.view` 兼容、主机状态推导、开始页/主机页空状态、终端 read 补偿、设置解析、事件归并、输出总线、UI/状态色、i18n、桌面控制 API 错误模型、本机会话目标、SFTP 目录导航、目标侧代理规格解析、浅色终端调色板与主题 token 对比度；Rust 可运行测试在 Windows 全 workspace 运行全绿（当前 207 项，`cfg(target_os = "linux")` 的 sshd/TUN/netns 集成测试按平台为空），并在 WSL Kali（root）补充跑通真实 OpenSSH `sftp.list` 与真实 TUN/netns M4 loopback 代理集成测试
 - 无头 GUI 冒烟（Linux Xvfb + D-Bus）：真实启动 daemon 与 GUI，验证 IPC 连接、CLI 写入后 GUI 实时同步、主机 CRUD 与连通性测试、凭据单向写入且数据库/保险库无明文、真实 `sshd` 终端交互与 resize、SFTP 512 KiB 上传及 SHA-256 校验、事件/审计展示、主题与语言切换、单实例与窗口状态保持
-- **M3 节点身份与准入**：Ed25519 节点密钥、CSR + PoP、Node CA 与 Admin CA 分离、证书签发/续期/吊销；一次性短期注册令牌（SHA-256 哈希存储、原子消费、恒定时间比较、统一错误）；自建服务器由 `skein-server init` 生成 CA/证书/票据密钥
+- **M3 节点身份与准入**：Ed25519 节点密钥、CSR + PoP、Node CA 与 Admin CA 分离、证书签发/续期/吊销；一次性短期注册令牌（SHA-256 哈希存储、原子消费、恒定时间比较、统一错误）；自建服务器由 `skein-server init` 生成 CA/证书/票据密钥，零参数起服可使用 `skein-server quickstart`
 - **M3 协调服务器**：`skein-server` 的 `signaling_only` / `signaling_and_relay` 角色；QUIC 优先 + TLS/TCP 回退；注册后强制 mTLS；地址交换、`cone|unknown` 启发式 NAT 标注、能力/版本 `[1,1]` 协商、短期 Ed25519 中继票据、离线检测、吊销通知、独立 Admin CA 管理面
 - **M3 中继与端到端加密**：节点主动出站连接中继，验签/配对后透明字节转发；节点间内层 TLS 1.3 mTLS（中继不可见明文，集成测试抓取密文断言）；每节点带宽/并发/时长/字节配额、连接限流、allow/deny、认证失败封禁；Prometheus `/metrics`、`/livez`、`/readyz` 与优雅排水
 - **M3 节点运行时与路径状态**：候选地址收集与交换、同端口 UDP mux 打洞 + QUIC 直连、直连失败自动回退中继、中继→直连滞回升级、地址变化重协商、信令重连与证书续期；RTT/抖动/丢包/吞吐、直连地址、NAT、中继会话/配额、MTU/metric 状态
@@ -186,7 +186,17 @@ GUI 不直接访问 SQLite，所有读写都通过本地 IPC 转交给 daemon；
 ./target/debug/skein-server --json check --config /tmp/server.json
 ```
 
-自部署协调/中继服务器并接入本地节点（客户端不内置任何官方服务器）：
+小白快速起服（零参数自动选数据目录、生成 CA/证书/票据密钥/配置并前台启动；重复运行幂等，只有 `--force` 才重建）：
+
+```bash
+./target/debug/skein-server quickstart
+# 或后台运行（日志写入 <data-dir>/skein-server.log，Windows 不闪窗）
+./target/debug/skein-server --json quickstart --background
+```
+
+默认采用 `signaling_and_relay` 单实例一体配置（协调 `0.0.0.0:7443`、中继 `0.0.0.0:7444`，管理/健康/指标仅 `127.0.0.1`），TLS SAN 自动包含主机名、`localhost`、局域网 IPv4 与 `skein.local`/`vela.local`。默认目录与进阶覆盖项见 [docs/deployment.md](docs/deployment.md) 的「快速开始（零参数）」。该流程已通过本机自动化测试与前台/后台启动冒烟，**尚未在真实 VPS 上实机验证**。
+
+自部署协调/中继服务器并接入本地节点（客户端不内置任何官方服务器；下面为显式配置/进阶流程）：
 
 ```bash
 # 1) 生成 Node CA、Admin CA、服务器/管理证书、中继票据密钥与配置；

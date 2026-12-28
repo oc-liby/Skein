@@ -2,6 +2,46 @@
 
 本文档描述 Skein 自托管协调服务器（Coordination / Signaling）与中继服务器（Relay）的生产化部署、多实例/多区域、热加载、证书轮换、灰度升级、排水、备份恢复与可观测性。客户端不内置任何官方服务器地址；所有地址均由用户显式填写。
 
+## 快速开始（零参数）
+
+只有一台机器、想先把服务器跑起来时，直接执行：
+
+```bash
+skein-server quickstart
+```
+
+`install` 是等价别名（`skein-server install`）。不传任何参数时，程序会：
+
+1. 按平台自动选择数据目录（系统目录不可写时回退到用户目录）：
+   - Linux：`/var/lib/skein-server`，无写权限时 `~/.local/share/skein-server`；
+   - Windows：`%ProgramData%\SkeinServer`，无写权限时 `%LOCALAPPDATA%\Skein\SkeinServer`；
+   - macOS：`~/Library/Application Support/SkeinServer`。
+2. 首次运行自动生成 Node CA、Admin CA、服务器/管理证书、中继票据密钥、`<data-dir>/server.json` 与 SQLite 数据库，并采用单实例最优默认值：
+   - `role = signaling_and_relay`（协调 + 中继一体）；
+   - 对外监听 `0.0.0.0:7443`（协调）与 `0.0.0.0:7444`（中继）；
+   - 管理/健康/指标仅监听回环：`127.0.0.1:7445`、`127.0.0.1:8080`、`127.0.0.1:9100`；
+   - TLS SAN 自动包含本机主机名、`localhost`、检测到的局域网 IPv4 以及 `skein.local` / `vela.local`；
+   - 广告地址使用检测到的可达局域网 IPv4（优先物理网卡的私网地址，WSL/Hyper-V/Docker 等虚拟网卡降级；`quic://<ip>:7443` 与 `quic://<ip>:7444`），无可用 IPv4 时回退 `quic://127.0.0.1:...`。
+3. 初始化完成后在前台运行，并打印协调/中继地址、数据目录、配置路径、服务证书 SHA-256 指纹与下一步命令；按 `Ctrl+C` 优雅停止。
+
+常用可选开关（不传即使用上述默认值）：
+
+```bash
+skein-server quickstart --background                  # 后台运行；日志写入 <data-dir>/skein-server.log（Windows 不闪窗）
+skein-server --json quickstart --background           # 机器可读 JSON 摘要（初始化信息、PID、日志、下一步）
+skein-server quickstart --init-only                   # 只初始化/复用配置，不启动
+skein-server quickstart --data-dir ./skein-data       # 覆盖数据目录
+skein-server quickstart --public-host vpn.example.com --port 9443 --relay-port 9444
+skein-server quickstart --listen 0.0.0.0:9443 --relay-listen 0.0.0.0:9444
+skein-server quickstart --admin-listen 127.0.0.1:7445 --health-listen 127.0.0.1:8080 --metrics-listen 127.0.0.1:9100
+skein-server quickstart --force                       # 仅此开关会重建配置/密钥；旧节点需重新注册
+```
+
+- **幂等**：已有有效 `server.json`、证书/密钥与数据库时，再次运行不会重建，会保留密钥、已注册节点与令牌并直接启动；如果目录里只有不完整或损坏的旧数据，会报 `conflict` 并提示使用 `--force`，不会静默覆盖。`--force` 会生成新的 CA/票据密钥，现有节点将失效。
+- `--listen` 优先于 `--port`，`--relay-listen` 优先于 `--relay-port`；`--public-host` 同时用于广告地址和 TLS SAN。其余覆盖项（`--region`、`--network-id`、`--network-name`、`--cidr`、`--mtu`、`--metric`、`--server-name`、`--config-out`）与 `init` 语义一致。
+- 默认对外监听 `0.0.0.0:7443/7444`，请在系统防火墙或云安全组放行对应 UDP（QUIC）与 TCP（TLS 回退）端口；管理、健康、指标端口默认仅本机回环可访问。
+- **验证范围**：零参数解析、默认目录/配置/双 SAN/广告 URL、幂等与 `--force` 已由单元测试、Windows 本机 CLI 集成测试及前台/后台启动冒烟覆盖；**尚未在真实 Linux/macOS VPS、公网云主机或真实 NAT/防火墙环境中实机验证**。首次上线前请在目标环境检查局域网 IP 检测、端口放行与远程节点接入。进阶多实例、systemd/容器与外部弱状态部署见下文。
+
 ## 1. 角色与部署拓扑
 
 | 角色 | `role` | 职责 | 对外端口 |
