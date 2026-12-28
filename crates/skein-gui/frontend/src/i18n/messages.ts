@@ -1120,7 +1120,7 @@ export const zh = {
   "network.wizard.agentBinaryOverride": "Agent 二进制路径覆盖（可选）",
   "network.wizard.agentBinaryOverrideHint": "留空使用随包 skein-agent / skein-agent.exe。",
   "network.wizard.singleBinaryNote":
-    "Agent 是单个原生二进制（Windows 为 skein-agent.exe，Linux/macOS 为 skein-agent），无需 ZIP、配置文件或安装脚本；--background 后台运行不弹控制台窗口。",
+    "Agent 是单个原生二进制（Windows 为 skein-agent.exe，已内嵌 Wintun，首次启用 TUN 自动释放到数据目录；Linux/macOS 为 skein-agent），无需 ZIP、配置文件、安装脚本或同目录 DLL；--background 后台运行不弹控制台窗口。",
   "network.wizard.generateAgent": "生成 Agent 单文件",
   "network.wizard.generatingAgent": "正在生成…",
   "network.wizard.exportReady": "单文件 Agent 已生成",
@@ -1137,8 +1137,15 @@ export const zh = {
   "network.wizard.sshDeploy": "部署单文件 Agent",
   "network.wizard.deploying": "部署中…",
   "network.wizard.sshDeployNote":
-    "只上传单个二进制并通过 stdin 传递注册令牌，不落地配置或脚本；仅支持 Linux/macOS SSH 目标，需要 TUN 时优先选择系统级后台（sudo）；Windows 目标请复制单文件后运行启动命令。",
+    "只上传单个二进制并通过 stdin 传递注册令牌，不落地配置或脚本；单文件 SSH 部署当前仅支持 Linux 主机导出的 Linux Agent 部署到 Linux 目标（平台不一致会在连接前明确失败，目标架构也需匹配），需要 TUN 时优先选择系统级后台（sudo）。Windows/macOS Agent 请复制单文件到目标机运行启动命令。",
   "network.wizard.deploySuccess": "单文件 Agent 已部署并在后台启动",
+  "network.wizard.deployUploadedOnly": "单文件 Agent 已上传（尚未启动）",
+  "network.wizard.deployUploadedOnlyMessage":
+    "文件已上传到 {path}；已保留启动命令与注册令牌，请在目标机手动启动 Agent。",
+  "network.wizard.sshPlatformMismatch":
+    "当前导出的 Agent 是 {platform} 平台；SSH 单文件一键部署目前仅支持 Linux → Linux（平台、架构均需一致）。请把该单文件复制到目标机运行，或在目标平台上导出/部署。",
+  "network.wizard.filesOnlyHint":
+    "仅上传单文件，不自动启动 Agent；令牌与启动命令会保留，便于在目标机手动启动。",
   "network.wizard.deployModeBackground": "后台进程（推荐）",
   "network.wizard.deployModeSystem": "系统级后台（sudo）",
   "network.wizard.deployModeFilesOnly": "仅上传单文件",
@@ -2538,7 +2545,7 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.agentBinaryOverride": "Agent binary path override (optional)",
   "network.wizard.agentBinaryOverrideHint": "Leave empty to use the bundled skein-agent / skein-agent.exe.",
   "network.wizard.singleBinaryNote":
-    "The Agent is one native binary (skein-agent.exe on Windows, skein-agent on Linux/macOS); no ZIP, config file or install script is required, and --background opens no console window.",
+    "The Agent is one native binary (skein-agent.exe on Windows embeds Wintun and extracts it to the data directory on first TUN use; skein-agent on Linux/macOS); no ZIP, config file, install script or sibling DLL is required, and --background opens no console window.",
   "network.wizard.generateAgent": "Export single-file Agent",
   "network.wizard.generatingAgent": "Exporting…",
   "network.wizard.exportReady": "Single-file Agent exported",
@@ -2555,8 +2562,15 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.sshDeploy": "Deploy single-file Agent",
   "network.wizard.deploying": "Deploying…",
   "network.wizard.sshDeployNote":
-    "Uploads only the single binary and passes the token on stdin; no config or script is left on the host. Supports Linux/macOS SSH targets; choose system background (sudo) when TUN is required. For Windows, copy the single file and run the start command.",
+    "Uploads only the single binary and passes the token on stdin; no config or script is left on the host. Single-binary SSH deploy currently supports only a Linux Agent from a Linux host onto a Linux target (platform mismatches fail before upload and architectures must match); choose system background (sudo) when TUN is required. For Windows/macOS Agents, copy the single file and run the start command on the target.",
   "network.wizard.deploySuccess": "Single-file Agent deployed and running in the background",
+  "network.wizard.deployUploadedOnly": "Single-file Agent uploaded (not started)",
+  "network.wizard.deployUploadedOnlyMessage":
+    "The file was uploaded to {path}; the start command and enrollment token are preserved so you can start the Agent manually on the target.",
+  "network.wizard.sshPlatformMismatch":
+    "The exported Agent is for {platform}; single-binary SSH deploy currently supports Linux → Linux only (platform and architecture must match). Copy this single file to the target and run it there, or export/deploy from a matching platform.",
+  "network.wizard.filesOnlyHint":
+    "Uploads the single file without starting the Agent; the enrollment token and start command are preserved for manual startup on the target.",
   "network.wizard.deployModeBackground": "Background process (recommended)",
   "network.wizard.deployModeSystem": "System background (sudo)",
   "network.wizard.deployModeFilesOnly": "Upload single file only",

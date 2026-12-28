@@ -262,6 +262,12 @@ describe("NetworkPage wizard", () => {
     expect(screen.getByRole("button", { name: "打开文件夹" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "复制启动命令" })).toBeInTheDocument();
     expect(screen.getByText("从 SSH 主机一键部署")).toBeInTheDocument();
+    expect(
+      screen.getByText(/当前导出的 Agent 是 windows 平台/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "部署单文件 Agent" }),
+    ).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "打开文件夹" }));
     await waitFor(() =>
@@ -269,6 +275,92 @@ describe("NetworkPage wizard", () => {
     );
     const persisted = window.localStorage.getItem(NETWORK_WIZARD_STORAGE_KEY) ?? "";
     expect(persisted).not.toContain("skein_enroll_once");
+  });
+
+  it("keeps the exported command and token when files_only uploads without starting", async () => {
+    const user = userEvent.setup();
+    const exportResult: NodeAgentExportResult = {
+      platform: "linux",
+      binary_path: "/tmp/skein-agent",
+      source_binary_path: "/usr/bin/skein-agent",
+      directory: "/tmp",
+      file_name: "skein-agent",
+      binary_bytes: 12_345_678,
+      binary_sha256: "b".repeat(64),
+      network_id: "net_00000000000000000000000000000001",
+      node_name: "workstation",
+      ca_file: "/etc/skein/ca.crt",
+      start_command:
+        "/tmp/skein-agent run --server 'quic://coord.example:7443' --token 'skein_enroll_once' --background",
+      default_data_dir: "~/.local/share/skein-agent",
+      log_file_hint: "~/.local/share/skein-agent/logs/agent.log",
+      stop_command_hint: "./skein-agent stop",
+      notes: [],
+    };
+    mocks.nodeAgentExport.mockResolvedValue(exportResult);
+    const waitForOperation = vi.fn().mockResolvedValue({
+      status: "succeeded",
+      result: {
+        started: false,
+        single_binary: true,
+        remote_binary_path: "/home/ops/.local/bin/skein-agent",
+      },
+    });
+    mocks.nodeDeploy.mockResolvedValue({ operation_id: "op_deploy" });
+    mocks.state = baseState({ waitForOperation });
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: /生成节点$/ }));
+    await user.type(screen.getByPlaceholderText("skein_enroll_..."), "skein_enroll_once");
+    await user.click(screen.getByRole("button", { name: "生成 Agent 单文件" }));
+    await screen.findByText("/tmp/skein-agent");
+
+    const hostSelect = screen.getByRole("combobox", { name: "SSH 主机" });
+    await user.selectOptions(
+      hostSelect,
+      "host_00000000000000000000000000000001",
+    );
+    const modeSelect = screen.getByRole("combobox", { name: "安装方式" });
+    await user.selectOptions(modeSelect, "files_only");
+    expect(screen.getByText(/仅上传单文件，不自动启动 Agent/)).toBeInTheDocument();
+    const deployButton = screen.getByRole("button", { name: "部署单文件 Agent" });
+    expect(deployButton).toBeEnabled();
+    await user.click(deployButton);
+
+    await waitFor(() =>
+      expect(mocks.nodeDeploy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host_id: "host_00000000000000000000000000000001",
+          agent_binary_path: "/tmp/skein-agent",
+          service_mode: "files_only",
+          single_binary: true,
+        }),
+        expect.objectContaining({ idempotency_key: expect.any(String) }),
+      ),
+    );
+    expect(waitForOperation).toHaveBeenCalledWith("op_deploy", 65_000);
+    await waitFor(() =>
+      expect(mocks.state.showToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tone: "success",
+          title: "单文件 Agent 已上传（尚未启动）",
+        }),
+      ),
+    );
+    expect(mocks.state.showToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "单文件 Agent 已部署并在后台启动",
+      }),
+    );
+    expect(screen.getByText("/tmp/skein-agent")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("skein_enroll_...")).toHaveValue(
+      "skein_enroll_once",
+    );
+    expect(
+      screen.getByText(
+        "文件已上传到 /home/ops/.local/bin/skein-agent；已保留启动命令与注册令牌，请在目标机手动启动 Agent。",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("guides from an empty node list and connects the local node", async () => {

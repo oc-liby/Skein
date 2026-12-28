@@ -25,8 +25,10 @@ import type {
   NetworkTestResult,
   NetworkTokenCreateResult,
   NodeAgentExportResult,
+  NodeDeployResult,
   NodeInstallCommandResult,
   NodeServiceMode,
+  Operation,
   PeerPathState,
 } from "../api/types";
 import {
@@ -132,6 +134,7 @@ export function NetworkPage() {
   const [serviceProxiesText, setServiceProxiesText] = useState("");
   const [exportResult, setExportResult] = useState<NodeAgentExportResult | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [deployNotice, setDeployNotice] = useState<string | null>(null);
   const [deployHostId, setDeployHostId] = useState("");
   const [deployMode, setDeployMode] = useState<NodeServiceMode>("user_process");
   const [deployForce, setDeployForce] = useState(false);
@@ -200,6 +203,7 @@ export function NetworkPage() {
     connected || reconnecting
       ? (networkStatus.direct_mode ?? connectDirectMode)
       : connectDirectMode;
+  const canSshDeploy = exportResult?.platform === "linux";
 
   const proxyStatuses = useMemo(
     () => sortServiceProxyStatuses(serviceProxies),
@@ -244,6 +248,7 @@ export function NetworkPage() {
     setServerError(null);
     setExportResult(null);
     setExportError(null);
+    setDeployNotice(null);
   };
 
   const handleTestAndSave = async (event: FormEvent) => {
@@ -277,6 +282,7 @@ export function NetworkPage() {
       saveWizardDraft(next);
       setExportResult(null);
       setExportError(null);
+      setDeployNotice(null);
       if (tokenResult && tokenResult.network_id !== result.network_id) {
         setTokenResult(null);
         setEnrollmentToken("");
@@ -333,6 +339,7 @@ export function NetworkPage() {
   const handleExportAgent = async () => {
     setBusy("export");
     setExportError(null);
+    setDeployNotice(null);
     try {
       if (!effectiveNetworkId) {
         throw new Error(t("network.wizard.errorNetworkIdRequired"));
@@ -367,6 +374,7 @@ export function NetworkPage() {
         saveWizardDraft(next);
       }
       setExportResult(result);
+      setDeployNotice(null);
       showToast({ tone: "success", title: t("network.wizard.exportReady") });
     } catch (cause) {
       setExportError(errorMessage(cause));
@@ -390,7 +398,18 @@ export function NetworkPage() {
 
   const handleDeployFromWizard = async () => {
     if (!exportResult || !deployHostId) return;
+    if (exportResult.platform !== "linux") {
+      showToast({
+        tone: "error",
+        title: t("common.error"),
+        message: t("network.wizard.sshPlatformMismatch", {
+          platform: exportResult.platform,
+        }),
+      });
+      return;
+    }
     setBusy("deploy");
+    setDeployNotice(null);
     try {
       const serviceProxies = parseServiceProxiesOrThrow(
         serviceProxiesText,
@@ -421,11 +440,30 @@ export function NetworkPage() {
         },
         { idempotency_key: newIdempotencyKey("gui-node-deploy") },
       );
+      let operation: Operation | null = null;
       if (outcome.operation_id) {
-        const operation = await waitForOperation(outcome.operation_id, 65_000);
+        operation = await waitForOperation(outcome.operation_id, 65_000);
         if (operation?.status !== "succeeded") {
           throw new Error(operation?.error?.message ?? t("network.deployFailed"));
         }
+      }
+      const deployResult =
+        operation?.result && typeof operation.result === "object"
+          ? (operation.result as Partial<NodeDeployResult>)
+          : null;
+      const started = deployResult?.started ?? (deployMode !== "files_only");
+      if (!started) {
+        const notice = t("network.wizard.deployUploadedOnlyMessage", {
+          path: deployResult?.remote_binary_path ?? t("common.unknown"),
+        });
+        setDeployNotice(notice);
+        showToast({
+          tone: "success",
+          title: t("network.wizard.deployUploadedOnly"),
+          message: notice,
+        });
+        await refreshNetwork();
+        return;
       }
       setExportResult(null);
       setEnrollmentToken("");
@@ -1187,6 +1225,13 @@ export function NetworkPage() {
 
                       <div className="network-deploy-inline">
                         <h4>{t("network.wizard.sshOneClick")}</h4>
+                        {!canSshDeploy ? (
+                          <div className="inline-warning">
+                            {t("network.wizard.sshPlatformMismatch", {
+                              platform: exportResult.platform,
+                            })}
+                          </div>
+                        ) : null}
                         {hosts.length === 0 ? (
                           <div className="inline-info">
                             {t("network.noHostsHint")}
@@ -1196,10 +1241,12 @@ export function NetworkPage() {
                             <Field label={t("network.sshHost")} required>
                               <select
                                 className="select"
+                                aria-label={t("network.sshHost")}
                                 value={deployHostId}
-                                onChange={(event) =>
-                                  setDeployHostId(event.target.value)
-                                }
+                                onChange={(event) => {
+                                  setDeployHostId(event.target.value);
+                                  setDeployNotice(null);
+                                }}
                               >
                                 <option value="">
                                   {t("common.selectPlaceholder")}
@@ -1214,12 +1261,14 @@ export function NetworkPage() {
                             <Field label={t("network.serviceMode")}>
                               <select
                                 className="select"
+                                aria-label={t("network.serviceMode")}
                                 value={deployMode}
-                                onChange={(event) =>
+                                onChange={(event) => {
                                   setDeployMode(
                                     event.target.value as NodeServiceMode,
-                                  )
-                                }
+                                  );
+                                  setDeployNotice(null);
+                                }}
                               >
                                 <option value="user_process">
                                   {t("network.wizard.deployModeBackground")}
@@ -1253,7 +1302,8 @@ export function NetworkPage() {
                             disabled={
                               busy !== null ||
                               !deployHostId ||
-                              !bridgeStatus.daemon_connected
+                              !bridgeStatus.daemon_connected ||
+                              !canSshDeploy
                             }
                             onClick={() => void handleDeployFromWizard()}
                           >
@@ -1263,6 +1313,14 @@ export function NetworkPage() {
                               : t("network.wizard.sshDeploy")}
                           </button>
                         </div>
+                        {deployMode === "files_only" ? (
+                          <div className="inline-info">
+                            {t("network.wizard.filesOnlyHint")}
+                          </div>
+                        ) : null}
+                        {deployNotice ? (
+                          <div className="inline-info">{deployNotice}</div>
+                        ) : null}
                         <div className="cell-sub">
                           {t("network.wizard.sshDeployNote")}
                         </div>
