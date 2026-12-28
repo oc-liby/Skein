@@ -310,13 +310,13 @@ skein-server --json cert rotate --config /var/lib/skein-server/server.json --kin
 - `status [--config <file> | --data-dir <dir>] [--json]`：输出持久化的节点快照（`node_id`、虚拟 IP、网络、证书到期时间；未运行时为离线快照）以及后台进程 `running`/`pid`、默认日志路径与入网状态；无配置文件时按 `--data-dir` 或平台默认数据目录查询；
 - `example-config`：显式示例占位，不包含内置服务器；
 - `enroll --config <file> [--token | --token-file <path> | --token-stdin] [--ca-file] [--data-dir] [--no-tun]`：生成/载入 Ed25519 密钥、提交一次性令牌完成注册并写入证书；
-- `run [--config <file>] [--server <url> --network-id <id> --node-name <name>] [--relay <url>] [--failover-coordination-url <url>]... [--failover-relay-url <url>]... [--token | --token-file | --token-stdin] [--ca-file <pem> | --ca-pem-base64 <base64>] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port] [--service-proxy ...]... [--background]`：入网并运行节点数据面；`--config` 可选，可直接用 CLI 参数实现“单二进制 + 一条启动命令”；未注册时可携带令牌首次自动 enroll，已入网节点可省略令牌。`--ca-pem-base64` 是标准/URL-safe base64 编码的 PEM CA，用于不落地额外 CA 文件的单文件命令。`--background` 在 Unix 以 `setsid` 脱离终端、Windows 使用 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` 启动子进程；父进程立即返回 JSON/文本（含 `pid`、`log_file`、`pid_file`），子进程把 stdout/stderr 追加到 `<data-dir>/logs/agent.log`（Unix 0600），PID 写 `<data-dir>/agent.pid`，Windows 清除标准句柄继承标志以避免占用调用方管道；
+- `run [--config <file>] [--server <url> --network-id <id> --node-name <name>] [--relay <url>] [--failover-coordination-url <url>]... [--failover-relay-url <url>]... [--token | --token-file | --token-stdin] [--ca-file <pem> | --ca-pem-base64 <base64>] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port] [--service-proxy ...]... [--background]`：入网并运行节点数据面；`--config` 可选，可直接用 CLI 参数实现“单二进制 + 一条启动命令”；未注册时可携带令牌首次自动 enroll，已入网节点可省略令牌。`--ca-pem-base64` 是标准/URL-safe base64 编码的 PEM CA，用于不落地额外 CA 文件的单文件命令。`--background` 在 Unix 以 `setsid` 脱离终端、Windows 使用 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` 启动子进程；父进程立即返回 JSON/文本（含 `pid`、`log_file`、`pid_file`），子进程把 stdout/stderr 追加到 `<data-dir>/logs/agent.log`（Unix 0600），PID 写 `<data-dir>/agent.pid`，Windows 清除标准句柄继承标志以避免占用调用方管道。Windows 构建把经过校验的 Wintun 0.14.1 DLL（带固定内嵌标记）编入二进制，首次启用 TUN 时释放到 `<data-dir>/runtime/wintun-<sha256前16位>.dll` 并以绝对路径 `LoadLibraryW` 加载；release 缺少 `wintun.dll` 时构建直接失败，未内嵌的 debug 构建无法导出 Windows 单文件；
 - `stop [--data-dir <dir>] [--config <file>] [--timeout-ms 10000] [--json]`：向 `<data-dir>/agent.stop` 写入停止请求并等待后台进程清理虚拟网卡/退出（超时后强制终止），清理 `agent.pid` 与停止文件；
 - `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary skein-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`skein-agent run` 也支持同名参数覆盖。
 
 `skein-agent` 的 tracing 日志由 `RUST_LOG` 控制（默认 `info`，例如 `RUST_LOG=debug skein-agent run ...`；PowerShell 可用 `$env:RUST_LOG="debug"`），并固定写入 stderr。`--json` 模式不会把日志混入 stdout：stdout 只保留该子命令约定的输出，`run --json` 仅输出连接/启动摘要 JSON，诊断日志继续走 stderr，便于脚本管道解析。
 
-后台模式日志固定写入 `<data-dir>/logs/agent.log`（Windows 默认数据目录为 `C:\\ProgramData\\Skein\\Agent`，Linux 为 `~/.local/share/skein-agent`，macOS 为 `~/Library/Application Support/Skein/Agent`）。Windows 下 Agent 背景启动、Wintun PowerShell 配置/清理与 GUI/daemon 的外部控制台子进程一律带 `CREATE_NO_WINDOW`，不闪任何控制台窗口。
+后台模式日志固定写入 `<data-dir>/logs/agent.log`（Windows 默认数据目录为 `C:\\ProgramData\\Skein\\Agent`，Linux 为 `~/.local/share/skein-agent`，macOS 为 `~/Library/Application Support/Skein/Agent`）。Windows 下 Wintun 从内嵌 blob 释放到 `<data-dir>/runtime`，不要求 exe 同目录存在 DLL；Agent 背景启动、Wintun PowerShell 配置/清理与 GUI/daemon 的外部控制台子进程一律带 `CREATE_NO_WINDOW`，不闪任何控制台窗口。
 
 M5 故障切换行为：
 
@@ -341,12 +341,12 @@ M5 故障切换行为：
 
 单二进制模式（`node.deploy` 的 `single_binary=true`，CLI `--single-binary`）：
 
-1. 只上传单个 `skein-agent` 到目标路径（`/usr/local/bin/skein-agent` 或 `~/.local/bin/skein-agent`），不写 config.json、ca.crt 或令牌文件，不生成 systemd/LaunchAgent 脚本；
+1. 仅支持 **Linux 宿主/Linux Agent → Linux 目标**：请求阶段按 ELF/PE/Mach-O 文件头校验待上传二进制必须是 Linux ELF，Windows PE/macOS Mach-O 在发起 SSH 前即 `validation_failed`；连接后执行远端 `uname -s`，目标非 `Linux` 时明确失败（目标架构也需匹配）；只上传单个 `skein-agent` 到目标路径（`/usr/local/bin/skein-agent` 或 `~/.local/bin/skein-agent`），不写 config.json、ca.crt 或令牌文件，不生成 systemd/LaunchAgent 脚本；
 2. 校验远端 SHA-256 后通过 SSH stdin 传入一次性令牌并执行 `skein-agent run --token-stdin --server ... --network-id ... --node-name ... --ca-pem-base64 ... --data-dir ... --background`（系统级模式经 `sudo -n`），令牌不出现在远端命令行、文件或审计中；
-3. 等待后检查 `<data_dir>/agent.pid` 存活并返回 `NodeDeployResult { single_binary: true, started, ... }`（`remote_config_path`/`remote_ca_path` 为空串）；`files_only` 仅上传不启动；
-4. 仅支持 POSIX SSH 目标；Windows 目标请使用单文件导出后在目标机运行启动命令。
+3. 等待后检查 `<data_dir>/agent.pid` 存活并返回 `NodeDeployResult { single_binary: true, started, ... }`（`remote_config_path`/`remote_ca_path` 为空串）；`files_only` 仅上传校验、不启动进程，明确返回 `started=false`，GUI 保留启动命令与令牌并提示“已上传（尚未启动）”；
+4. Windows/macOS 目标不要使用单文件 SSH 一键部署；请复制对应平台的单文件 Agent 到目标机运行启动命令，或使用跨平台安装命令。
 
-当前 `node.deploy` 仅支持 POSIX SSH 目标（Linux systemd/user_process/files_only）；`install-command` 模板支持 Linux/macOS/Windows，但远程 Windows SSH 部署尚未实现（M5/M6）。
+当前 `node.deploy` 仅支持 POSIX SSH 目标（Linux systemd/user_process/files_only），其中 `--single-binary` 进一步限定为 Linux → Linux 且校验二进制/目标平台一致；`install-command` 模板支持 Linux/macOS/Windows，但远程 Windows SSH 部署尚未实现（M5/M6）。
 
 ## 11. 阶段划分
 

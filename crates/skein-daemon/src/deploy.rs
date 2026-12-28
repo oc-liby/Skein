@@ -159,6 +159,78 @@ fn validate_agent_binary(path: &Path) -> SkeinResult<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+pub(crate) fn detect_agent_binary_platform(path: &Path) -> SkeinResult<&'static str> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        SkeinError::validation(format!(
+            "cannot read agent binary {}: {error}",
+            path.display()
+        ))
+    })?;
+    let mut magic = [0_u8; 4];
+    let read = file.read(&mut magic).map_err(|error| {
+        SkeinError::validation(format!(
+            "cannot read agent binary {}: {error}",
+            path.display()
+        ))
+    })?;
+    let head = &magic[..read];
+    if head.starts_with(b"MZ") {
+        return Ok("windows");
+    }
+    if head == b"\x7FELF" {
+        return Ok("linux");
+    }
+    if matches!(
+        head,
+        [0xFE, 0xED, 0xFA, 0xCE]
+            | [0xCE, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCF]
+            | [0xCF, 0xFA, 0xED, 0xFE]
+            | [0xCA, 0xFE, 0xBA, 0xBE]
+            | [0xBE, 0xBA, 0xFE, 0xCA]
+    ) {
+        return Ok("macos");
+    }
+    Err(SkeinError::validation(format!(
+        "cannot determine platform of agent binary {} from its file header",
+        path.display()
+    )))
+}
+
+/// Scan a binary for the embedded Wintun container marker without loading the
+/// whole file into memory.
+pub(crate) fn binary_embeds_wintun(path: &Path) -> SkeinResult<bool> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        SkeinError::validation(format!(
+            "cannot read agent binary {}: {error}",
+            path.display()
+        ))
+    })?;
+    let keep = skein_network::tun::WINTUN_EMBEDDED_MARKER.len() + 1;
+    let mut tail = Vec::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| {
+            SkeinError::validation(format!(
+                "cannot read agent binary {}: {error}",
+                path.display()
+            ))
+        })?;
+        if read == 0 {
+            return Ok(false);
+        }
+        let mut chunk = std::mem::take(&mut tail);
+        chunk.extend_from_slice(&buffer[..read]);
+        if skein_network::tun::binary_contains_embedded_wintun(&chunk) {
+            return Ok(true);
+        }
+        let keep_len = keep.min(chunk.len());
+        tail = chunk[chunk.len() - keep_len..].to_vec();
+    }
+}
+
 /// Fast request-path validation that avoids hashing the whole Agent binary
 /// before the RPC response returns. The full checksum is computed once inside
 /// the background deployment operation.
@@ -184,6 +256,15 @@ pub fn validate_deploy_request(params: &NodeDeployParams) -> SkeinResult<DeployR
         ));
     }
     let binary = validate_agent_binary(Path::new(&params.agent_binary_path))?;
+    if params.single_binary {
+        let platform = detect_agent_binary_platform(&binary)?;
+        if platform != "linux" {
+            return Err(SkeinError::validation(format!(
+                "single-binary SSH deployment supports Linux targets only; agent binary {} is for {platform}. Export/build a Linux skein-agent on a Linux host or use the matching install command",
+                binary.display()
+            )));
+        }
+    }
     let metadata = std::fs::metadata(&binary).map_err(|error| {
         SkeinError::validation(format!(
             "cannot read agent binary {}: {error}",
@@ -431,6 +512,14 @@ async fn deploy_single_binary(
     };
     let stage_dir = format!("{home}/.skein-agent-{}", random_hex(6));
     let outcome = async {
+        let os_output = remote_exec(connection, "uname -s", Some(cancel_rx)).await?;
+        require_success(&os_output, "detect remote operating system")?;
+        let remote_os = os_output.stdout.trim();
+        if remote_os != "Linux" {
+            return Err(SkeinError::validation(format!(
+                "single-binary SSH deployment supports Linux targets only; remote host reported `{remote_os}`. Use a Linux target or the cross-platform install command"
+            )));
+        }
         if !params.force_install {
             let check = remote_exec(
                 connection,
@@ -1132,7 +1221,7 @@ mod tests {
         let ca_path = directory.path().join("ca.crt");
         std::fs::write(&ca_path, ca.cert_pem()).unwrap();
         let binary = directory.path().join("skein-agent");
-        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+        std::fs::write(&binary, b"\x7FELFfake-agent-binary").unwrap();
 
         let params = deploy_params(
             String::new(),
@@ -1141,7 +1230,7 @@ mod tests {
             true,
         );
         let metadata = validate_deploy_request(&params).unwrap();
-        assert_eq!(metadata.binary_bytes, 17);
+        assert_eq!(metadata.binary_bytes, 21);
         assert_eq!(metadata.ca_fingerprint_sha256.len(), 64);
         let preview = validate_deploy_params(&params).unwrap();
         assert_eq!(preview.ca_pem, ca.cert_pem());
@@ -1152,7 +1241,7 @@ mod tests {
     fn deploy_rejects_missing_ca_and_missing_binary() {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("skein-agent");
-        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+        std::fs::write(&binary, b"\x7FELFfake-agent-binary").unwrap();
         let no_ca = deploy_params(String::new(), None, &binary, true);
         let error = validate_deploy_request(&no_ca).unwrap_err();
         assert!(error.message.contains("ca_cert_pem or ca_file"));
@@ -1168,11 +1257,48 @@ mod tests {
     fn locate_agent_binary_accepts_explicit_file_and_rejects_missing() {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("skein-agent");
-        std::fs::write(&binary, b"fake-agent-binary").unwrap();
+        std::fs::write(&binary, b"\x7FELFfake-agent-binary").unwrap();
         assert_eq!(
             locate_agent_binary(Some(binary.to_str().unwrap())).unwrap(),
             binary
         );
         assert!(locate_agent_binary(Some("definitely-missing-skein-agent")).is_err());
+    }
+
+    #[test]
+    fn single_binary_rejects_non_linux_agent_binary() {
+        let directory = tempfile::tempdir().unwrap();
+        let ca = CertificateAuthority::generate("deploy-test-ca").unwrap();
+        let binary = directory.path().join("skein-agent.exe");
+        std::fs::write(&binary, b"MZfake-windows-agent").unwrap();
+        let params = deploy_params(ca.cert_pem().to_owned(), None, &binary, true);
+        let error = validate_deploy_request(&params).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+        assert!(
+            error.message.contains("Linux targets only"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.contains("windows"), "{}", error.message);
+    }
+
+    #[test]
+    fn detects_agent_binary_platforms_from_file_headers() {
+        let directory = tempfile::tempdir().unwrap();
+        let elf = directory.path().join("agent-linux");
+        std::fs::write(&elf, b"\x7FELFlinux").unwrap();
+        assert_eq!(detect_agent_binary_platform(&elf).unwrap(), "linux");
+
+        let pe = directory.path().join("agent-windows.exe");
+        std::fs::write(&pe, b"MZwindows").unwrap();
+        assert_eq!(detect_agent_binary_platform(&pe).unwrap(), "windows");
+
+        let macho = directory.path().join("agent-macos");
+        std::fs::write(&macho, [0xCF_u8, 0xFA, 0xED, 0xFE, b'm', b'a', b'c']).unwrap();
+        assert_eq!(detect_agent_binary_platform(&macho).unwrap(), "macos");
+
+        let unknown = directory.path().join("agent-unknown");
+        std::fs::write(&unknown, b"not-a-binary").unwrap();
+        assert!(detect_agent_binary_platform(&unknown).is_err());
     }
 }
