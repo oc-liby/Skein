@@ -1,12 +1,12 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: vela-server
-  namespace: vela-system
+  name: skein-server
+  namespace: skein-system
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/name: skein-server
   policyTypes:
     - Ingress
   ingress:

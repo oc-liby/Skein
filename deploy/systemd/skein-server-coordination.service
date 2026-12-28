@@ -1,19 +1,19 @@
 [Unit]
-Description=Vela combined coordination + relay server (single-instance convenience mode)
-Documentation=https://github.com/vela/vela
+Description=Skein coordination / signaling server
+Documentation=https://github.com/skein/skein
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=vela
-Group=vela
-ExecStart=/usr/local/bin/vela-server run --config /etc/vela/server.json
+User=skein
+Group=skein
+ExecStart=/usr/local/bin/skein-server run --config /etc/skein/coordination.json
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=360
-LimitNOFILE=131072
+LimitNOFILE=65536
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -22,8 +22,8 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ReadWritePaths=/var/lib/vela-server
-Environment=VELA_HOT_RELOAD=true
+ReadWritePaths=/var/lib/skein-server
+Environment=SKEIN_HOT_RELOAD=true
 
 [Install]
 WantedBy=multi-user.target

@@ -88,11 +88,10 @@ impl ServerPaths {
         } else if let Some(path) = config_path
             && let Some(parent) = path.parent()
         {
-            parent.join("skein-server-data")
+            default_server_data_dir(parent)
         } else {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("skein-server-data")
+            let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            default_server_data_dir(&current)
         };
         let mut paths = Self::new(data_dir);
         if let Some(path) = config_path {
@@ -123,6 +122,16 @@ impl ServerPaths {
             }
         }
         Ok(())
+    }
+}
+
+fn default_server_data_dir(base: &Path) -> PathBuf {
+    let preferred = base.join("skein-server-data");
+    let legacy = base.join("vela-server-data");
+    if !preferred.exists() && legacy.is_dir() {
+        legacy
+    } else {
+        preferred
     }
 }
 
@@ -216,7 +225,7 @@ pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> 
     }
     let server_cert = node_ca.issue_server_certificate(&dns_names, &ips, 3650)?;
     let admin_server_cert = admin_ca.issue_server_certificate(&dns_names, &ips, 3650)?;
-    let admin_cert = admin_ca.issue_client_certificate("vela-admin", 3650)?;
+    let admin_cert = admin_ca.issue_client_certificate("skein-admin", 3650)?;
     let ticket_signer = RelayTicketSigner::generate()?;
 
     write_private_file(&paths.ca_key, node_ca.key_pem().as_bytes())?;
@@ -253,7 +262,7 @@ pub fn init_server(options: ServerInitOptions) -> SkeinResult<ServerInitResult> 
     write_private_file(&paths.ticket_key, ticket_signer.key_pem().as_bytes())?;
     write_private_file(
         &paths.ticket_pub,
-        format!("vela-ed25519:{}\n", ticket_signer.public_key_hex()).as_bytes(),
+        format!("skein-ed25519:{}\n", ticket_signer.public_key_hex()).as_bytes(),
     )?;
 
     let network_id = options.network_id.unwrap_or_default();
@@ -542,7 +551,7 @@ pub fn rotate_certificate(options: CertRotateOptions) -> SkeinResult<CertRotateR
             atomic_write_private(&paths.ticket_key, signer.key_pem().as_bytes())?;
             atomic_write_private(
                 &paths.ticket_pub,
-                format!("vela-ed25519:{}\n", signer.public_key_hex()).as_bytes(),
+                format!("skein-ed25519:{}\n", signer.public_key_hex()).as_bytes(),
             )?;
             Ok(CertRotateResult {
                 kind: options.kind,
@@ -681,4 +690,21 @@ fn atomic_write_private(path: &Path, contents: &[u8]) -> SkeinResult<()> {
         ))
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_server_data_dir;
+
+    #[test]
+    fn reuses_legacy_server_data_dir_when_new_dir_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("vela-server-data");
+        std::fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(default_server_data_dir(dir.path()), legacy);
+
+        let preferred = dir.path().join("skein-server-data");
+        std::fs::create_dir_all(&preferred).unwrap();
+        assert_eq!(default_server_data_dir(dir.path()), preferred);
+    }
 }

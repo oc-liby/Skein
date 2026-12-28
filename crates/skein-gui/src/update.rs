@@ -29,6 +29,7 @@ use url::Url as WebUrl;
 use crate::AppState;
 
 const UPDATE_SCHEMA: &str = "skein.update.v1";
+const LEGACY_UPDATE_SCHEMA: &str = "vela.update.v1";
 const UPDATE_DIR: &str = "updates";
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 1024 * 1024;
@@ -583,10 +584,10 @@ fn parse_manifest(
     let manifest: UpdateManifest = serde_json::from_slice(manifest_bytes).map_err(|error| {
         SkeinError::validation(format!("invalid update manifest JSON: {error}"))
     })?;
-    if manifest.schema != UPDATE_SCHEMA {
+    if manifest.schema != UPDATE_SCHEMA && manifest.schema != LEGACY_UPDATE_SCHEMA {
         return Err(SkeinError::validation(format!(
-            "unsupported update manifest schema: {}",
-            manifest.schema
+            "unsupported update manifest schema: {}; expected `{UPDATE_SCHEMA}` or legacy `{LEGACY_UPDATE_SCHEMA}`",
+            manifest.schema,
         )));
     }
     if !manifest.signature_required {
@@ -1709,6 +1710,30 @@ mod tests {
             }],
         };
         assert_eq!(select_asset(&manifest).unwrap().name, "skein-9.9.9-x64.msi");
+    }
+
+    #[test]
+    fn accepts_legacy_update_manifest_schema() {
+        let manifest = serde_json::json!({
+            "schema": LEGACY_UPDATE_SCHEMA,
+            "version": "9.9.9",
+            "min_version": "0.0.0",
+            "signature_required": true,
+            "assets": [{
+                "name": "skein-9.9.9-test.zip",
+                "platform": current_platform(),
+                "arch": current_arch(),
+                "kind": "zip",
+                "size": 1,
+                "sha256": "a".repeat(64),
+                "url": "skein-9.9.9-test.zip"
+            }]
+        });
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        let source = parse_fetch_source("https://example.test/update-manifest.json").unwrap();
+        let (parsed, asset, _, _) = parse_manifest(&bytes, &source).unwrap();
+        assert_eq!(parsed.schema, LEGACY_UPDATE_SCHEMA);
+        assert_eq!(asset.unwrap().name, "skein-9.9.9-test.zip");
     }
 
     #[test]

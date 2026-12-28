@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-ICONS = ROOT / "crates" / "vela-gui" / "icons"
+ICONS = ROOT / "crates" / "skein-gui" / "icons"
 
 
 def main() -> None:

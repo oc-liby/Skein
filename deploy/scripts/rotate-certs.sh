@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rotate one Vela server certificate family with automatic backups.
+# Rotate one Skein server certificate family with automatic backups.
 #
 # Kinds:
 #   server        Re-issue coordination/relay server certificate (hot-reloadable)
@@ -9,8 +9,8 @@
 #   ca            Stage rollover Node/Admin CAs without replacing the active CA
 #
 # Examples:
-#   deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind server --reload
-#   deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --reload
+#   deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind server --reload
+#   deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind ticket --reload
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -44,15 +44,15 @@ if [[ -z "$CONFIG" ]]; then
   exit 2
 fi
 
-VELA_BIN="${VELA_SERVER_BIN:-}"
-if [[ -z "$VELA_BIN" ]]; then
-  if [[ -x "$ROOT/target/release/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/release/vela-server"
-  elif [[ -x "$ROOT/target/debug/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/debug/vela-server"
+SKEIN_BIN="${SKEIN_SERVER_BIN:-}"
+if [[ -z "$SKEIN_BIN" ]]; then
+  if [[ -x "$ROOT/target/release/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/release/skein-server"
+  elif [[ -x "$ROOT/target/debug/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/debug/skein-server"
   else
-    (cd "$ROOT" && cargo build --release -p vela-server --bin vela-server)
-    VELA_BIN="$ROOT/target/release/vela-server"
+    (cd "$ROOT" && cargo build --release -p skein-server --bin skein-server)
+    SKEIN_BIN="$ROOT/target/release/skein-server"
   fi
 fi
 
@@ -60,11 +60,11 @@ ROTATE_ARGS=(--json cert rotate --config "$CONFIG" --kind "$KIND")
 if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
   ROTATE_ARGS+=("${EXTRA_ARGS[@]}")
 fi
-"$VELA_BIN" "${ROTATE_ARGS[@]}"
+"$SKEIN_BIN" "${ROTATE_ARGS[@]}"
 
 if [[ "$RELOAD" -eq 1 ]]; then
   echo "Reloading running instance(s)..." >&2
-  "$VELA_BIN" --json reload --config "$CONFIG" "${RELOAD_ARGS[@]}"
+  "$SKEIN_BIN" --json reload --config "$CONFIG" "${RELOAD_ARGS[@]}"
 fi
 
 echo "Rotation complete. Backups are under the data directory's backups/ folder." >&2

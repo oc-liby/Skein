@@ -1,7 +1,7 @@
 # Download the official Wintun runtime, verify the pinned release and DLL
 # SHA-256 hashes, and stage wintun.dll plus its license for Windows packaging.
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\crates\vela-gui\tauri-resources"),
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\crates\skein-gui\tauri-resources"),
     [switch]$Force
 )
 
@@ -24,7 +24,7 @@ if ((Test-Path -LiteralPath $DllPath) -and (-not $Force)) {
     exit 0
 }
 
-$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("vela-wintun-" + [Guid]::NewGuid().ToString("N"))
+$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("skein-wintun-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
 try {
     $ZipPath = Join-Path $TempDir "wintun-$Version.zip"

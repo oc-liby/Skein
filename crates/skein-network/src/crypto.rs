@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use skein_types::{ErrorCode, NetworkId, NodeId, RelayTicketClaims, SkeinError, SkeinResult};
 
-pub const POP_CONTEXT: &[u8] = b"skein-enroll-pop-v1\0";
-pub const RENEW_POP_CONTEXT: &[u8] = b"skein-renew-pop-v1\0";
+// Proof-of-possession contexts are wire protocol domains and stay stable across the rename.
+pub const POP_CONTEXT: &[u8] = b"vela-enroll-pop-v1\0";
+pub const RENEW_POP_CONTEXT: &[u8] = b"vela-renew-pop-v1\0";
 pub const NODE_ID_DERIVATION_VERSION: u8 = 1;
 
 fn crypto_error(context: &str, error: impl std::fmt::Display) -> SkeinError {
@@ -779,7 +780,10 @@ impl RelayTicketVerifier {
         let mut public_keys = Vec::new();
         for value in values {
             let trimmed = value.trim();
-            let hex_value = trimmed.strip_prefix("vela-ed25519:").unwrap_or(trimmed);
+            let hex_value = trimmed
+                .strip_prefix("skein-ed25519:")
+                .or_else(|| trimmed.strip_prefix("vela-ed25519:"))
+                .unwrap_or(trimmed);
             let public_key_raw = hex::decode(hex_value).map_err(|error| {
                 invalid_crypto(format!("invalid relay ticket public key: {error}"))
             })?;
@@ -977,6 +981,15 @@ mod tests {
                 .verify(&ticket, now + chrono::Duration::seconds(120), "relay-a")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn relay_ticket_public_key_accepts_current_and_legacy_prefixes() {
+        let signer = RelayTicketSigner::generate().unwrap();
+        for prefix in ["skein-ed25519:", "vela-ed25519:", ""] {
+            let value = format!("{prefix}{}", signer.public_key_hex());
+            assert!(RelayTicketVerifier::from_public_key_hex(&value).is_ok());
+        }
     }
 
     #[test]

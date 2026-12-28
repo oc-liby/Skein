@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Repeatable rolling-upgrade and single-instance failure drills for Vela M5.
+# Repeatable rolling-upgrade and single-instance failure drills for Skein M5.
 #
 # Usage:
-#   PROFILE=debug deploy/scripts/fault-drill.sh > /tmp/vela-drill.json
+#   PROFILE=debug deploy/scripts/fault-drill.sh > /tmp/skein-drill.json
 #
 # PROFILE defaults to release. Results are JSON printed to stdout.
 set -euo pipefail
@@ -17,12 +17,12 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 
 cd "$ROOT"
-echo "# vela M5 fault drill (profile=$PROFILE)" >&2
+echo "# skein M5 fault drill (profile=$PROFILE)" >&2
 
-cargo run -q "${CARGO_FLAGS[@]}" -p vela-agent --example m5_drill -- \
+cargo run -q "${CARGO_FLAGS[@]}" -p skein-agent --example m5_drill -- \
   --scenario rolling \
   --timeout-s "$TIMEOUT_S"
 
-cargo run -q "${CARGO_FLAGS[@]}" -p vela-agent --example m5_drill -- \
+cargo run -q "${CARGO_FLAGS[@]}" -p skein-agent --example m5_drill -- \
   --scenario failover \
   --timeout-s "$TIMEOUT_S"

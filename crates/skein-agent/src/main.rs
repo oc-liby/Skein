@@ -325,15 +325,23 @@ fn resolve_token(
         }
         return Ok(token);
     }
-    if let Ok(token) = std::env::var("SKEIN_ENROLL_TOKEN") {
-        let token = token.trim().to_owned();
-        if !token.is_empty() {
-            return Ok(token);
-        }
+    if let Some(token) = enrollment_token_from_env() {
+        return Ok(token);
     }
     Err(SkeinError::validation(
         "enrollment token is required (--token, --token-file, --token-stdin, or SKEIN_ENROLL_TOKEN)",
     ))
+}
+
+fn enrollment_token_from_env() -> Option<String> {
+    ["SKEIN_ENROLL_TOKEN", "VELA_ENROLL_TOKEN"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|token| token.trim().to_owned())
+                .filter(|token| !token.is_empty())
+        })
 }
 
 fn resolve_ca_file(

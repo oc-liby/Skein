@@ -4915,6 +4915,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "directories",
+ "fs2",
  "hex",
  "hmac 0.12.1",
  "libc",

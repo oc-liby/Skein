@@ -1,9 +1,9 @@
 # Sign Windows binaries or installers with Authenticode. Configure
-# VELA_WINDOWS_CERT_THUMBPRINT (or -Thumbprint) in a trusted signing environment.
+# SKEIN_WINDOWS_CERT_THUMBPRINT (or -Thumbprint) in a trusted signing environment.
 param(
     [Parameter(Mandatory = $true)]
     [string[]]$Paths,
-    [string]$Thumbprint = $env:VELA_WINDOWS_CERT_THUMBPRINT,
+    [string]$Thumbprint = $env:SKEIN_WINDOWS_CERT_THUMBPRINT,
     [string]$TimestampUrl = "https://timestamp.digicert.com",
     [string]$Signtool = ""
 )
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($Thumbprint)) {
-    Write-Warning "VELA_WINDOWS_CERT_THUMBPRINT is not set; skipping Authenticode signing."
+    Write-Warning "SKEIN_WINDOWS_CERT_THUMBPRINT is not set; skipping Authenticode signing."
     exit 0
 }
 

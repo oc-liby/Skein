@@ -2,17 +2,17 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: vela-server
-  namespace: vela-system
+  name: skein-server
+  namespace: skein-system
   labels:
-    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/name: skein-server
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/name: skein-server
   namespaceSelector:
     matchNames:
-      - vela-system
+      - skein-system
   endpoints:
     - port: metrics
       path: /metrics

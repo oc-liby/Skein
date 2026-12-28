@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>dev.vela.daemon</string>
+  <string>dev.skein.daemon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/vela-daemon</string>
+    <string>/usr/local/bin/skein-daemon</string>
     <string>--log</string>
     <string>info</string>
   </array>

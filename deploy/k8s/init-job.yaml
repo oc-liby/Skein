@@ -3,17 +3,17 @@
 #
 # Run once before applying the StatefulSets:
 #   kubectl apply -f deploy/k8s/init-job.yaml
-#   kubectl -n vela-system wait --for=condition=complete job/vela-bootstrap --timeout=120s
+#   kubectl -n skein-system wait --for=condition=complete job/skein-bootstrap --timeout=120s
 #
 # Do NOT re-run with an existing data directory unless you intentionally use
-# `vela-server init --force` (which invalidates existing nodes).
+# `skein-server init --force` (which invalidates existing nodes).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: vela-bootstrap
-  namespace: vela-system
+  name: skein-bootstrap
+  namespace: skein-system
   labels:
-    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/name: skein-server
     app.kubernetes.io/component: bootstrap
 spec:
   backoffLimit: 2
@@ -21,7 +21,7 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: vela-server
+        app.kubernetes.io/name: skein-server
         app.kubernetes.io/component: bootstrap
     spec:
       restartPolicy: Never
@@ -32,14 +32,14 @@ spec:
         fsGroup: 10001
       containers:
         - name: init
-          image: vela-server:local
+          image: skein-server:local
           imagePullPolicy: IfNotPresent
           args:
             - init
             - --data-dir
-            - /var/lib/vela-server
+            - /var/lib/skein-server
             - --config-out
-            - /var/lib/vela-server/server.json
+            - /var/lib/skein-server/server.json
             - --region
             - region-a
             - --role
@@ -49,7 +49,7 @@ spec:
             - --relay-listen
             - 0.0.0.0:7444
             - --advertise-url
-            - quic://relay-0.vela-relay-headless.vela-system.svc.cluster.local:7444
+            - quic://relay-0.skein-relay-headless.skein-system.svc.cluster.local:7444
             - --admin-listen
             - 0.0.0.0:7445
             - --metrics-listen
@@ -59,13 +59,13 @@ spec:
             - --server-name
             - localhost
             - --server-name
-            - "*.vela-coordination-headless.vela-system.svc.cluster.local"
+            - "*.skein-coordination-headless.skein-system.svc.cluster.local"
             - --server-name
-            - "*.vela-relay-headless.vela-system.svc.cluster.local"
+            - "*.skein-relay-headless.skein-system.svc.cluster.local"
             - --server-name
-            - vela-coordination
+            - skein-coordination
             - --server-name
-            - vela-relay
+            - skein-relay
             - --cidr
             - 10.88.0.0/24
           securityContext:
@@ -75,12 +75,12 @@ spec:
               drop: ["ALL"]
           volumeMounts:
             - name: data
-              mountPath: /var/lib/vela-server
+              mountPath: /var/lib/skein-server
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: vela-data
+            claimName: skein-data
         - name: tmp
           emptyDir: {}

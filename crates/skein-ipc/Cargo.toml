@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 skein-types.workspace = true
 directories.workspace = true
+fs2.workspace = true
 hex.workspace = true
 hmac.workspace = true
 rand.workspace = true

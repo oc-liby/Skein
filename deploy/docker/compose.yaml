@@ -14,20 +14,20 @@
 # All ports are bound to 127.0.0.1 by default. Replace advertise URLs and
 # firewall rules before exposing an instance to real networks.
 
-name: vela-m5
+name: skein-m5
 
 services:
   coord-a:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
-    image: vela-server:local
-    command: ["run", "--config", "/etc/vela/coord-a.json"]
+    image: skein-server:local
+    command: ["run", "--config", "/etc/skein/coord-a.json"]
     restart: unless-stopped
     stop_grace_period: 330s
     volumes:
-      - ./config:/etc/vela:ro
-      - ./data:/var/lib/vela-server
+      - ./config:/etc/skein:ro
+      - ./data:/var/lib/skein-server
     ports:
       - "127.0.0.1:17443:7443/udp"
       - "127.0.0.1:17443:7443/tcp"
@@ -42,16 +42,16 @@ services:
       start_period: 10s
 
   coord-b:
-    image: vela-server:local
-    command: ["run", "--config", "/etc/vela/coord-b.json"]
+    image: skein-server:local
+    command: ["run", "--config", "/etc/skein/coord-b.json"]
     restart: unless-stopped
     stop_grace_period: 330s
     depends_on:
       coord-a:
         condition: service_started
     volumes:
-      - ./config:/etc/vela:ro
-      - ./data:/var/lib/vela-server
+      - ./config:/etc/skein:ro
+      - ./data:/var/lib/skein-server
     ports:
       - "127.0.0.1:27443:7443/udp"
       - "127.0.0.1:27443:7443/tcp"
@@ -66,16 +66,16 @@ services:
       start_period: 10s
 
   relay-a:
-    image: vela-server:local
-    command: ["run", "--config", "/etc/vela/relay-a.json"]
+    image: skein-server:local
+    command: ["run", "--config", "/etc/skein/relay-a.json"]
     restart: unless-stopped
     stop_grace_period: 330s
     depends_on:
       coord-a:
         condition: service_started
     volumes:
-      - ./config:/etc/vela:ro
-      - ./data:/var/lib/vela-server
+      - ./config:/etc/skein:ro
+      - ./data:/var/lib/skein-server
     ports:
       - "127.0.0.1:17444:7444/udp"
       - "127.0.0.1:17444:7444/tcp"
@@ -89,16 +89,16 @@ services:
       start_period: 10s
 
   relay-b:
-    image: vela-server:local
-    command: ["run", "--config", "/etc/vela/relay-b.json"]
+    image: skein-server:local
+    command: ["run", "--config", "/etc/skein/relay-b.json"]
     restart: unless-stopped
     stop_grace_period: 330s
     depends_on:
       coord-a:
         condition: service_started
     volumes:
-      - ./config:/etc/vela:ro
-      - ./data:/var/lib/vela-server
+      - ./config:/etc/skein:ro
+      - ./data:/var/lib/skein-server
     ports:
       - "127.0.0.1:27444:7444/udp"
       - "127.0.0.1:27444:7444/tcp"
@@ -141,7 +141,7 @@ services:
     image: quay.io/coreos/etcd:v3.5.17
     command:
       - /usr/local/bin/etcd
-      - --name=vela-etcd
+      - --name=skein-etcd
       - --data-dir=/etcd-data
       - --listen-client-urls=http://0.0.0.0:2379
       - --advertise-client-urls=http://etcd:2379

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and restore consistent Vela data-directory backups.
+"""Create and restore consistent Skein data-directory backups.
 
 The SQLite database is copied through Python's sqlite3 Online Backup API so
 WAL-mode databases remain consistent even when copied while the daemon runs.
@@ -24,9 +24,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "vela.backup.v1"
+SCHEMA_VERSION = "skein.backup.v1"
+LEGACY_SCHEMA_VERSION = "vela.backup.v1"
 KNOWN_DATA_SCHEMA_VERSION = 9
-ARCHIVE_ROOT = "vela-backup"
+ARCHIVE_ROOT = "skein-backup"
+LEGACY_ARCHIVE_ROOT = "vela-backup"
+DB_NAME = "skein.db"
+LEGACY_DB_NAME = "vela.db"
 DIRECTORIES = ("vault", "network")
 OPTIONAL_FILES = ("known_hosts",)
 EXCLUDED_NAMES = {"node.lock", "daemon.lock", "gui.lock", "gui.activate"}
@@ -40,18 +44,37 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def default_data_dir() -> Path:
+def candidate_data_dirs() -> tuple[Path, Path]:
     system = platform.system()
     home = Path.home()
     if system == "Linux":
         base = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
-        return base / "vela"
+        return base / "skein", base / "vela"
     if system == "Darwin":
-        return home / "Library" / "Application Support" / "dev.Vela.Vela"
+        base = home / "Library" / "Application Support"
+        return base / "dev.Skein.Skein", base / "dev.Vela.Vela"
     if system == "Windows":
         base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
-        return base / "Vela" / "Vela" / "data"
+        return (
+            base / "Skein" / "Skein" / "data",
+            base / "Vela" / "Vela" / "data",
+        )
     raise SystemExit(f"unsupported platform: {system}; pass --data-dir explicitly")
+
+
+def default_data_dir() -> Path:
+    preferred, legacy = candidate_data_dirs()
+    if not preferred.exists() and legacy.exists():
+        return legacy
+    return preferred
+
+
+def find_database(data_dir: Path) -> Path | None:
+    for name in (DB_NAME, LEGACY_DB_NAME):
+        candidate = data_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def utc_now() -> str:
@@ -98,15 +121,18 @@ def create_backup(data_dir: Path, output: Path) -> dict[str, Any]:
     data_dir = data_dir.resolve()
     if not data_dir.is_dir():
         raise SystemExit(f"data directory not found: {data_dir}")
-    if not (data_dir / "vela.db").is_file():
-        raise SystemExit(f"vela.db not found in {data_dir}")
+    source_db = find_database(data_dir)
+    if source_db is None:
+        raise SystemExit(
+            f"{DB_NAME} not found in {data_dir} (legacy {LEGACY_DB_NAME} also checked)"
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix="vela-backup-") as temp_name:
+    with tempfile.TemporaryDirectory(prefix="skein-backup-") as temp_name:
         staging = Path(temp_name) / ARCHIVE_ROOT
         payload = staging / "data"
         payload.mkdir(parents=True)
-        schema_version = sqlite_backup(data_dir / "vela.db", payload / "vela.db")
+        schema_version = sqlite_backup(source_db, payload / DB_NAME)
         for directory in DIRECTORIES:
             copy_filtered_tree(data_dir / directory, payload / directory)
         for file_name in OPTIONAL_FILES:
@@ -134,7 +160,7 @@ def create_backup(data_dir: Path, output: Path) -> dict[str, Any]:
             "excluded": [
                 "run/ (IPC token and sockets)",
                 "daemon.lock / gui.lock / gui.activate",
-                "vela.db-wal / vela.db-shm (compacted into the consistent DB copy)",
+                f"{DB_NAME}-wal / {DB_NAME}-shm (compacted into the consistent DB copy)",
                 "OS keychain entries (back up/export separately if the vault uses keychain)",
             ],
             "files": files,
@@ -176,10 +202,14 @@ def create_backup(data_dir: Path, output: Path) -> dict[str, Any]:
 
 
 def safe_extract(archive_path: Path, destination: Path) -> None:
+    roots = (ARCHIVE_ROOT, LEGACY_ARCHIVE_ROOT)
     with tarfile.open(archive_path, "r:gz") as archive:
         for member in archive.getmembers():
             name = member.name
-            if not name.startswith(f"{ARCHIVE_ROOT}/") or ".." in Path(name).parts:
+            if (
+                not any(name.startswith(f"{root}/") for root in roots)
+                or ".." in Path(name).parts
+            ):
                 raise SystemExit(f"unsafe archive member: {name}")
             if member.issym() or member.islnk() or member.isdev():
                 raise SystemExit(f"unsupported archive member type: {name}")
@@ -187,12 +217,19 @@ def safe_extract(archive_path: Path, destination: Path) -> None:
 
 
 def load_and_verify(extracted: Path) -> tuple[dict[str, Any], Path]:
-    root = extracted / ARCHIVE_ROOT
-    manifest_path = root / "manifest.json"
-    if not manifest_path.is_file():
+    root = next(
+        (
+            extracted / name
+            for name in (ARCHIVE_ROOT, LEGACY_ARCHIVE_ROOT)
+            if (extracted / name / "manifest.json").is_file()
+        ),
+        None,
+    )
+    if root is None:
         raise SystemExit("backup manifest.json is missing")
+    manifest_path = root / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("schema") != SCHEMA_VERSION:
+    if manifest.get("schema") not in {SCHEMA_VERSION, LEGACY_SCHEMA_VERSION}:
         raise SystemExit(f"unsupported backup schema: {manifest.get('schema')}")
     data_root = root / "data"
     for relative, expected in manifest.get("files", {}).items():
@@ -203,9 +240,16 @@ def load_and_verify(extracted: Path) -> tuple[dict[str, Any], Path]:
             raise SystemExit(f"backup size mismatch: {relative}")
         if sha256_file(path) != expected.get("sha256"):
             raise SystemExit(f"backup SHA-256 mismatch: {relative}")
-    db_path = data_root / "vela.db"
-    if not db_path.is_file():
-        raise SystemExit("backup does not contain vela.db")
+    db_path = next(
+        (
+            data_root / name
+            for name in (DB_NAME, LEGACY_DB_NAME)
+            if (data_root / name).is_file()
+        ),
+        None,
+    )
+    if db_path is None:
+        raise SystemExit(f"backup does not contain {DB_NAME}")
     connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         result = connection.execute("PRAGMA integrity_check").fetchone()[0]
@@ -237,15 +281,19 @@ def restore_backup(archive_path: Path, data_dir: Path, force: bool) -> dict[str,
     data_dir = data_dir.resolve()
     if daemon_socket_live(data_dir):
         raise SystemExit(
-            "the Vela daemon appears to be running for this data directory; stop it before restore"
+            "the Skein daemon appears to be running for this data directory; stop it before restore"
         )
-    existing_db = data_dir / "vela.db"
-    if existing_db.exists() and not force:
+    existing_dbs = [
+        data_dir / name
+        for name in (DB_NAME, LEGACY_DB_NAME)
+        if (data_dir / name).exists()
+    ]
+    if existing_dbs and not force:
         raise SystemExit(
-            f"{existing_db} already exists; pass --force after stopping the daemon to replace it"
+            f"{existing_dbs[0]} already exists; pass --force after stopping the daemon to replace it"
         )
 
-    with tempfile.TemporaryDirectory(prefix="vela-restore-") as temp_name:
+    with tempfile.TemporaryDirectory(prefix="skein-restore-") as temp_name:
         temp = Path(temp_name)
         safe_extract(archive_path, temp)
         manifest, data_root = load_and_verify(temp)
@@ -258,13 +306,18 @@ def restore_backup(archive_path: Path, data_dir: Path, force: bool) -> dict[str,
             )
 
         pre_restore_backup = None
-        if existing_db.exists():
+        if existing_dbs:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             pre_restore_backup = data_dir.parent / f"{data_dir.name}-pre-restore-{stamp}.tar.gz"
             create_backup(data_dir, pre_restore_backup)
 
         data_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(data_root / "vela.db", data_dir / "vela.db")
+        source_db = next(
+            path
+            for path in (data_root / DB_NAME, data_root / LEGACY_DB_NAME)
+            if path.is_file()
+        )
+        shutil.copy2(source_db, data_dir / DB_NAME)
         for directory in DIRECTORIES:
             source = data_root / directory
             target = data_dir / directory
@@ -298,7 +351,7 @@ def restore_backup(archive_path: Path, data_dir: Path, force: bool) -> dict[str,
 
 
 def inspect_backup(archive_path: Path) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="vela-inspect-") as temp_name:
+    with tempfile.TemporaryDirectory(prefix="skein-inspect-") as temp_name:
         temp = Path(temp_name)
         safe_extract(archive_path, temp)
         manifest, _ = load_and_verify(temp)

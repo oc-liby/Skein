@@ -27,19 +27,22 @@ struct Args {
     /// Override the local IPC endpoint (Unix socket path or Windows pipe name).
     #[arg(long, env = "SKEIN_IPC_ENDPOINT")]
     ipc: Option<String>,
-    /// Log filter, e.g. "info" or "skein_daemon=debug".
-    #[arg(long, env = "SKEIN_LOG", default_value = "info")]
-    log: String,
+    /// Log filter (default: "info"), e.g. "info" or "skein_daemon=debug".
+    #[arg(long, env = "SKEIN_LOG")]
+    log: Option<String>,
     /// Log encoding for collectors or humans.
     #[arg(long, value_enum, default_value_t = LogFormat::Text)]
     log_format: LogFormat,
-    /// Local Prometheus metrics listen address (loopback only; `off` disables).
-    #[arg(
-        long,
-        env = "SKEIN_DAEMON_METRICS_LISTEN",
-        default_value = "127.0.0.1:9187"
-    )]
-    metrics_listen: String,
+    /// Local Prometheus metrics listen address (default: 127.0.0.1:9187; loopback only; `off` disables).
+    #[arg(long, env = "SKEIN_DAEMON_METRICS_LISTEN")]
+    metrics_listen: Option<String>,
+}
+
+fn legacy_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 fn init_tracing(filter: &str, format: LogFormat) -> Result<(), String> {
@@ -69,7 +72,12 @@ fn init_tracing(filter: &str, format: LogFormat) -> Result<(), String> {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    if let Err(error) = init_tracing(&args.log, args.log_format) {
+    let log = args
+        .log
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| legacy_env("VELA_LOG"))
+        .unwrap_or_else(|| "info".to_owned());
+    if let Err(error) = init_tracing(&log, args.log_format) {
         eprintln!("failed to initialize logging: {error}");
         std::process::exit(1);
     }
@@ -81,9 +89,14 @@ async fn main() {
             std::process::exit(error.code.exit_code());
         }
     };
-    config.metrics_listen = match args.metrics_listen.trim().to_ascii_lowercase().as_str() {
+    let metrics_listen = args
+        .metrics_listen
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| legacy_env("VELA_DAEMON_METRICS_LISTEN"))
+        .unwrap_or_else(|| "127.0.0.1:9187".to_owned());
+    config.metrics_listen = match metrics_listen.trim().to_ascii_lowercase().as_str() {
         "" | "off" | "none" | "disabled" => None,
-        _ => Some(args.metrics_listen.trim().to_owned()),
+        _ => Some(metrics_listen.trim().to_owned()),
     };
 
     let daemon = match spawn_daemon(config).await {

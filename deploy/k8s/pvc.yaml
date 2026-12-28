@@ -1,6 +1,6 @@
 # Shared weak-state storage for coordination and relay instances.
 #
-# Vela coordination/relay instances share CA material, the SQLite database
+# Skein coordination/relay instances share CA material, the SQLite database
 # (server.db) used for node records/VIPs/quotas/weak state, and relay load
 # heartbeats. This manifest uses a ReadWriteMany volume suitable for a
 # same-region cluster with a POSIX-locking NFS/CephFS class.
@@ -10,8 +10,8 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: vela-data
-  namespace: vela-system
+  name: skein-data
+  namespace: skein-system
 spec:
   accessModes:
     - ReadWriteMany

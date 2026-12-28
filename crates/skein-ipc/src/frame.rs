@@ -1,13 +1,14 @@
 //! Length-prefixed binary framing for local IPC.
 //!
 //! Header layout (16 bytes, network byte order):
-//! `magic[4]="SKEIN" | version u16 | kind u8 | flags u8 | correlation_id u32 | payload_len u32`
+//! `magic[4]="VELA" | version u16 | kind u8 | flags u8 | correlation_id u32 | payload_len u32`
 
 use serde::{Serialize, de::DeserializeOwned};
 use skein_types::{ErrorCode, SkeinError, SkeinResult, version::MAX_IPC_FRAME_BYTES};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const FRAME_MAGIC: [u8; 4] = *b"SKEIN";
+// The IPC framing magic is part of wire protocol v1 and stays stable across the rename.
+pub const FRAME_MAGIC: [u8; 4] = *b"VELA";
 pub const FRAME_HEADER_LEN: usize = 16;
 const SUPPORTED_FRAME_VERSION: u16 = 1;
 
@@ -292,7 +293,7 @@ mod tests {
             b"{\"ok\":true}".to_vec(),
         );
         let bytes = frame.to_bytes().unwrap();
-        assert_eq!(&bytes[0..4], b"SKEIN");
+        assert_eq!(&bytes[0..4], b"VELA");
         assert_eq!(&bytes[4..6], &[0, 1]);
         assert_eq!(bytes[6], 0x10);
         assert_eq!(bytes[7], 0);

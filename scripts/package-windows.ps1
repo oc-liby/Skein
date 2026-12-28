@@ -36,31 +36,31 @@ if ([string]::IsNullOrWhiteSpace($env:VCTOOLS_REDIST_DIR)) {
 }
 
 if (-not $SkipBuild) {
-    $Frontend = Join-Path $RootDir "crates\vela-gui\frontend"
+    $Frontend = Join-Path $RootDir "crates\skein-gui\frontend"
     if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
         npm ci --prefix $Frontend
         if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
     }
     npm run build --prefix $Frontend
     if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
-    cargo build --release --locked -p vela-gui -p vela-daemon -p vela-cli -p vela-agent -p vela-server
+    cargo build --release --locked -p skein-gui -p skein-daemon -p skein-cli -p skein-agent -p skein-server
     if ($LASTEXITCODE -ne 0) { throw "cargo release build failed" }
 }
 
 $Target = ((& rustc -vV) | Where-Object { $_ -like "host:*" } | Select-Object -First 1).Substring(5).Trim()
 if ([string]::IsNullOrWhiteSpace($Target)) { throw "cannot determine Rust host target triple" }
 
-$BinariesDir = Join-Path $RootDir "crates\vela-gui\binaries"
+$BinariesDir = Join-Path $RootDir "crates\skein-gui\binaries"
 New-Item -ItemType Directory -Force -Path $BinariesDir | Out-Null
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\vela-daemon.exe") `
-    -Destination (Join-Path $BinariesDir "vela-daemon-$Target.exe")
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\vela.exe") `
-    -Destination (Join-Path $BinariesDir "vela-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein-daemon.exe") `
+    -Destination (Join-Path $BinariesDir "skein-daemon-$Target.exe")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\skein.exe") `
+    -Destination (Join-Path $BinariesDir "skein-$Target.exe")
 
 $WintunStaged = $false
 $WintunLicenseStaged = $false
 if (-not $SkipWintun) {
-    $ResourceDir = Join-Path $RootDir "crates\vela-gui\tauri-resources"
+    $ResourceDir = Join-Path $RootDir "crates\skein-gui\tauri-resources"
     if (-not [string]::IsNullOrWhiteSpace($WintunDll)) {
         if (-not (Test-Path -LiteralPath $WintunDll)) {
             throw "WintunDll not found: $WintunDll"
@@ -85,7 +85,7 @@ $Override = @{
         beforeBuildCommand = $null
     }
     bundle = @{
-        externalBin = @("binaries/vela-daemon", "binaries/vela")
+        externalBin = @("binaries/skein-daemon", "binaries/skein")
     }
 }
 if ($WintunStaged) {
@@ -125,22 +125,22 @@ if (-not $SkipSign) {
 }
 
 $Version = (Select-String -Path (Join-Path $RootDir "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-$PortableName = "vela-$Version-windows-x64"
+$PortableName = "skein-$Version-windows-x64"
 $PortableDir = Join-Path $RootDir "target\package-windows\$PortableName"
 if (Test-Path -LiteralPath $PortableDir) { Remove-Item -Recurse -Force -LiteralPath $PortableDir }
 New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
-foreach ($name in "vela-gui.exe", "vela-daemon.exe", "vela.exe", "vela-agent.exe", "vela-server.exe") {
+foreach ($name in "skein-gui.exe", "skein-daemon.exe", "skein.exe", "skein-agent.exe", "skein-server.exe") {
     Copy-Item -Force -LiteralPath (Join-Path $RootDir "target\release\$name") -Destination $PortableDir
 }
 if ($WintunStaged) {
-    Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\vela-gui\tauri-resources\wintun.dll") -Destination $PortableDir
+    Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\skein-gui\tauri-resources\wintun.dll") -Destination $PortableDir
     if ($WintunLicenseStaged) {
-        Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\vela-gui\tauri-resources\wintun-LICENSE.txt") -Destination $PortableDir
+        Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\skein-gui\tauri-resources\wintun-LICENSE.txt") -Destination $PortableDir
     }
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir "scripts"), (Join-Path $PortableDir "deploy\windows") | Out-Null
 Copy-Item -Force -LiteralPath (Join-Path $RootDir "scripts\install-daemon.ps1") -Destination (Join-Path $PortableDir "scripts")
-Copy-Item -Force -LiteralPath (Join-Path $RootDir "deploy\windows\vela-daemon-service.xml") -Destination (Join-Path $PortableDir "deploy\windows")
+Copy-Item -Force -LiteralPath (Join-Path $RootDir "deploy\windows\skein-daemon-service.xml") -Destination (Join-Path $PortableDir "deploy\windows")
 Copy-Item -Force -LiteralPath (Join-Path $RootDir "README.md"), (Join-Path $RootDir "THIRD_PARTY_LICENSES.md"), (Join-Path $RootDir "sbom.cdx.json") -Destination $PortableDir
 if (Test-Path -LiteralPath (Join-Path $RootDir "docs")) {
     Copy-Item -Recurse -Force -LiteralPath (Join-Path $RootDir "docs") -Destination $PortableDir

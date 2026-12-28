@@ -43,33 +43,33 @@ TARGET="$(rustc -vV | awk '/^host:/ { print $2 }')"
 [[ -n "${TARGET}" ]] || { echo "error: cannot determine Rust target triple" >&2; exit 1; }
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-  if [[ ! -d "${ROOT_DIR}/crates/vela-gui/frontend/node_modules" ]]; then
-    npm ci --prefix "${ROOT_DIR}/crates/vela-gui/frontend"
+  if [[ ! -d "${ROOT_DIR}/crates/skein-gui/frontend/node_modules" ]]; then
+    npm ci --prefix "${ROOT_DIR}/crates/skein-gui/frontend"
   fi
-  npm run build --prefix "${ROOT_DIR}/crates/vela-gui/frontend"
+  npm run build --prefix "${ROOT_DIR}/crates/skein-gui/frontend"
   cargo build --release --locked \
-    -p vela-gui -p vela-daemon -p vela-cli -p vela-agent -p vela-server
+    -p skein-gui -p skein-daemon -p skein-cli -p skein-agent -p skein-server
 fi
 
 BIN_DIR="${TARGET_DIR}/release"
-for binary in vela-gui vela-daemon vela vela-agent vela-server; do
+for binary in skein-gui skein-daemon skein skein-agent skein-server; do
   [[ -x "${BIN_DIR}/${binary}" ]] || {
     echo "error: missing release binary ${BIN_DIR}/${binary}" >&2
     exit 1
   }
 done
 
-mkdir -p "${ROOT_DIR}/crates/vela-gui/binaries" "${WORK_DIR}" "${OUT_DIR}"
-install -m 0755 "${BIN_DIR}/vela-daemon" \
-  "${ROOT_DIR}/crates/vela-gui/binaries/vela-daemon-${TARGET}"
-install -m 0755 "${BIN_DIR}/vela" \
-  "${ROOT_DIR}/crates/vela-gui/binaries/vela-${TARGET}"
+mkdir -p "${ROOT_DIR}/crates/skein-gui/binaries" "${WORK_DIR}" "${OUT_DIR}"
+install -m 0755 "${BIN_DIR}/skein-daemon" \
+  "${ROOT_DIR}/crates/skein-gui/binaries/skein-daemon-${TARGET}"
+install -m 0755 "${BIN_DIR}/skein" \
+  "${ROOT_DIR}/crates/skein-gui/binaries/skein-${TARGET}"
 
 OVERRIDE="${WORK_DIR}/tauri.macos.override.json"
 cat > "${OVERRIDE}" <<'JSON'
 {
   "bundle": {
-    "externalBin": ["binaries/vela-daemon", "binaries/vela"]
+    "externalBin": ["binaries/skein-daemon", "binaries/skein"]
   }
 }
 JSON
@@ -86,8 +86,8 @@ fi
 "${TAURI_CMD[@]}" build --config "${OVERRIDE}" --bundles app
 
 APP_PATH="$(find "${TARGET_DIR}/release/bundle/macos" -maxdepth 1 -name '*.app' -type d | head -1)"
-[[ -n "${APP_PATH}" && -x "${APP_PATH}/Contents/MacOS/vela-daemon" ]] || {
-  echo "error: Vela.app or its bundled vela-daemon sidecar was not found" >&2
+[[ -n "${APP_PATH}" && -x "${APP_PATH}/Contents/MacOS/skein-daemon" ]] || {
+  echo "error: Skein.app or its bundled skein-daemon sidecar was not found" >&2
   exit 1
 }
 
@@ -96,8 +96,8 @@ if [[ "${SKIP_SIGN}" -eq 0 ]]; then
 fi
 
 ARCH="$(uname -m)"
-DMG_NAME="vela-${VERSION}-macos-${ARCH}.dmg"
-PKG_NAME="vela-${VERSION}-macos-${ARCH}.pkg"
+DMG_NAME="skein-${VERSION}-macos-${ARCH}.dmg"
+PKG_NAME="skein-${VERSION}-macos-${ARCH}.pkg"
 DMG_PATH="${OUT_DIR}/${DMG_NAME}"
 PKG_PATH="${OUT_DIR}/${PKG_NAME}"
 rm -f "${DMG_PATH}" "${PKG_PATH}"
@@ -105,32 +105,32 @@ rm -f "${DMG_PATH}" "${PKG_PATH}"
 DMG_STAGE="${WORK_DIR}/dmg"
 rm -rf "${DMG_STAGE}"
 mkdir -p "${DMG_STAGE}"
-cp -R "${APP_PATH}" "${DMG_STAGE}/Vela.app"
+cp -R "${APP_PATH}" "${DMG_STAGE}/Skein.app"
 ln -s /Applications "${DMG_STAGE}/Applications"
-hdiutil create -volname "Vela" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}" >/dev/null
+hdiutil create -volname "Skein" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}" >/dev/null
 
 PKG_ROOT="${WORK_DIR}/pkg-root"
 rm -rf "${PKG_ROOT}"
 mkdir -p "${PKG_ROOT}/Applications" "${PKG_ROOT}/Library/LaunchAgents" \
-  "${PKG_ROOT}/usr/local/bin" "${PKG_ROOT}/usr/local/share/doc/vela"
-cp -R "${APP_PATH}" "${PKG_ROOT}/Applications/Vela.app"
-for binary in vela vela-daemon vela-agent vela-server; do
+  "${PKG_ROOT}/usr/local/bin" "${PKG_ROOT}/usr/local/share/doc/skein"
+cp -R "${APP_PATH}" "${PKG_ROOT}/Applications/Skein.app"
+for binary in skein skein-daemon skein-agent skein-server; do
   install -m 0755 "${BIN_DIR}/${binary}" "${PKG_ROOT}/usr/local/bin/${binary}"
 done
-install -m 0644 "${ROOT_DIR}/deploy/launchd/dev.vela.daemon.plist" \
-  "${PKG_ROOT}/Library/LaunchAgents/dev.vela.daemon.plist"
-install -m 0644 "${ROOT_DIR}/README.md" "${PKG_ROOT}/usr/local/share/doc/vela/README.md"
+install -m 0644 "${ROOT_DIR}/deploy/launchd/dev.skein.daemon.plist" \
+  "${PKG_ROOT}/Library/LaunchAgents/dev.skein.daemon.plist"
+install -m 0644 "${ROOT_DIR}/README.md" "${PKG_ROOT}/usr/local/share/doc/skein/README.md"
 install -m 0644 "${ROOT_DIR}/THIRD_PARTY_LICENSES.md" \
-  "${PKG_ROOT}/usr/local/share/doc/vela/THIRD_PARTY_LICENSES.md"
+  "${PKG_ROOT}/usr/local/share/doc/skein/THIRD_PARTY_LICENSES.md"
 install -m 0644 "${ROOT_DIR}/sbom.cdx.json" \
-  "${PKG_ROOT}/usr/local/share/doc/vela/sbom.cdx.json"
+  "${PKG_ROOT}/usr/local/share/doc/skein/sbom.cdx.json"
 if [[ -d "${ROOT_DIR}/docs" ]]; then
-  mkdir -p "${PKG_ROOT}/usr/local/share/doc/vela/docs"
-  cp -R "${ROOT_DIR}/docs/." "${PKG_ROOT}/usr/local/share/doc/vela/docs/"
-  find "${PKG_ROOT}/usr/local/share/doc/vela/docs" -type f -exec chmod 0644 {} +
+  mkdir -p "${PKG_ROOT}/usr/local/share/doc/skein/docs"
+  cp -R "${ROOT_DIR}/docs/." "${PKG_ROOT}/usr/local/share/doc/skein/docs/"
+  find "${PKG_ROOT}/usr/local/share/doc/skein/docs" -type f -exec chmod 0644 {} +
 fi
 pkgbuild --root "${PKG_ROOT}" \
-  --identifier dev.vela.ssh-manager.pkg \
+  --identifier dev.skein.ssh-manager.pkg \
   --version "${VERSION}" \
   --install-location / \
   "${PKG_PATH}"

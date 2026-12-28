@@ -1,23 +1,23 @@
 [Unit]
-Description=Vela local SSH manager daemon (system service)
-Documentation=file:///usr/share/doc/vela/README.md
+Description=Skein local SSH manager daemon (system service)
+Documentation=file:///usr/share/doc/skein/README.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=vela
-Group=vela
-ExecStart=/usr/bin/vela-daemon --data-dir /var/lib/vela --log info
+User=skein
+Group=skein
+ExecStart=/usr/bin/skein-daemon --data-dir /var/lib/skein --log info
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15
-StateDirectory=vela
+StateDirectory=skein
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/vela
+ReadWritePaths=/var/lib/skein
 LockPersonality=true
 RestrictRealtime=true
 RestrictSUIDSGID=true

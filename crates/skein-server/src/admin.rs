@@ -171,9 +171,13 @@ fn verify_admin_peer(stream: &tokio_rustls::server::TlsStream<TcpStream>) -> boo
         return false;
     };
     match skein_network::crypto::common_name_from_der(cert.as_ref()) {
-        Ok(name) => name == "vela-admin",
+        Ok(name) => is_admin_common_name(&name),
         Err(_) => false,
     }
+}
+
+fn is_admin_common_name(name: &str) -> bool {
+    matches!(name, "skein-admin" | "vela-admin")
 }
 
 async fn handle_admin_connection(
@@ -747,4 +751,16 @@ impl AdminClient {
 pub fn admin_url(host: &str, admin_listen: &str) -> Option<String> {
     let addr: SocketAddr = admin_listen.parse().ok()?;
     Some(format!("https://{host}:{}", addr.port()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_admin_common_name;
+
+    #[test]
+    fn accepts_current_and_legacy_admin_common_names() {
+        assert!(is_admin_common_name("skein-admin"));
+        assert!(is_admin_common_name("vela-admin"));
+        assert!(!is_admin_common_name("node"));
+    }
 }

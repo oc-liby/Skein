@@ -1,13 +1,13 @@
 {
   "region": "cn-east",
   "role": "signaling_only",
-  "data_dir": "/var/lib/vela-server",
+  "data_dir": "/var/lib/skein-server",
   "coordination": {
     "listen": "0.0.0.0:7443",
     "tls": {
-      "cert_file": "/etc/vela/tls/coordination.crt",
-      "key_file": "/etc/vela/tls/coordination.key",
-      "client_ca_file": "/etc/vela/tls/node-ca.crt"
+      "cert_file": "/etc/skein/tls/coordination.crt",
+      "key_file": "/etc/skein/tls/coordination.key",
+      "client_ca_file": "/etc/skein/tls/node-ca.crt"
     }
   },
   "observability": {
@@ -23,9 +23,9 @@
   "shared_state": {
     "backend": "redis",
     "url": "redis://redis.internal:6379/0",
-    "key_prefix": "vela/shared/",
-    "username": "vela",
-    "password_file": "/etc/vela/secrets/redis.pass",
+    "key_prefix": "skein/shared/",
+    "username": "skein",
+    "password_file": "/etc/skein/secrets/redis.pass",
     "connect_timeout_ms": 1500,
     "request_timeout_ms": 2000,
     "on_unavailable": "fail",

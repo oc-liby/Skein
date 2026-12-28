@@ -1,12 +1,12 @@
 [Unit]
-Description=Vela local SSH manager daemon
-Documentation=file:///usr/share/doc/vela/README.md
+Description=Skein local SSH manager daemon
+Documentation=file:///usr/share/doc/skein/README.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/vela-daemon --log info
+ExecStart=/usr/bin/skein-daemon --log info
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

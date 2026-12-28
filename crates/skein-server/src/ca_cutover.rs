@@ -467,7 +467,7 @@ fn reissue_admin_certificates(
     let common_name = if paths.admin_cert.is_file() {
         common_name_from_pem(&read_required(&paths.admin_cert)?)?
     } else {
-        "vela-admin".to_owned()
+        "skein-admin".to_owned()
     };
     let issued = admin_ca.issue_client_certificate(&common_name, 3650)?;
     atomic_write_cert(&paths.admin_cert, &issued.cert_pem)?;

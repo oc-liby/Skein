@@ -1,8 +1,8 @@
 <service>
-  <id>VelaDaemon</id>
-  <name>Vela SSH Manager Daemon</name>
-  <description>Local Vela SSH manager, terminal, and virtual-LAN daemon. This is a regular local service, not a remote shell or C2 component.</description>
-  <executable>@@VELA_DAEMON_EXE@@</executable>
+  <id>SkeinDaemon</id>
+  <name>Skein SSH Manager Daemon</name>
+  <description>Local Skein SSH manager, terminal, and virtual-LAN daemon. This is a regular local service, not a remote shell or C2 component.</description>
+  <executable>@@SKEIN_DAEMON_EXE@@</executable>
   <arguments>--data-dir "@@DATA_DIR@@" --log info</arguments>
   <workingdirectory>@@INSTALL_DIR@@</workingdirectory>
   <logpath>@@LOG_DIR@@</logpath>

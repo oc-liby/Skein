@@ -300,8 +300,8 @@ def render_license_markdown(
             "",
             "- The inventory includes Windows, macOS, and wasm-only dependencies from",
             "  `Cargo.lock`, not just the Linux build graph.",
-            "- Workspace crates (`vela-*`) are first-party source; they appear in",
-            "  `sbom.cdx.json` with `vela:first_party=true`.",
+            "- Workspace crates (`skein-*`) are first-party source; they appear in",
+            "  `sbom.cdx.json` with `skein:first_party=true`.",
             "- Missing license data is reported as `UNKNOWN`; CI fails if any package",
             "  remains unknown.",
             "",
@@ -343,13 +343,13 @@ def render_sbom(
             continue
         workspace_components.append(
             {
-                "type": "application" if package["name"] == "vela-server" else "library",
+                "type": "application" if package["name"] == "skein-server" else "library",
                 "bom-ref": package_ref(package["name"], package["version"]),
                 "name": package["name"],
                 "version": package["version"],
-                "licenses": [{"expression": "LicenseRef-Vela"}],
+                "licenses": [{"expression": "LicenseRef-Skein"}],
                 "purl": package_ref(package["name"], package["version"]),
-                "properties": [{"name": "vela:first_party", "value": "true"}],
+                "properties": [{"name": "skein:first_party", "value": "true"}],
             }
         )
     workspace_components.sort(key=lambda item: item["name"])
@@ -384,15 +384,15 @@ def render_sbom(
         "metadata": {
             "tools": [
                 {
-                    "vendor": "Vela",
-                    "name": "vela-supply-chain-generator",
+                    "vendor": "Skein",
+                    "name": "skein-supply-chain-generator",
                     "version": "1.0.0",
                 }
             ],
             "component": {
                 "type": "application",
-                "bom-ref": f"pkg:cargo/vela-workspace@{workspace_version}",
-                "name": "vela",
+                "bom-ref": f"pkg:cargo/skein-workspace@{workspace_version}",
+                "name": "skein",
                 "version": workspace_version,
             },
         },

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate a multi-instance Vela configuration for deploy/docker/compose.yaml.
+# Generate a multi-instance Skein configuration for deploy/docker/compose.yaml.
 #
 # Writes:
 #   <out>/data/{ca.crt,ca.key,server.crt,server.key,admin*,ticket*,server.db}
@@ -9,15 +9,15 @@
 #   loopback (default)  advertise 127.0.0.1 host-mapped ports from compose.yaml
 #   domain              advertise quic://<name>.<domain>:7443/7444
 #
-# The shared data directory is mounted into containers at /var/lib/vela-server.
+# The shared data directory is mounted into containers at /var/lib/skein-server.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT="${VELA_CLUSTER_DIR:-$ROOT/deploy/docker}"
-MODE="${VELA_CLUSTER_MODE:-loopback}"
-DOMAIN="${VELA_DOMAIN:-example.com}"
-CIDR="${VELA_CIDR:-10.88.0.0/24}"
-CONTAINER_DATA_DIR="${VELA_CONTAINER_DATA_DIR:-/var/lib/vela-server}"
+OUT="${SKEIN_CLUSTER_DIR:-$ROOT/deploy/docker}"
+MODE="${SKEIN_CLUSTER_MODE:-loopback}"
+DOMAIN="${SKEIN_DOMAIN:-example.com}"
+CIDR="${SKEIN_CIDR:-10.88.0.0/24}"
+CONTAINER_DATA_DIR="${SKEIN_CONTAINER_DATA_DIR:-/var/lib/skein-server}"
 REGION_A="region-a"
 REGION_B="region-b"
 
@@ -41,15 +41,15 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
-VELA_BIN="${VELA_SERVER_BIN:-}"
-if [[ -z "$VELA_BIN" ]]; then
-  if [[ -x "$ROOT/target/release/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/release/vela-server"
-  elif [[ -x "$ROOT/target/debug/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/debug/vela-server"
+SKEIN_BIN="${SKEIN_SERVER_BIN:-}"
+if [[ -z "$SKEIN_BIN" ]]; then
+  if [[ -x "$ROOT/target/release/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/release/skein-server"
+  elif [[ -x "$ROOT/target/debug/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/debug/skein-server"
   else
-    (cd "$ROOT" && cargo build --release -p vela-server --bin vela-server)
-    VELA_BIN="$ROOT/target/release/vela-server"
+    (cd "$ROOT" && cargo build --release -p skein-server --bin skein-server)
+    SKEIN_BIN="$ROOT/target/release/skein-server"
   fi
 fi
 
@@ -77,7 +77,7 @@ else
 fi
 
 if [[ ! -f "$DATA_DIR/ca.key" ]]; then
-  "$VELA_BIN" --json init \
+  "$SKEIN_BIN" --json init \
     --data-dir "$DATA_DIR" \
     --region "$REGION_A" \
     --role signaling-only \
@@ -85,7 +85,7 @@ if [[ ! -f "$DATA_DIR/ca.key" ]]; then
     --admin-listen 0.0.0.0:7445 \
     --metrics-listen 0.0.0.0:9100 \
     --health-listen 0.0.0.0:8080 \
-    --network-name "vela-cluster" \
+    --network-name "skein-cluster" \
     --cidr "$CIDR" \
     "${DOMAIN_ARGS[@]}" >/dev/null
 fi

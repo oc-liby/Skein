@@ -509,7 +509,10 @@ fn read_lock_pid(path: &Path) -> Option<u32> {
 }
 
 fn locate_daemon_binary() -> Option<PathBuf> {
-    if let Some(explicit) = env::var_os("SKEIN_DAEMON_BIN") {
+    if let Some(explicit) = env::var_os("SKEIN_DAEMON_BIN")
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var_os("VELA_DAEMON_BIN").filter(|value| !value.is_empty()))
+    {
         let path = PathBuf::from(explicit);
         if path.is_file() {
             return Some(path);

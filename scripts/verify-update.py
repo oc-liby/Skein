@@ -72,8 +72,11 @@ def main() -> None:
 
     verify_signature(args.manifest, args.signature, args.public_key)
     manifest: dict[str, Any] = json.loads(args.manifest.read_text(encoding="utf-8"))
-    if manifest.get("schema") != "vela.update.v1":
-        raise SystemExit(f"unsupported manifest schema: {manifest.get('schema')}")
+    if manifest.get("schema") not in {"skein.update.v1", "vela.update.v1"}:
+        raise SystemExit(
+            f"unsupported manifest schema: {manifest.get('schema')} "
+            "(expected skein.update.v1 or legacy vela.update.v1)"
+        )
     if not manifest.get("signature_required", True):
         raise SystemExit("manifest has signature_required=false; refusing unsigned update mode")
 

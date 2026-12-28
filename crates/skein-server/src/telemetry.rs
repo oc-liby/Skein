@@ -82,6 +82,7 @@ fn sanitize_value(value: &str) -> String {
     if value.contains("BEGIN ")
         || value.contains("PRIVATE KEY")
         || lower.contains("skein_enroll_")
+        || lower.contains("vela_enroll_")
         || lower.contains("password=")
         || lower.contains("token=")
     {

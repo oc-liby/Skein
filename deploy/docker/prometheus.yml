@@ -3,7 +3,7 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  - job_name: vela-server
+  - job_name: skein-server
     static_configs:
       - targets:
           - coord-a:9100

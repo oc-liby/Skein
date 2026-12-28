@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Repeatable load / quota benchmark harness for Vela M5.
+# Repeatable load / quota benchmark harness for Skein M5.
 #
 # Usage:
 #   PROFILE=debug NODE_PAIRS=2 PACKETS=64 PACKET_BYTES=4096 QUOTA_KIB=64 \
-#     deploy/scripts/load-test.sh > /tmp/vela-load.json
+#     deploy/scripts/load-test.sh > /tmp/skein-load.json
 #
 # PROFILE defaults to release. Results are JSON printed to stdout.
 set -euo pipefail
@@ -22,10 +22,10 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 
 cd "$ROOT"
-echo "# vela M5 load benchmark (profile=$PROFILE node_pairs=$NODE_PAIRS packets=$PACKETS packet_bytes=$PACKET_BYTES quota_kib=$QUOTA_KIB)" >&2
+echo "# skein M5 load benchmark (profile=$PROFILE node_pairs=$NODE_PAIRS packets=$PACKETS packet_bytes=$PACKET_BYTES quota_kib=$QUOTA_KIB)" >&2
 
 echo '{"scenario":"load"}' >/dev/null
-cargo run -q "${CARGO_FLAGS[@]}" -p vela-agent --example m5_drill -- \
+cargo run -q "${CARGO_FLAGS[@]}" -p skein-agent --example m5_drill -- \
   --scenario load \
   --node-pairs "$NODE_PAIRS" \
   --packets "$PACKETS" \
@@ -33,7 +33,7 @@ cargo run -q "${CARGO_FLAGS[@]}" -p vela-agent --example m5_drill -- \
   --quota-kib "$QUOTA_KIB" \
   --timeout-s "$TIMEOUT_S"
 
-cargo run -q "${CARGO_FLAGS[@]}" -p vela-agent --example m5_drill -- \
+cargo run -q "${CARGO_FLAGS[@]}" -p skein-agent --example m5_drill -- \
   --scenario quota \
   --packets "$PACKETS" \
   --packet-bytes "$PACKET_BYTES" \

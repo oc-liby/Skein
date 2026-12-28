@@ -1038,13 +1038,21 @@ fn resolve_optional_token(args: &EnrollmentTokenArgs) -> SkeinResult<Option<Stri
         }
         return Ok(Some(token.to_owned()));
     }
-    if let Ok(token) = std::env::var("SKEIN_ENROLL_TOKEN") {
-        let token = token.trim();
-        if !token.is_empty() {
-            return Ok(Some(token.to_owned()));
-        }
+    if let Some(token) = enrollment_token_from_env() {
+        return Ok(Some(token));
     }
     Ok(None)
+}
+
+fn enrollment_token_from_env() -> Option<String> {
+    ["SKEIN_ENROLL_TOKEN", "VELA_ENROLL_TOKEN"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|token| token.trim().to_owned())
+                .filter(|token| !token.is_empty())
+        })
 }
 
 fn resolve_required_token(args: &EnrollmentTokenArgs) -> SkeinResult<String> {

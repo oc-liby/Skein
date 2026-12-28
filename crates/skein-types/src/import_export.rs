@@ -15,6 +15,7 @@ use crate::ssh::{
 };
 
 pub const HOST_EXPORT_FORMAT: &str = "skein.hosts";
+pub const LEGACY_HOST_EXPORT_FORMAT: &str = "vela.hosts";
 pub const HOST_EXPORT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -2,24 +2,24 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: relay
-  namespace: vela-system
+  namespace: skein-system
   labels:
-    app.kubernetes.io/name: vela-server
+    app.kubernetes.io/name: skein-server
     app.kubernetes.io/component: relay
 spec:
-  serviceName: vela-relay-headless
+  serviceName: skein-relay-headless
   replicas: 2
   podManagementPolicy: Parallel
   selector:
     matchLabels:
-      app.kubernetes.io/name: vela-server
+      app.kubernetes.io/name: skein-server
       app.kubernetes.io/component: relay
   updateStrategy:
     type: RollingUpdate
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: vela-server
+        app.kubernetes.io/name: skein-server
         app.kubernetes.io/component: relay
     spec:
       terminationGracePeriodSeconds: 330
@@ -29,36 +29,36 @@ spec:
         runAsGroup: 10001
         fsGroup: 10001
       containers:
-        - name: vela-server
-          image: vela-server:local
+        - name: skein-server
+          image: skein-server:local
           imagePullPolicy: IfNotPresent
-          args: ["run", "--config", "/etc/vela/server.json"]
+          args: ["run", "--config", "/etc/skein/server.json"]
           env:
             - name: POD_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: VELA_INSTANCE_ID
+            - name: SKEIN_INSTANCE_ID
               value: "$(POD_NAME)"
-            - name: VELA_DATA_DIR
-              value: /var/lib/vela-server
-            - name: VELA_RELAY_ID
+            - name: SKEIN_DATA_DIR
+              value: /var/lib/skein-server
+            - name: SKEIN_RELAY_ID
               value: "$(POD_NAME)"
-            - name: VELA_RELAY_LISTEN
+            - name: SKEIN_RELAY_LISTEN
               value: 0.0.0.0:7444
-            - name: VELA_RELAY_ADVERTISE_URL
-              value: "quic://$(POD_NAME).vela-relay-headless.vela-system.svc.cluster.local:7444"
-            - name: VELA_ADMIN_LISTEN
+            - name: SKEIN_RELAY_ADVERTISE_URL
+              value: "quic://$(POD_NAME).skein-relay-headless.skein-system.svc.cluster.local:7444"
+            - name: SKEIN_ADMIN_LISTEN
               value: 0.0.0.0:7445
-            - name: VELA_METRICS_LISTEN
+            - name: SKEIN_METRICS_LISTEN
               value: 0.0.0.0:9100
-            - name: VELA_HEALTH_LISTEN
+            - name: SKEIN_HEALTH_LISTEN
               value: 0.0.0.0:8080
-            - name: VELA_HOT_RELOAD
+            - name: SKEIN_HOT_RELOAD
               value: "true"
             # Coordinate region-aware relay selection by setting the same
-            # VELA_RELAY_REGION on all replicas in a regional deployment.
-            - name: VELA_RELAY_REGION
+            # SKEIN_RELAY_REGION on all replicas in a regional deployment.
+            - name: SKEIN_RELAY_REGION
               value: region-a
           ports:
             - name: relay-udp
@@ -100,10 +100,10 @@ spec:
             preStop:
               exec:
                 command:
-                  - /usr/local/bin/vela-server
+                  - /usr/local/bin/skein-server
                   - drain
                   - --config
-                  - /etc/vela/server.json
+                  - /etc/skein/server.json
                   - --admin-url
                   - https://127.0.0.1:7445
                   - --reason
@@ -122,19 +122,19 @@ spec:
               drop: ["ALL"]
           volumeMounts:
             - name: config
-              mountPath: /etc/vela/server.json
+              mountPath: /etc/skein/server.json
               subPath: relay.json
               readOnly: true
             - name: data
-              mountPath: /var/lib/vela-server
+              mountPath: /var/lib/skein-server
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: config
           configMap:
-            name: vela-server-config
+            name: skein-server-config
         - name: data
           persistentVolumeClaim:
-            claimName: vela-data
+            claimName: skein-data
         - name: tmp
           emptyDir: {}

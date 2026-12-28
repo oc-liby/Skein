@@ -24,8 +24,8 @@ while [[ $# -gt 0 ]]; do
 Usage: release.sh [--skip-tests] [--skip-build] [--base-url URL]
 
 Environment signing hooks:
-  VELA_UPDATE_SIGNING_KEY   Ed25519 PEM private key for update-manifest.json.sig
-  VELA_GPG_KEY              GPG key id for SHA256SUMS.asc
+  SKEIN_UPDATE_SIGNING_KEY   Ed25519 PEM private key for update-manifest.json.sig
+  SKEIN_GPG_KEY              GPG key id for SHA256SUMS.asc
 EOF
       exit 0
       ;;
@@ -39,8 +39,8 @@ VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
 RELEASE_DIR="${ROOT_DIR}/dist/release/v${VERSION}"
 
 if [[ "${SKIP_TESTS}" -eq 0 ]]; then
-  npm test --prefix crates/vela-gui/frontend
-  npm run build --prefix crates/vela-gui/frontend
+  npm test --prefix crates/skein-gui/frontend
+  npm run build --prefix crates/skein-gui/frontend
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
@@ -105,25 +105,25 @@ python3 "${SCRIPT_DIR}/build-update-manifest.py" "${MANIFEST_ARGS[@]}"
   fi
 )
 
-if [[ -n "${VELA_UPDATE_SIGNING_KEY:-}" ]]; then
-  [[ -f "${VELA_UPDATE_SIGNING_KEY}" ]] || {
-    echo "error: VELA_UPDATE_SIGNING_KEY does not point to a file" >&2
+if [[ -n "${SKEIN_UPDATE_SIGNING_KEY:-}" ]]; then
+  [[ -f "${SKEIN_UPDATE_SIGNING_KEY}" ]] || {
+    echo "error: SKEIN_UPDATE_SIGNING_KEY does not point to a file" >&2
     exit 1
   }
-  openssl pkeyutl -sign -inkey "${VELA_UPDATE_SIGNING_KEY}" -rawin \
+  openssl pkeyutl -sign -inkey "${SKEIN_UPDATE_SIGNING_KEY}" -rawin \
     -in "${RELEASE_DIR}/update-manifest.json" \
     -out "${RELEASE_DIR}/update-manifest.json.sig"
-  echo "signed update manifest with ${VELA_UPDATE_SIGNING_KEY}"
+  echo "signed update manifest with ${SKEIN_UPDATE_SIGNING_KEY}"
 else
-  echo "note: VELA_UPDATE_SIGNING_KEY is unset; update-manifest.json.sig was not created" >&2
+  echo "note: SKEIN_UPDATE_SIGNING_KEY is unset; update-manifest.json.sig was not created" >&2
 fi
 
-if [[ -n "${VELA_GPG_KEY:-}" ]]; then
-  gpg --batch --yes --armor --local-user "${VELA_GPG_KEY}" \
+if [[ -n "${SKEIN_GPG_KEY:-}" ]]; then
+  gpg --batch --yes --armor --local-user "${SKEIN_GPG_KEY}" \
     --detach-sign --output "${RELEASE_DIR}/SHA256SUMS.asc" "${RELEASE_DIR}/SHA256SUMS"
-  echo "signed SHA256SUMS with GPG key ${VELA_GPG_KEY}"
+  echo "signed SHA256SUMS with GPG key ${SKEIN_GPG_KEY}"
 else
-  echo "note: VELA_GPG_KEY is unset; SHA256SUMS.asc was not created" >&2
+  echo "note: SKEIN_GPG_KEY is unset; SHA256SUMS.asc was not created" >&2
 fi
 
 printf 'release directory: %s\n' "${RELEASE_DIR}"

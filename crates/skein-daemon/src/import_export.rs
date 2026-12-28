@@ -17,7 +17,7 @@ use skein_types::{
     CredentialKind, CredentialRef, ErrorCode, ExportedGroup, ExportedHost, Group, GroupId,
     HOST_EXPORT_FORMAT, HOST_EXPORT_VERSION, Host, HostDraft, HostExportDocument, HostExportParams,
     HostId, HostImportConflict, HostImportParams, HostImportPreview, HostImportWarning,
-    HostListQuery, ImportConflictPolicy, SkeinError, SkeinResult,
+    HostListQuery, ImportConflictPolicy, LEGACY_HOST_EXPORT_FORMAT, SkeinError, SkeinResult,
 };
 
 const MAX_IMPORT_GROUPS: usize = 1_000;
@@ -149,10 +149,10 @@ pub fn plan_import(
     params: HostImportParams,
 ) -> SkeinResult<ImportExecution> {
     let document = params.document;
-    if document.format != HOST_EXPORT_FORMAT {
+    if !is_supported_import_format(&document.format) {
         return Err(SkeinError::validation(format!(
-            "unsupported import format `{}`; expected `{HOST_EXPORT_FORMAT}`",
-            document.format
+            "unsupported import format `{}`; expected `{HOST_EXPORT_FORMAT}` (legacy `{LEGACY_HOST_EXPORT_FORMAT}` is also accepted)",
+            document.format,
         )));
     }
     if document.version != HOST_EXPORT_VERSION {
@@ -809,5 +809,21 @@ fn fresh_host_id(used: &HashSet<HostId>) -> HostId {
         if !used.contains(&id) {
             return id;
         }
+    }
+}
+
+fn is_supported_import_format(format: &str) -> bool {
+    format == HOST_EXPORT_FORMAT || format == LEGACY_HOST_EXPORT_FORMAT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HOST_EXPORT_FORMAT, LEGACY_HOST_EXPORT_FORMAT, is_supported_import_format};
+
+    #[test]
+    fn accepts_current_and_legacy_host_export_formats() {
+        assert!(is_supported_import_format(HOST_EXPORT_FORMAT));
+        assert!(is_supported_import_format(LEGACY_HOST_EXPORT_FORMAT));
+        assert!(!is_supported_import_format("unknown.hosts"));
     }
 }

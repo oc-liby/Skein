@@ -36,9 +36,13 @@ use skein_types::{CredentialRef, ErrorCode, SkeinError, SkeinResult, VaultBacken
 
 const VAULT_SCHEMA_VERSION: u32 = 1;
 const KEYCHAIN_SERVICE: &str = "dev.skein.Skein";
+const LEGACY_KEYCHAIN_SERVICE: &str = "dev.vela.Vela";
 const KEYCHAIN_ACCOUNT: &str = "vault-master-key-v1";
 const MASTER_KEY_BYTES: usize = 32;
 const BUNDLE_SCHEMA: &str = "skein.credentials.v1";
+const LEGACY_BUNDLE_SCHEMA: &str = "vela.credentials.v1";
+const BUNDLE_AAD_PREFIX: &[u8] = b"skein-credentials-bundle-v1\0";
+const LEGACY_BUNDLE_AAD_PREFIX: &[u8] = b"vela-credentials-bundle-v1\0";
 const BUNDLE_CIPHER: &str = "xchacha20poly1305";
 const BUNDLE_KDF_ALGORITHM: &str = "argon2id";
 const BUNDLE_MEMORY_KIB: u32 = 64 * 1024;
@@ -61,12 +65,16 @@ pub enum VaultBackendPreference {
 
 impl VaultBackendPreference {
     pub fn from_env() -> Self {
-        match std::env::var("SKEIN_VAULT_BACKEND")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        let raw = std::env::var("SKEIN_VAULT_BACKEND")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                std::env::var("VELA_VAULT_BACKEND")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .unwrap_or_default();
+        match raw.trim().to_ascii_lowercase().as_str() {
             "file" | "encrypted_file" => Self::EncryptedFile,
             "keychain" | "os_keychain" => Self::OsKeychain,
             _ => Self::Auto,
@@ -420,7 +428,7 @@ impl Vault {
         OsRng.fill_bytes(&mut secret_nonce);
         OsRng.fill_bytes(&mut wrap_nonce);
 
-        let secret_aad = credential_aad(id, kind, b"skein-credential-v1");
+        let secret_aad = credential_aad(id, kind, b"vela-credential-v1");
         let cipher = XChaCha20Poly1305::new((&*dek).into());
         let ciphertext = cipher
             .encrypt(
@@ -432,7 +440,7 @@ impl Vault {
             )
             .map_err(|_| SkeinError::internal("credential encryption failed"))?;
 
-        let wrap_aad = credential_aad(id, kind, b"skein-credential-dek-v1");
+        let wrap_aad = credential_aad(id, kind, b"vela-credential-dek-v1");
         let kek_cipher = XChaCha20Poly1305::new(kek.into());
         let wrapped_key = kek_cipher
             .encrypt(
@@ -472,7 +480,7 @@ impl Vault {
         let wrapped_key = BASE64
             .decode(&item.wrapped_key)
             .map_err(|_| SkeinError::internal("wrapped data key is not valid base64"))?;
-        let wrap_aad = credential_aad(id, kind, b"skein-credential-dek-v1");
+        let wrap_aad = credential_aad(id, kind, b"vela-credential-dek-v1");
         let old_cipher = XChaCha20Poly1305::new(old_kek.into());
         let dek_bytes = old_cipher
             .decrypt(
@@ -521,7 +529,7 @@ impl Vault {
         let wrapped_key = BASE64
             .decode(&item.wrapped_key)
             .map_err(|_| SkeinError::internal("wrapped data key is not valid base64"))?;
-        let wrap_aad = credential_aad(id, kind, b"skein-credential-dek-v1");
+        let wrap_aad = credential_aad(id, kind, b"vela-credential-dek-v1");
         let kek_cipher = XChaCha20Poly1305::new(kek.into());
         let dek_bytes = kek_cipher
             .decrypt(
@@ -541,7 +549,7 @@ impl Vault {
         let ciphertext = BASE64
             .decode(&item.ciphertext)
             .map_err(|_| SkeinError::internal("credential ciphertext is not valid base64"))?;
-        let secret_aad = credential_aad(id, kind, b"skein-credential-v1");
+        let secret_aad = credential_aad(id, kind, b"vela-credential-v1");
         let cipher = XChaCha20Poly1305::new((&*dek).into());
         let plaintext = cipher
             .decrypt(
@@ -563,7 +571,7 @@ impl Vault {
     ) -> SkeinResult<String> {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(kek)
             .map_err(|_| SkeinError::internal("cannot initialize credential fingerprint HMAC"))?;
-        mac.update(b"skein-credential-fingerprint-v1\0");
+        mac.update(b"vela-credential-fingerprint-v1\0");
         mac.update(id.as_str().as_bytes());
         mac.update(b"\0");
         mac.update(kind.as_str().as_bytes());
@@ -620,11 +628,10 @@ impl Vault {
             }
             VaultBackend::OsKeychain => {
                 let account = keychain_account(old_kek_id)?;
-                let entry = keyring::Entry::new(KEYCHAIN_SERVICE, &account)
+                delete_keychain_key(KEYCHAIN_SERVICE, &account)
                     .map_err(|error| SkeinError::unavailable(error.to_string()))?;
-                entry
-                    .delete_credential()
-                    .map_err(|error| SkeinError::unavailable(error.to_string()))
+                let _ = delete_keychain_key(LEGACY_KEYCHAIN_SERVICE, &account);
+                Ok(())
             }
         }
     }
@@ -892,7 +899,7 @@ impl Vault {
             parallelism: BUNDLE_PARALLELISM,
         };
         let key = derive_bundle_key(&params.passphrase, &kdf)?;
-        let aad = bundle_aad(&kdf, BUNDLE_CIPHER);
+        let aad = bundle_aad(BUNDLE_SCHEMA, BUNDLE_AAD_PREFIX, &kdf, BUNDLE_CIPHER);
         let cipher = XChaCha20Poly1305::new((&*key).into());
         let ciphertext = cipher
             .encrypt(
@@ -1252,14 +1259,14 @@ fn derive_bundle_key(
     Ok(key)
 }
 
-fn bundle_aad(kdf: &CredentialBundleKdf, cipher: &str) -> Vec<u8> {
+fn bundle_aad(schema: &str, prefix: &[u8], kdf: &CredentialBundleKdf, cipher: &str) -> Vec<u8> {
     let mut aad = Vec::new();
-    aad.extend_from_slice(b"skein-credentials-bundle-v1\0");
+    aad.extend_from_slice(prefix);
     let memory_kib = kdf.memory_kib.to_string();
     let iterations = kdf.iterations.to_string();
     let parallelism = kdf.parallelism.to_string();
     for part in [
-        BUNDLE_SCHEMA,
+        schema,
         kdf.algorithm.as_str(),
         kdf.salt.as_str(),
         memory_kib.as_str(),
@@ -1274,12 +1281,16 @@ fn bundle_aad(kdf: &CredentialBundleKdf, cipher: &str) -> Vec<u8> {
 }
 
 fn decrypt_bundle(bundle: &CredentialBundle, passphrase: &str) -> SkeinResult<BundlePayload> {
-    if bundle.schema != BUNDLE_SCHEMA {
-        return Err(SkeinError::validation(format!(
-            "unsupported credential bundle schema: {}",
-            bundle.schema
-        )));
-    }
+    let (schema, prefix) = match bundle.schema.as_str() {
+        BUNDLE_SCHEMA => (BUNDLE_SCHEMA, BUNDLE_AAD_PREFIX),
+        LEGACY_BUNDLE_SCHEMA => (LEGACY_BUNDLE_SCHEMA, LEGACY_BUNDLE_AAD_PREFIX),
+        _ => {
+            return Err(SkeinError::validation(format!(
+                "unsupported credential bundle schema: {}",
+                bundle.schema
+            )));
+        }
+    };
     if bundle.cipher != BUNDLE_CIPHER {
         return Err(SkeinError::validation(format!(
             "unsupported credential bundle cipher: {}",
@@ -1318,7 +1329,7 @@ fn decrypt_bundle(bundle: &CredentialBundle, passphrase: &str) -> SkeinResult<Bu
     let key = derive_bundle_key(passphrase, &bundle.kdf)?;
     let nonce = decode_fixed::<BUNDLE_NONCE_BYTES>(&bundle.nonce, "bundle nonce")
         .map_err(|_| SkeinError::new(ErrorCode::IntegrityMismatch, "bundle nonce is invalid"))?;
-    let aad = bundle_aad(&bundle.kdf, &bundle.cipher);
+    let aad = bundle_aad(schema, prefix, &bundle.kdf, &bundle.cipher);
     let cipher = XChaCha20Poly1305::new((&*key).into());
     let plaintext = cipher
         .decrypt(
@@ -1516,8 +1527,26 @@ fn load_existing_keychain_key(
 ) -> std::result::Result<[u8; MASTER_KEY_BYTES], String> {
     let entry =
         keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(|error| error.to_string())?;
-    let encoded = entry.get_password().map_err(|error| error.to_string())?;
-    decode_hex_key(&encoded)
+    match entry.get_password() {
+        Ok(encoded) => decode_hex_key(&encoded),
+        Err(keyring::Error::NoEntry) => {
+            let legacy = keyring::Entry::new(LEGACY_KEYCHAIN_SERVICE, account)
+                .map_err(|error| error.to_string())?;
+            let encoded = legacy.get_password().map_err(|error| error.to_string())?;
+            let key = decode_hex_key(&encoded)?;
+            let _ = entry.set_password(&encoded);
+            Ok(key)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn delete_keychain_key(service: &str, account: &str) -> std::result::Result<(), keyring::Error> {
+    let entry = keyring::Entry::new(service, account)?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn decode_hex_key(encoded: &str) -> std::result::Result<[u8; MASTER_KEY_BYTES], String> {
@@ -1897,5 +1926,68 @@ mod tests {
         let new_ref = result.mappings[0].imported_ref.clone();
         assert_ne!(new_ref, metadata.id);
         assert_eq!(read_secret(&remapped, &new_ref), secret);
+    }
+
+    #[test]
+    fn legacy_vela_credential_bundle_is_still_accepted() {
+        let source_dir = tempfile::tempdir().unwrap();
+        let source = open_test_vault(source_dir.path());
+        let secret = b"legacy-bundle-secret";
+        let metadata = source
+            .store_secret(CredentialKind::SshPassword, "Legacy", secret)
+            .unwrap();
+        let passphrase = "correct-horse-battery-staple";
+        let bundle = source
+            .export_bundle(&CredentialExportParams {
+                ids: vec![metadata.id.clone()],
+                passphrase: passphrase.to_owned(),
+            })
+            .unwrap();
+
+        let payload = decrypt_bundle(&bundle, passphrase).unwrap();
+        let plaintext = Zeroizing::new(serde_json::to_vec(&payload).unwrap());
+        let mut nonce = [0_u8; BUNDLE_NONCE_BYTES];
+        nonce[0] = 7;
+        let key = derive_bundle_key(passphrase, &bundle.kdf).unwrap();
+        let aad = bundle_aad(
+            LEGACY_BUNDLE_SCHEMA,
+            LEGACY_BUNDLE_AAD_PREFIX,
+            &bundle.kdf,
+            &bundle.cipher,
+        );
+        let cipher = XChaCha20Poly1305::new((&*key).into());
+        let ciphertext = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext.as_slice(),
+                    aad: &aad,
+                },
+            )
+            .unwrap();
+        let legacy_bundle = CredentialBundle {
+            schema: LEGACY_BUNDLE_SCHEMA.to_owned(),
+            kdf: bundle.kdf.clone(),
+            cipher: bundle.cipher.clone(),
+            nonce: BASE64.encode(nonce),
+            ciphertext_sha256: hex::encode(Sha256::digest(&ciphertext)),
+            ciphertext: BASE64.encode(ciphertext),
+            item_count: bundle.item_count,
+        };
+
+        let target_dir = tempfile::tempdir().unwrap();
+        let target = open_test_vault(target_dir.path());
+        let imported = target
+            .import_bundle(
+                CredentialBundleImportParams {
+                    bundle: legacy_bundle,
+                    passphrase: passphrase.to_owned(),
+                    preserve_refs: true,
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(imported.imported.len(), 1);
+        assert_eq!(read_secret(&target, &metadata.id), secret);
     }
 }

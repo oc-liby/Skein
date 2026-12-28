@@ -437,10 +437,20 @@ pub fn load_config(path: &Path, check_files: bool) -> SkeinResult<ServerConfig> 
 }
 
 fn env_value(name: &str) -> Option<String> {
+    env_value_exact(name)
+        .or_else(|| legacy_env_name(name).and_then(|legacy| env_value_exact(&legacy)))
+}
+
+fn env_value_exact(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+fn legacy_env_name(name: &str) -> Option<String> {
+    name.strip_prefix("SKEIN_")
+        .map(|suffix| format!("VELA_{suffix}"))
 }
 
 fn parse_env_bool(name: &str, value: &str) -> SkeinResult<bool> {
@@ -1370,5 +1380,14 @@ mod tests {
                 "redis" | "etcd"
             ));
         }
+    }
+
+    #[test]
+    fn legacy_vela_env_names_are_mapped_to_skein() {
+        assert_eq!(
+            super::legacy_env_name("SKEIN_DATA_DIR").as_deref(),
+            Some("VELA_DATA_DIR")
+        );
+        assert_eq!(super::legacy_env_name("OTHER"), None);
     }
 }

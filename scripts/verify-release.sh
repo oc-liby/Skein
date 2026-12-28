@@ -7,11 +7,11 @@ DIR="${1:-dist/release}"
 cd "${DIR}"
 
 if [[ -f SHA256SUMS.asc ]]; then
-  if [[ -z "${VELA_GPG_PUBLIC_KEY:-}" ]]; then
-    echo "error: SHA256SUMS.asc is present; set VELA_GPG_PUBLIC_KEY to the trusted key file" >&2
+  if [[ -z "${SKEIN_GPG_PUBLIC_KEY:-}" ]]; then
+    echo "error: SHA256SUMS.asc is present; set SKEIN_GPG_PUBLIC_KEY to the trusted key file" >&2
     exit 1
   fi
-  gpg --batch --verify --no-default-keyring --keyring "${VELA_GPG_PUBLIC_KEY}" SHA256SUMS.asc SHA256SUMS
+  gpg --batch --verify --no-default-keyring --keyring "${SKEIN_GPG_PUBLIC_KEY}" SHA256SUMS.asc SHA256SUMS
 fi
 if command -v sha256sum >/dev/null 2>&1; then
   sha256sum -c SHA256SUMS

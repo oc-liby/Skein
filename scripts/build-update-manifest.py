@@ -120,7 +120,7 @@ def main() -> None:
         raise SystemExit(f"no release artifacts found in {release_dir}")
 
     manifest = {
-        "schema": "vela.update.v1",
+        "schema": "skein.update.v1",
         "version": args.version,
         "min_version": args.min_version,
         "channel": args.channel,

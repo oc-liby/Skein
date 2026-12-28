@@ -14,10 +14,11 @@ use skein_types::NodeId;
 use tokio::io::Interest;
 use tokio::sync::mpsc;
 
-const PUNCH_PREFIX: &[u8] = b"SKEIN-PUNCH/1 ";
-const PONG_PREFIX: &[u8] = b"SKEIN-PONG/1 ";
-const BIND_PREFIX: &[u8] = b"SKEIN-BIND/1 ";
-const BOUND_PREFIX: &[u8] = b"SKEIN-BOUND/1 ";
+// UDP hole-punch framing is wire protocol and remains compatible with existing peers.
+const PUNCH_PREFIX: &[u8] = b"VELA-PUNCH/1 ";
+const PONG_PREFIX: &[u8] = b"VELA-PONG/1 ";
+const BIND_PREFIX: &[u8] = b"VELA-BIND/1 ";
+const BOUND_PREFIX: &[u8] = b"VELA-BOUND/1 ";
 const MAX_NONCE_LEN: usize = 64;
 
 #[derive(Debug, Clone)]

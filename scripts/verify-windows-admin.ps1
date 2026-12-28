@@ -35,7 +35,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $LogPath) | Out-Null
     Set-Content -LiteralPath $LogPath -Value "" -Encoding UTF8
 } catch {
-    $LogPath = Join-Path $env:TEMP ("vela-admin-verify-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+    $LogPath = Join-Path $env:TEMP ("skein-admin-verify-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
     Set-Content -LiteralPath $LogPath -Value "" -Encoding UTF8
 }
 
@@ -136,12 +136,12 @@ function Wait-HttpOk {
     }
 }
 
-function Get-VelaMachineUninstallEntries {
+function Get-SkeinMachineUninstallEntries {
     $roots = @(
         "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
         "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
     )
-    return Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq "Vela" }
+    return Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq "Skein" }
 }
 
 function Get-RegistryDefaultValue {
@@ -175,7 +175,7 @@ function Invoke-RegExe {
 function Clear-VerifyTempRoot {
     param([string]$Path)
     $target = [System.IO.Path]::GetFullPath($Path)
-    $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData "VelaAdminVerify"))
+    $allowedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData "SkeinAdminVerify"))
     if (-not $target.StartsWith($allowedRoot + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
         return $false
     }
@@ -202,7 +202,7 @@ function Clear-VerifyTempRoot {
 function Get-ProcessesByPath {
     param([string]$Path)
     $full = [System.IO.Path]::GetFullPath($Path)
-    return Get-CimInstance Win32_Process -Filter "Name='vela-daemon.exe'" -ErrorAction SilentlyContinue |
+    return Get-CimInstance Win32_Process -Filter "Name='skein-daemon.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and ([System.IO.Path]::GetFullPath($_.ExecutablePath) -ieq $full) }
 }
 
@@ -231,11 +231,11 @@ if (-not $isAdmin) {
 Add-Result "AdministratorCheck" "PASS" "IsAdmin=True"
 
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$TempRoot = Join-Path $env:ProgramData ("VelaAdminVerify\" + $timestamp)
+$TempRoot = Join-Path $env:ProgramData ("SkeinAdminVerify\" + $timestamp)
 New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
 Write-Log ("temp_root={0}" -f $TempRoot)
 
-$portableZip = Get-ChildItem -LiteralPath $DistDir -Filter "vela-*-windows-x64.zip" -File -ErrorAction SilentlyContinue |
+$portableZip = Get-ChildItem -LiteralPath $DistDir -Filter "skein-*-windows-x64.zip" -File -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $AppDir = $null
 if ($portableZip) {
@@ -243,7 +243,7 @@ if ($portableZip) {
         $portableDir = Join-Path $TempRoot "portable"
         Expand-Archive -LiteralPath $portableZip.FullName -DestinationPath $portableDir -Force
         $candidate = Get-ChildItem -LiteralPath $portableDir -Directory -ErrorAction SilentlyContinue |
-            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "vela-daemon.exe") } |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "skein-daemon.exe") } |
             Select-Object -First 1
         if ($candidate) { $AppDir = $candidate.FullName }
     } catch {
@@ -253,7 +253,7 @@ if ($portableZip) {
 if ($AppDir) {
     Write-Log ("portable_app_dir={0}" -f $AppDir)
 } else {
-    Write-Log "portable zip with vela-daemon.exe was not found in dist directory" "ERROR"
+    Write-Log "portable zip with skein-daemon.exe was not found in dist directory" "ERROR"
 }
 
 function Invoke-WintunVerification {
@@ -265,18 +265,18 @@ function Invoke-WintunVerification {
         Add-Result "Wintun" "FAIL" "Portable binaries are unavailable"
         return
     }
-    $serverExe = Join-Path $AppDir "vela-server.exe"
-    $daemonExe = Join-Path $AppDir "vela-daemon.exe"
-    $velaExe = Join-Path $AppDir "vela.exe"
-    if (-not (Test-Path -LiteralPath $serverExe) -or -not (Test-Path -LiteralPath $daemonExe) -or -not (Test-Path -LiteralPath $velaExe)) {
+    $serverExe = Join-Path $AppDir "skein-server.exe"
+    $daemonExe = Join-Path $AppDir "skein-daemon.exe"
+    $skeinExe = Join-Path $AppDir "skein.exe"
+    if (-not (Test-Path -LiteralPath $serverExe) -or -not (Test-Path -LiteralPath $daemonExe) -or -not (Test-Path -LiteralPath $skeinExe)) {
         Add-Result "Wintun" "FAIL" "Portable server/daemon/CLI binaries are incomplete"
         return
     }
-    $existingAdapter = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+    $existingAdapter = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
     $existingRoute = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
         Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
     if ($existingAdapter -or $existingRoute) {
-        Add-Result "WintunPrecondition" "FAIL" "Adapter Vela or route 10.233.0.0/24 already exists; clean it before running"
+        Add-Result "WintunPrecondition" "FAIL" "Adapter Skein or route 10.233.0.0/24 already exists; clean it before running"
         return
     }
 
@@ -343,7 +343,7 @@ function Invoke-WintunVerification {
             -Arguments @("--data-dir", $daemonData, "--log", "info") `
             -StdOut (Join-Path $TempRoot "wintun\daemon.out") -StdErr (Join-Path $TempRoot "wintun\daemon.err")
         $healthReady = Wait-Condition -TimeoutSeconds 15 -Condition {
-            $health = Invoke-Cli -Executable $velaExe -Arguments @("--data-dir", $daemonData, "--json", "health")
+            $health = Invoke-Cli -Executable $skeinExe -Arguments @("--data-dir", $daemonData, "--json", "health")
             if ($health.ExitCode -ne 0) { return $false }
             $parsed = $health.Text | ConvertFrom-Json
             return ($parsed.ok -eq $true -and $parsed.result.status -eq "ok")
@@ -363,9 +363,9 @@ function Invoke-WintunVerification {
             "--ca-file", (Join-Path $serverData "ca.crt"),
             "--token-file", $tokenFile,
             "--wait-timeout-ms", "30000",
-            "--interface-name", "Vela"
+            "--interface-name", "Skein"
         )
-        $connect = Invoke-Cli -Executable $velaExe -Arguments $connectArgs
+        $connect = Invoke-Cli -Executable $skeinExe -Arguments $connectArgs
         $connectJson = $null
         try { $connectJson = $connect.Text | ConvertFrom-Json } catch {}
         if ($connect.ExitCode -ne 0 -or (-not $connectJson) -or (-not $connectJson.ok) -or ($connectJson.result.status -ne "succeeded")) {
@@ -376,26 +376,26 @@ function Invoke-WintunVerification {
         Add-Result "WintunConnect" "PASS" ("runtime={0}" -f $connectJson.result.result.runtime)
 
         $adapterOk = Wait-Condition -TimeoutSeconds 10 -Condition {
-            return [bool](Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue)
+            return [bool](Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue)
         }
-        $adapter = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
-        Add-Result "WintunAdapter" $(if ($adapterOk) { "PASS" } else { "FAIL" }) $(if ($adapter) { "name=$($adapter.Name) desc=$($adapter.InterfaceDescription) status=$($adapter.Status)" } else { "adapter Vela not found" })
+        $adapter = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
+        Add-Result "WintunAdapter" $(if ($adapterOk) { "PASS" } else { "FAIL" }) $(if ($adapter) { "name=$($adapter.Name) desc=$($adapter.InterfaceDescription) status=$($adapter.Status)" } else { "adapter Skein not found" })
 
         $ipOk = Wait-Condition -TimeoutSeconds 10 -Condition {
-            $found = Get-NetIPAddress -InterfaceAlias "Vela" -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            $found = Get-NetIPAddress -InterfaceAlias "Skein" -AddressFamily IPv4 -ErrorAction SilentlyContinue |
                 Where-Object { $_.IPAddress -like "10.233.0.*" }
             return [bool]$found
         }
-        $ips = Get-NetIPAddress -InterfaceAlias "Vela" -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        $ips = Get-NetIPAddress -InterfaceAlias "Skein" -AddressFamily IPv4 -ErrorAction SilentlyContinue |
             Where-Object { $_.IPAddress -like "10.233.0.*" } |
             ForEach-Object { "{0}/{1}" -f $_.IPAddress, $_.PrefixLength }
         Add-Result "WintunAddress" $(if ($ipOk) { "PASS" } else { "FAIL" }) ("ips=" + ($ips -join ","))
 
         $route = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" -and $_.InterfaceAlias -eq "Vela" }
-        Add-Result "WintunRoute" $(if ($route) { "PASS" } else { "FAIL" }) $(if ($route) { "prefix=$($route.DestinationPrefix) if=$($route.InterfaceAlias) metric=$($route.RouteMetric)" } else { "route 10.233.0.0/24 via Vela not found" })
+            Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" -and $_.InterfaceAlias -eq "Skein" }
+        Add-Result "WintunRoute" $(if ($route) { "PASS" } else { "FAIL" }) $(if ($route) { "prefix=$($route.DestinationPrefix) if=$($route.InterfaceAlias) metric=$($route.RouteMetric)" } else { "route 10.233.0.0/24 via Skein not found" })
 
-        $iface = Get-NetIPInterface -InterfaceAlias "Vela" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+        $iface = Get-NetIPInterface -InterfaceAlias "Skein" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
         $mtuOk = $iface -and ([int]$iface.NlMtu -eq 1380)
         $metricOk = $iface -and ([int]$iface.InterfaceMetric -eq 5300)
         $routeMetricOk = $route -and ([int]$route.RouteMetric -eq 5300)
@@ -405,7 +405,7 @@ function Invoke-WintunVerification {
         $defaultDuring = Get-DefaultRoutesSnapshot
         Add-Result "WintunDefaultRoute" $(if ($defaultDuring -eq $defaultBefore) { "PASS" } else { "FAIL" }) ("before=[{0}] during=[{1}]" -f $defaultBefore, $defaultDuring)
 
-        $disconnect = Invoke-Cli -Executable $velaExe -Arguments @("--data-dir", $daemonData, "--json", "network", "disconnect")
+        $disconnect = Invoke-Cli -Executable $skeinExe -Arguments @("--data-dir", $daemonData, "--json", "network", "disconnect")
         $disconnectOk = $false
         try {
             $disconnectJson = $disconnect.Text | ConvertFrom-Json
@@ -415,12 +415,12 @@ function Invoke-WintunVerification {
         $connected = $false
 
         $cleanupOk = Wait-Condition -TimeoutSeconds 15 -Condition {
-            $adapterLeft = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+            $adapterLeft = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
             $ipLeft = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "10.233.0.*" }
             $routeLeft = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
             return (-not $adapterLeft) -and (-not $ipLeft) -and (-not $routeLeft)
         }
-        $adapterLeft = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+        $adapterLeft = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
         $ipLeft = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "10.233.0.*" }
         $routeLeft = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
         Add-Result "WintunCleanup" $(if ($cleanupOk) { "PASS" } else { "FAIL" }) ("adapterLeft={0} ipLeft={1} routeLeft={2}" -f [bool]$adapterLeft, [bool]$ipLeft, [bool]$routeLeft)
@@ -431,17 +431,17 @@ function Invoke-WintunVerification {
         Add-Result "WintunException" "FAIL" $_.Exception.Message
     } finally {
         if ($connected) {
-            try { [void](Invoke-Cli -Executable $velaExe -Arguments @("--data-dir", $daemonData, "--json", "network", "disconnect")) } catch {}
+            try { [void](Invoke-Cli -Executable $skeinExe -Arguments @("--data-dir", $daemonData, "--json", "network", "disconnect")) } catch {}
         }
         Stop-ProcessSafe $daemonProcess
         Stop-ProcessSafe $serverProcess
         [void](Wait-Condition -TimeoutSeconds 5 -Condition {
-            $a = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+            $a = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
             $i = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "10.233.0.*" }
             $r = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
             return (-not $a) -and (-not $i) -and (-not $r)
         })
-        $adapterResidual = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+        $adapterResidual = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
         $ipResidual = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "10.233.0.*" }
         $routeResidual = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
         Add-Result "WintunResidualAfterStop" $(if ((-not $adapterResidual) -and (-not $ipResidual) -and (-not $routeResidual)) { "PASS" } else { "FAIL" }) ("adapter={0} ip={1} route={2}" -f [bool]$adapterResidual, [bool]$ipResidual, [bool]$routeResidual)
@@ -453,20 +453,20 @@ function Invoke-MsiVerification {
         Add-Result "Msi" "SKIP" "Skipped by -SkipMsi"
         return
     }
-    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Vela_*_x64_en-US.msi" -File -ErrorAction SilentlyContinue |
+    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Skein_*_x64_en-US.msi" -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $msi) {
         Add-Result "Msi" "FAIL" "MSI installer not found in dist directory"
         return
     }
-    $installDir = Join-Path $env:ProgramFiles "Vela"
-    if ((Test-Path -LiteralPath $installDir) -or (Get-VelaMachineUninstallEntries)) {
-        Add-Result "MsiPrecondition" "FAIL" "C:\Program Files\Vela or a machine-wide Vela MSI is already installed; uninstall it before running"
+    $installDir = Join-Path $env:ProgramFiles "Skein"
+    if ((Test-Path -LiteralPath $installDir) -or (Get-SkeinMachineUninstallEntries)) {
+        Add-Result "MsiPrecondition" "FAIL" "C:\Program Files\Skein or a machine-wide Skein MSI is already installed; uninstall it before running"
         return
     }
-    $legacyKey = "HKCU:\Software\Vela\Vela"
-    $legacyKeyNative = "HKCU\Software\Vela\Vela"
-    $legacyBackup = Join-Path $TempRoot "hkcu-software-vela.reg"
+    $legacyKey = "HKCU:\Software\Skein\Skein"
+    $legacyKeyNative = "HKCU\Software\Skein\Skein"
+    $legacyBackup = Join-Path $TempRoot "hkcu-software-skein.reg"
     $legacyExisted = Test-Path -LiteralPath $legacyKey
     $legacyDefault = if ($legacyExisted) { Get-RegistryDefaultValue -Path $legacyKey } else { $null }
     $legacyBackedUp = $false
@@ -498,14 +498,14 @@ function Invoke-MsiVerification {
         if (-not $installOk) { return }
         $installed = $true
 
-        $required = @("vela-gui.exe", "vela-daemon.exe", "vela.exe", "wintun.dll", "wintun-LICENSE.txt")
+        $required = @("skein-gui.exe", "skein-daemon.exe", "skein.exe", "wintun.dll", "wintun-LICENSE.txt")
         $missing = @()
         foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $installDir $name))) { $missing += $name }
         }
         Add-Result "MsiFiles" $(if ($missing.Count -eq 0) { "PASS" } else { "FAIL" }) $(if ($missing.Count -eq 0) { "all payload files present under $installDir" } else { "missing: " + ($missing -join ",") })
 
-        $entries = Get-VelaMachineUninstallEntries
+        $entries = Get-SkeinMachineUninstallEntries
         $registryOk = [bool]($entries | Where-Object { $_.DisplayVersion -eq "0.1.0" -and $_.InstallLocation -like "*Program Files*" })
         Add-Result "MsiRegistry" $(if ($registryOk) { "PASS" } else { "FAIL" }) ("entries=" + (($entries | ForEach-Object { $_.DisplayName + "@" + $_.DisplayVersion + "@" + $_.InstallLocation }) -join "; "))
 
@@ -518,9 +518,9 @@ function Invoke-MsiVerification {
         Add-Result "MsiUninstall" $(if ($uninstallOk) { "PASS" } else { "FAIL" }) ("exit={0}; log={1}" -f $uninstall.ExitCode, $uninstallLog)
 
         $residualOk = Wait-Condition -TimeoutSeconds 15 -Condition {
-            return (-not (Test-Path -LiteralPath $installDir)) -and (-not (Get-VelaMachineUninstallEntries))
+            return (-not (Test-Path -LiteralPath $installDir)) -and (-not (Get-SkeinMachineUninstallEntries))
         }
-        Add-Result "MsiResidual" $(if ($residualOk) { "PASS" } else { "FAIL" }) ("installDirExists={0} machineUninstallEntries={1}" -f (Test-Path -LiteralPath $installDir), [bool](Get-VelaMachineUninstallEntries))
+        Add-Result "MsiResidual" $(if ($residualOk) { "PASS" } else { "FAIL" }) ("installDirExists={0} machineUninstallEntries={1}" -f (Test-Path -LiteralPath $installDir), [bool](Get-SkeinMachineUninstallEntries))
     } catch {
         Add-Result "MsiException" "FAIL" $_.Exception.Message
         if ($installed) {
@@ -560,14 +560,14 @@ function Invoke-WinswVerification {
         Add-Result "WinSW" "FAIL" "Portable binaries are unavailable"
         return
     }
-    $daemonExe = Join-Path $AppDir "vela-daemon.exe"
+    $daemonExe = Join-Path $AppDir "skein-daemon.exe"
     $installScript = Join-Path $RootDir "scripts\install-daemon.ps1"
     if (-not (Test-Path -LiteralPath $installScript)) {
         Add-Result "WinSW" "FAIL" "scripts\install-daemon.ps1 not found"
         return
     }
-    if (Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue) {
-        Add-Result "WinSWPrecondition" "FAIL" "Service VelaDaemon already exists; uninstall it before running"
+    if (Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue) {
+        Add-Result "WinSWPrecondition" "FAIL" "Service SkeinDaemon already exists; uninstall it before running"
         return
     }
 
@@ -606,10 +606,10 @@ function Invoke-WinswVerification {
     $installDir = Join-Path $TempRoot "winsw\install"
     $dataDir = Join-Path $TempRoot "winsw\data"
     $logDir = Join-Path $TempRoot "winsw\logs"
-    $serviceExe = Join-Path $installDir "vela-daemon-service.exe"
+    $serviceExe = Join-Path $installDir "skein-daemon-service.exe"
     $serviceXml = [System.IO.Path]::ChangeExtension($serviceExe, ".xml")
     try {
-        $installOutput = & $installScript -Action install -WinswPath $winswExe -VelaDaemonPath $daemonExe `
+        $installOutput = & $installScript -Action install -WinswPath $winswExe -SkeinDaemonPath $daemonExe `
             -InstallDir $installDir -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
         $installExit = $LASTEXITCODE
         Write-Log ("WinSW install output: " + ($installOutput -join " | "))
@@ -623,46 +623,46 @@ function Invoke-WinswVerification {
         Add-Result "WinSWConfig" $(if ($configPresent) { "PASS" } else { "FAIL" }) ("config={0}" -f $serviceXml)
 
         $running = Wait-Condition -TimeoutSeconds 20 -Condition {
-            $service = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
+            $service = Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue
             return ($service -and $service.Status -eq "Running")
         }
-        $serviceNow = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
-        Add-Result "WinSWServiceRunning" $(if ($running) { "PASS" } else { "FAIL" }) $(if ($serviceNow) { "status=$($serviceNow.Status)" } else { "service VelaDaemon missing" })
+        $serviceNow = Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue
+        Add-Result "WinSWServiceRunning" $(if ($running) { "PASS" } else { "FAIL" }) $(if ($serviceNow) { "status=$($serviceNow.Status)" } else { "service SkeinDaemon missing" })
 
         $processes = Get-ProcessesByPath -Path $daemonExe
-        $dbExists = Test-Path -LiteralPath (Join-Path $dataDir "vela.db")
+        $dbExists = Test-Path -LiteralPath (Join-Path $dataDir "skein.db")
         $tokenExists = Test-Path -LiteralPath (Join-Path $dataDir "run\ipc.token")
         $daemonStarted = [bool]$processes -and $dbExists -and $tokenExists
         Add-Result "WinSWDaemonStarted" $(if ($daemonStarted) { "PASS" } else { "FAIL" }) ("processCount={0} db={1} token={2}" -f (Get-ItemCount $processes), $dbExists, $tokenExists)
 
-        $statusOutput = & $installScript -Action status -InstallDir $installDir -VelaDaemonPath $daemonExe `
+        $statusOutput = & $installScript -Action status -InstallDir $installDir -SkeinDaemonPath $daemonExe `
             -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
         $statusExit = $LASTEXITCODE
         $statusText = ($statusOutput -join " | ").Trim()
         Write-Log ("WinSW status output: " + $statusText + " (exit=" + $statusExit + ")")
-        $statusOk = ($statusExit -eq 0) -and ($statusText -notmatch "Stopped") -and ($statusText -match "VelaDaemon|Running|running|Started")
+        $statusOk = ($statusExit -eq 0) -and ($statusText -notmatch "Stopped") -and ($statusText -match "SkeinDaemon|Running|running|Started")
         Add-Result "WinSWStatus" $(if ($statusOk) { "PASS" } else { "FAIL" }) ("exit={0}: {1}" -f $statusExit, $statusText)
 
-        $uninstallOutput = & $installScript -Action uninstall -InstallDir $installDir -VelaDaemonPath $daemonExe `
+        $uninstallOutput = & $installScript -Action uninstall -InstallDir $installDir -SkeinDaemonPath $daemonExe `
             -DataDir $dataDir -LogDir $logDir 2>&1 | ForEach-Object { $_.ToString() }
         $uninstallExit = $LASTEXITCODE
         Write-Log ("WinSW uninstall output: " + ($uninstallOutput -join " | "))
         Add-Result "WinSWUninstall" $(if ($uninstallExit -eq 0) { "PASS" } else { "FAIL" }) ("exit={0}: {1}" -f $uninstallExit, ($uninstallOutput -join " | "))
 
         $residualOk = Wait-Condition -TimeoutSeconds 20 -Condition {
-            $svc = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
+            $svc = Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue
             $procs = Get-ProcessesByPath -Path $daemonExe
             $files = @($serviceExe, $serviceXml) | Where-Object { Test-Path -LiteralPath $_ }
             return (-not $svc) -and (-not $procs) -and (@($files).Count -eq 0)
         }
-        $svcLeft = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
+        $svcLeft = Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue
         $procsLeft = Get-ProcessesByPath -Path $daemonExe
         $filesLeft = @(@($serviceExe, $serviceXml) | Where-Object { Test-Path -LiteralPath $_ })
         Add-Result "WinSWResidual" $(if ($residualOk -and $filesLeft.Count -eq 0) { "PASS" } else { "FAIL" }) ("serviceExists={0} daemonProcessCount={1} leftoverFiles={2}" -f [bool]$svcLeft, (Get-ItemCount $procsLeft), ($filesLeft -join ","))
     } catch {
         Add-Result "WinSWException" "FAIL" $_.Exception.Message
         try {
-            & $installScript -Action uninstall -InstallDir $installDir -VelaDaemonPath $daemonExe -DataDir $dataDir -LogDir $logDir 2>&1 | Out-Null
+            & $installScript -Action uninstall -InstallDir $installDir -SkeinDaemonPath $daemonExe -DataDir $dataDir -LogDir $logDir 2>&1 | Out-Null
         } catch {}
     }
 }
@@ -672,18 +672,18 @@ try {
     Invoke-MsiVerification
     Invoke-WinswVerification
 
-    $adapterFinal = Get-NetAdapter -IncludeHidden -Name "Vela" -ErrorAction SilentlyContinue
+    $adapterFinal = Get-NetAdapter -IncludeHidden -Name "Skein" -ErrorAction SilentlyContinue
     $ipFinal = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "10.233.0.*" }
     $routeFinal = Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq "10.233.0.0/24" }
     Add-Result "GlobalWintunResidual" $(if ((-not $adapterFinal) -and (-not $ipFinal) -and (-not $routeFinal)) { "PASS" } else { "FAIL" }) ("adapter={0} ip={1} route={2}" -f [bool]$adapterFinal, [bool]$ipFinal, [bool]$routeFinal)
 
-    $programFilesVela = Join-Path $env:ProgramFiles "Vela"
-    $msiEntries = Get-VelaMachineUninstallEntries
-    Add-Result "GlobalMsiResidual" $(if ((-not (Test-Path -LiteralPath $programFilesVela)) -and (-not $msiEntries)) { "PASS" } else { "FAIL" }) ("programFiles={0} entries={1}" -f (Test-Path -LiteralPath $programFilesVela), [bool]$msiEntries)
+    $programFilesSkein = Join-Path $env:ProgramFiles "Skein"
+    $msiEntries = Get-SkeinMachineUninstallEntries
+    Add-Result "GlobalMsiResidual" $(if ((-not (Test-Path -LiteralPath $programFilesSkein)) -and (-not $msiEntries)) { "PASS" } else { "FAIL" }) ("programFiles={0} entries={1}" -f (Test-Path -LiteralPath $programFilesSkein), [bool]$msiEntries)
 
-    $serviceFinal = Get-Service -Name "VelaDaemon" -ErrorAction SilentlyContinue
+    $serviceFinal = Get-Service -Name "SkeinDaemon" -ErrorAction SilentlyContinue
     if ($AppDir) {
-        $daemonFinal = Get-ProcessesByPath -Path (Join-Path $AppDir "vela-daemon.exe")
+        $daemonFinal = Get-ProcessesByPath -Path (Join-Path $AppDir "skein-daemon.exe")
     } else {
         $daemonFinal = @()
     }

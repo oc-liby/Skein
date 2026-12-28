@@ -26,11 +26,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: crates/vela-gui/frontend/package-lock.json
-      - run: npm ci --prefix crates/vela-gui/frontend
-      - run: npm test --prefix crates/vela-gui/frontend
-      - run: npm run typecheck --prefix crates/vela-gui/frontend
-      - run: npm run build --prefix crates/vela-gui/frontend
+          cache-dependency-path: crates/skein-gui/frontend/package-lock.json
+      - run: npm ci --prefix crates/skein-gui/frontend
+      - run: npm test --prefix crates/skein-gui/frontend
+      - run: npm run typecheck --prefix crates/skein-gui/frontend
+      - run: npm run build --prefix crates/skein-gui/frontend
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - name: Validate deployment shell scripts
@@ -85,13 +85,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: crates/vela-gui/frontend/package-lock.json
-      - run: npm ci --prefix crates/vela-gui/frontend
-      - run: npm run typecheck --prefix crates/vela-gui/frontend
-      - run: npm run build --prefix crates/vela-gui/frontend
+          cache-dependency-path: crates/skein-gui/frontend/package-lock.json
+      - run: npm ci --prefix crates/skein-gui/frontend
+      - run: npm run typecheck --prefix crates/skein-gui/frontend
+      - run: npm run build --prefix crates/skein-gui/frontend
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
-      - run: cargo test -p vela-types -p vela-network -p vela-ipc -p vela-store -p vela-cli -p vela-agent -p vela-server
+      - run: cargo test -p skein-types -p skein-network -p skein-ipc -p skein-store -p skein-cli -p skein-agent -p skein-server
 
   macos:
     runs-on: macos-14
@@ -104,10 +104,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: crates/vela-gui/frontend/package-lock.json
-      - run: npm ci --prefix crates/vela-gui/frontend
-      - run: npm run typecheck --prefix crates/vela-gui/frontend
-      - run: npm run build --prefix crates/vela-gui/frontend
+          cache-dependency-path: crates/skein-gui/frontend/package-lock.json
+      - run: npm ci --prefix crates/skein-gui/frontend
+      - run: npm run typecheck --prefix crates/skein-gui/frontend
+      - run: npm run build --prefix crates/skein-gui/frontend
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
-      - run: cargo test -p vela-types -p vela-network -p vela-ipc -p vela-store -p vela-cli -p vela-agent -p vela-server
+      - run: cargo test -p skein-types -p skein-network -p skein-ipc -p skein-store -p skein-cli -p skein-agent -p skein-server

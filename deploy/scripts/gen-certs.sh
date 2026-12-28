@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Generate Node/Admin CAs, server/admin certificates, relay ticket signing
-# keys, and an initialized SQLite database for a self-hosted Vela server.
+# keys, and an initialized SQLite database for a self-hosted Skein server.
 #
 # Usage:
-#   deploy/scripts/gen-certs.sh --data-dir /var/lib/vela-server \
+#   deploy/scripts/gen-certs.sh --data-dir /var/lib/skein-server \
 #     --server-name coord.example.com --server-name relay.example.com
 #
 # The script never prints private keys. Generated private key files are 0600.
@@ -40,15 +40,15 @@ if [[ -z "$DATA_DIR" ]]; then
   exit 2
 fi
 
-VELA_BIN="${VELA_SERVER_BIN:-}"
-if [[ -z "$VELA_BIN" ]]; then
-  if [[ -x "$ROOT/target/release/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/release/vela-server"
-  elif [[ -x "$ROOT/target/debug/vela-server" ]]; then
-    VELA_BIN="$ROOT/target/debug/vela-server"
+SKEIN_BIN="${SKEIN_SERVER_BIN:-}"
+if [[ -z "$SKEIN_BIN" ]]; then
+  if [[ -x "$ROOT/target/release/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/release/skein-server"
+  elif [[ -x "$ROOT/target/debug/skein-server" ]]; then
+    SKEIN_BIN="$ROOT/target/debug/skein-server"
   else
-    (cd "$ROOT" && cargo build --release -p vela-server --bin vela-server)
-    VELA_BIN="$ROOT/target/release/vela-server"
+    (cd "$ROOT" && cargo build --release -p skein-server --bin skein-server)
+    SKEIN_BIN="$ROOT/target/release/skein-server"
   fi
 fi
 
@@ -81,9 +81,9 @@ if [[ "$FORCE" -eq 1 ]]; then
   ARGS+=(--force)
 fi
 
-"$VELA_BIN" "${ARGS[@]}" >/dev/null
+"$SKEIN_BIN" "${ARGS[@]}" >/dev/null
 
-echo "Initialized Vela server data in $DATA_DIR"
+echo "Initialized Skein server data in $DATA_DIR"
 echo "Files:"
 for file in ca.crt ca.key admin-ca.crt admin-ca.key server.crt server.key \
             admin-server.crt admin-server.key admin.crt admin.key \
@@ -98,5 +98,5 @@ for file in ca.crt ca.key admin-ca.crt admin-ca.key server.crt server.key \
   fi
 done
 echo
-echo "Private key files must be readable only by the vela-server user (0600)."
-echo "Next: edit server.json, configure advertise URLs, and start vela-server run --config <file>."
+echo "Private key files must be readable only by the skein-server user (0600)."
+echo "Next: edit server.json, configure advertise URLs, and start skein-server run --config <file>."

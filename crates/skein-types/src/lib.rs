@@ -44,7 +44,7 @@ pub use ids::{
 pub use import_export::{
     ExportedGroup, ExportedHost, HOST_EXPORT_FORMAT, HOST_EXPORT_VERSION, HostExportDocument,
     HostExportParams, HostImportConflict, HostImportParams, HostImportPreview, HostImportRef,
-    HostImportResult, HostImportWarning, ImportConflictPolicy,
+    HostImportResult, HostImportWarning, ImportConflictPolicy, LEGACY_HOST_EXPORT_FORMAT,
 };
 pub use model::{
     DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_ENCODING, DEFAULT_KEEPALIVE_INTERVAL_S,

@@ -18,8 +18,9 @@ pub const AUTH_SCHEME: &str = "hmac-sha256-v1";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_FRAME_VERSION: u16 = 1;
 const NONCE_BYTES: usize = 32;
-const CLIENT_PROOF_DOMAIN: &[u8] = b"skein-ipc-v1/client\0";
-const SERVER_PROOF_DOMAIN: &[u8] = b"skein-ipc-v1/server\0";
+// IPC proof domains are part of wire protocol v1 and remain stable across the rename.
+const CLIENT_PROOF_DOMAIN: &[u8] = b"vela-ipc-v1/client\0";
+const SERVER_PROOF_DOMAIN: &[u8] = b"vela-ipc-v1/server\0";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceInfo {
