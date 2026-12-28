@@ -173,7 +173,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/vela-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
 - 桥接层：`vela-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `vela://event`、`vela://connection`、`vela://resync` 转发给前端。
 - 桌面自更新：`vela-gui::update` 是桌面壳本地能力（不进入 daemon 数据库），默认关闭、无内置服务器；用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA 后，清单原始字节先验签再解析，资产下载到 `<data_dir>/updates/cache/<version>/` 并强制校验大小/SHA-256，安装必须显式确认且只启动白名单安装器（不走 shell）。
-- 页面：总览、主机与分组、凭据保险库、多标签终端、SFTP 文件传输与远端目录浏览器、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 端口转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）、操作中心（operations/events/audit）、设置（系统设置/软件更新/诊断与版本）；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
+- 页面：一级导航固定为开始（SSH/虚拟局域网/P2P 转发三张任务卡、精简状态与最近主机一键连接）、SSH 连接（主机卡片、搜索、默认折叠的分组/标签/导入导出管理面板与三步新建向导；页内二级分区为主机/终端会话/文件传输）、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）与设置（系统设置/凭据保险库/操作中心/软件更新/诊断与版本）；多标签终端与 xterm.js、SFTP 文件传输与远端目录浏览器从 SSH 连接页进入，凭据保险库与操作中心复用现有页面作为设置子页；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
 - 与 CLI 共享同一 daemon 与事件源；导出 JSON/NDJSON 由后端命令 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免覆盖同名文件并返回实际路径。
 
 ## 5. 关键数据流

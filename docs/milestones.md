@@ -96,7 +96,7 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 - **前端工程**：Vite 8 + React 19 + TypeScript + xterm.js，本地打包到 `crates/vela-gui/frontend/dist`，由 Tauri `frontendDist` 加载，不依赖 CDN；提供 `npm run build`、`npm run typecheck`、`npm test`（Vitest + Testing Library 共 24 项）。
 - **Tauri 本地桥接**：共享长连接 RPC（只读方法可重连重试，写操作仅带幂等键重试）、独立事件长连接（订阅 + 游标 `event.replay` 补齐 + 缺口 resync 通知 + 退避重连）、统一 `VelaError` 序列化与 daemon 离线重连提示。
-- **页面与交互**：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板/代理、主机密钥/算法/重连、连通性测试、JSON 导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（`session.output` 订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 上传/下载（演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断。
+- **页面与交互（阶段四当时；2026-12-29 批次 1 导航/页面重构见 M6 交付）**：总览；主机与分组（CRUD、分组/标签/搜索筛选、跳板/代理、主机密钥/算法/重连、连通性测试、JSON 导入导出）；凭据保险库（密码/私钥/口令/代理密码掩码单向写入、元数据、引用检查、冲突保护删除）；多标签会话与 xterm.js 终端（`session.output` 订阅 + `session.read` 补偿、输入批处理、fit resize、编码/状态/重连展示）；SFTP 上传/下载（演练预览、进度/取消/等待、SHA-256、续传、限速、历史）；操作中心（operation 列表/详情/等待/取消、事件流、审计筛选分页与 NDJSON 导出）；设置与诊断。
 - **主题与国际化**：中/英切换、浅色/深色/跟随系统，全部本地资源。
 - **托盘与窗口**：关闭到托盘、托盘菜单（显示/重新连接守护进程/重置窗口位置/退出）、单实例激活（二次启动显示已有窗口）、窗口尺寸/位置/最大化持久化；最小化不覆盖几何、屏外位置回退居中、恢复窗口时先取消最小化并聚焦；Windows 控制台子进程使用 `CREATE_NO_WINDOW`；导出 JSON/NDJSON 写入系统下载目录并避免覆盖。
 - **测试与实机验证**：`vela-gui` 新增桥接、导出保存与窗口状态 Rust 单测 8 项（阶段四当时全 workspace 共 93 项，M3 后为 116 项）；前端 24 项单测；Linux Xvfb + D-Bus 下真实启动 daemon 与 GUI，验证 CLI→GUI 实时同步、主机 CRUD/连通性测试、凭据数据库/保险库无明文、真实 `sshd` 终端交互与 resize、SFTP 512 KiB 上传及 SHA-256 校验、事件/审计展示、主题/语言切换、单实例与窗口状态保持。
@@ -258,11 +258,12 @@ cargo check -p vela-ipc -p vela-cli -p vela-agent -p vela-server --target x86_64
 
 ## M6：完整桌面产品、打包与发布
 
-> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（当前基线 201 项可运行 Rust + 16 个文件 / 53 项前端）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
+> **当前状态（已交付；Windows 原生与管理员路径已验，签名/Wintun 跨机路径待验证）**：桌面生命周期（daemon 检测/一键启动/托盘状态/开机自启）、系统服务脚本与模板、SQLite v7 会话崩溃恢复、SSH 主机证书 CA 信任、本机 PTY shell（`portable-pty`）、浅色主题配色整改、Tauri bundle 配置、Linux deb/tar.gz 实际构建与安装冒烟、Windows/macOS 打包与签名/公证模板、发布/校验和/更新验证流水线、用户文档与需求追踪表均已落地。Linux M6 实测；Windows 10 x64 原生（非管理员）已验证构建/测试（2026-12-27 历史基线 201 项可运行 Rust + 16 个文件 / 53 项前端；2026-12-29 批次 1 后当前前端 22 个文件 / 78 项，尚未重新打包实机复验）、NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）。仍未验证：Windows 真实 Wintun 跨机转发/loopback 代理路径、WebView2 引导安装、Authenticode 签名与 macOS 原生安装/utun/签名公证。
 
 ### 交付
 
 - [x] 完整 GUI：主机/分组、凭据、多标签会话、SFTP、操作中心、审计/日志、设置、主题与中英文、虚拟局域网/转发页面；
+- [x] GUI 界面重构批次 1（2026-12-29，仅自动化验证，未重新打包实机复验）：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 转发/设置）；开始页 3 张任务卡 + 精简状态 + 最近主机一键连接/空状态；SSH 连接页主机卡片、默认折叠的管理面板与 `user@host:port` 自动拆分三步向导（认证/测试连接/保存并打开终端、高级选项折叠）；终端会话与文件传输作为 SSH 连接二级分区，凭据保险库与操作中心并入设置子页；前端测试 22 个文件 / 78 项通过；
 - [x] 桌面生命周期：单实例激活、关闭到托盘、托盘状态/菜单（显示、启动守护进程、重连、自启、重置窗口、退出）、GUI 检测 daemon/服务并一键启动/自动重连；
 - [x] 开机自启：Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run；`--minimized` 进入托盘；
 - [x] 系统服务：`deploy/systemd/vela-daemon-{user,system}.service`、`deploy/launchd/dev.vela.daemon.plist`、`deploy/windows/vela-daemon-service.xml`；`scripts/install-daemon.sh`、`.ps1` 支持 install/uninstall/status/幂等；

@@ -58,6 +58,8 @@ vela-daemon --data-dir /tmp/vela-demo --log info
 
 托盘菜单包含：连接状态、显示 Vela、启动守护进程、重新连接守护进程、开机自启、重置窗口位置、退出 Vela。关闭窗口默认隐藏到托盘，不退出 daemon；单实例激活、托盘左键或任务栏恢复会先取消最小化再显示并聚焦已有窗口。窗口最小化时不会覆盖上次保存的尺寸与位置，启动时若保存位置不在任一显示器工作区内会回退为居中显示。Windows 下 GUI 探测服务与读写自启项时隐藏控制台窗口，不闪烁黑框。
 
+GUI 侧栏一级入口为 **开始 / SSH 连接 / 虚拟局域网 / P2P 转发 / 设置**。SSH 连接页内可切换 **主机 / 终端会话 / 文件传输**；点主机卡片“连接”直接打开终端，点“新建 SSH 连接”可粘贴 `user@host:port` 自动拆分并完成三步向导（地址 → 认证并测试连接 → 保存并打开终端），分组、标签、导入导出与跳板/代理等高级项收在折叠区；凭据保险库与操作中心位于设置页子页。
+
 ### 2.3.1 本地只读指标与转发流量历史
 
 - `vela-daemon` 默认在 `127.0.0.1:9187` 启动 Prometheus 文本端点 `GET /metrics`；`--metrics-listen 127.0.0.1:<port>` 或 `VELA_DAEMON_METRICS_LISTEN` 可覆盖，`off`/`none` 禁用。监听地址必须是回环地址（非回环配置被拒绝）；端口占用时只记录 warning 并禁用指标监听，不影响 daemon 核心。实际地址写入 `vela health` / `system.health` 的 `metrics_listen`。端点只提供 `GET /metrics`，不提供业务 Web API。
@@ -240,4 +242,4 @@ rm -rf "$HOME/Library/Application Support/dev.Vela.Vela"
 
 ## 7. 验证记录
 
-本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（当前基线 201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（2026-12-27 基线 201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试；2026-12-29 批次 1 后当前前端 22 个文件 / 78 项，尚未重新打包实机复验）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。

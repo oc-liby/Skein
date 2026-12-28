@@ -217,7 +217,7 @@ npm run build --prefix crates\vela-gui\frontend
 
 结果：
 
-- 2026-12-25 基线：`cargo fmt`/`cargo clippy -D warnings`/`cargo test --workspace` 全部通过（Windows 下可运行 Rust 测试 **140 项**）；前端 **11 个文件 / 32 项测试**、类型检查与构建通过；2026-12-27 管理员验收轮基线更新为 **161 项可运行 Rust 测试 + 14 个文件 / 45 项前端测试**；2026-12-27 功能批次收尾基线更新为 **201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试**；
+- 2026-12-25 基线：`cargo fmt`/`cargo clippy -D warnings`/`cargo test --workspace` 全部通过（Windows 下可运行 Rust 测试 **140 项**）；前端 **11 个文件 / 32 项测试**、类型检查与构建通过；2026-12-27 管理员验收轮基线更新为 **161 项可运行 Rust 测试 + 14 个文件 / 45 项前端测试**；2026-12-27 功能批次收尾基线更新为 **201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试**；2026-12-29 GUI 批次 1 重构后前端自动化基线更新为 **22 个文件 / 78 项前端测试**（未重新打包实机复验）；
 - `scripts\package-windows.ps1` 产出 NSIS（7.11 MiB）、en-US/zh-CN MSI（约 10.15–10.16 MiB）与便携 zip（16.20 MiB），`SHA256SUMS.txt` 全量校验通过；未配置签名证书，产物未签名；
 - NSIS 安装/覆盖升级/卸载、GUI 启动与一键启动 daemon、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe DACL（仅当前用户）与令牌 ACL 均在本机实测通过；
 - 本机 PTY shell（`portable-pty`/ConPTY）Windows 原生 3 项端到端测试通过：无主机开显式 `cmd.exe`、默认 `powershell.exe -NoLogo`、交互输入/`session.read`/`100x30` resize/退出关闭、幂等重放、审计、`session.output`/`session.status`/`session.resized` 事件、`exec/sftp --session` 拒绝；
