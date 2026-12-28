@@ -1,17 +1,17 @@
 # CLI 与 AI 操作指南
 
-`vela` 是 Vela 的本地 CLI，也是外部 AI/自动化工具操作产品的唯一支持接口。它不会模拟 GUI 点击，也不会直接访问 SQLite；每次调用都通过本地 Unix Socket / Windows Named Pipe 连接**正在运行**的 `vela-daemon`，与 GUI 使用同一套 RPC 与事件流。
+`skein` 是 Skein 的本地 CLI，也是外部 AI/自动化工具操作产品的唯一支持接口。它不会模拟 GUI 点击，也不会直接访问 SQLite；每次调用都通过本地 Unix Socket / Windows Named Pipe 连接**正在运行**的 `skein-daemon`，与 GUI 使用同一套 RPC 与事件流。
 
 更完整的协议字段定义见 `docs/cli-contract.md`、`docs/ipc-contract.md` 和 `docs/event-replay.md`。
 
 ## 1. 前置条件
 
 ```bash
-# 桌面端：启动 Vela 或点击“启动守护进程”
-# 服务端/无头：systemctl --user start vela-daemon
+# 桌面端：启动 Skein 或点击“启动守护进程”
+# 服务端/无头：systemctl --user start skein-daemon
 
-vela --json health
-vela --json version
+skein --json health
+skein --json version
 ```
 
 如果 daemon 未运行：
@@ -23,7 +23,7 @@ vela --json version
 ## 2. 全局选项
 
 ```text
-vela [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
+skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
      [--dry-run] [--idempotency-key KEY] <command>
 ```
 
@@ -105,7 +105,7 @@ vela [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
 - 秘密写入使用 stdin 单向导入：
 
 ```bash
-printf '%s' "$SSH_KEY" | vela --json credential import \
+printf '%s' "$SSH_KEY" | skein --json credential import \
   --kind ssh-private-key --label "Prod key" --raw
 # 输出只含 id/kind/label/fingerprint/created_at/updated_at，不回显秘密
 ```
@@ -115,11 +115,11 @@ printf '%s' "$SSH_KEY" | vela --json credential import \
 长任务以 `operation_id` 返回并持久化：
 
 ```bash
-op=$(vela --json --idempotency-key probe-1 host test host_xxx | jq -r .operation_id)
-vela --json operation get "$op"
-vela --json operation wait "$op" --wait-timeout-ms 30000
-vela --json operation list --status running --limit 20
-vela --json operation cancel "$op"    # 仅未终态、可取消操作
+op=$(skein --json --idempotency-key probe-1 host test host_xxx | jq -r .operation_id)
+skein --json operation get "$op"
+skein --json operation wait "$op" --wait-timeout-ms 30000
+skein --json operation list --status running --limit 20
+skein --json operation cancel "$op"    # 仅未终态、可取消操作
 ```
 
 状态：`queued` → `running` → `succeeded | failed | cancelled | interrupted`。daemon 崩溃/强杀并重启后，未完成操作会标记为 `interrupted`；AI 应重新提交而不是等待旧操作。
@@ -128,10 +128,10 @@ vela --json operation cancel "$op"    # 仅未终态、可取消操作
 
 ```bash
 # 实时订阅（NDJSON 长连接；无过滤即全部事件）
-vela --json events --topic "session.*" --topic "network.path.changed"
+skein --json events --topic "session.*" --topic "network.path.changed"
 
 # 从游标补齐后转实时流（先订阅再回放，按 seq 去重）
-vela --json events --after-seq 1234 --limit 100
+skein --json events --after-seq 1234 --limit 100
 ```
 
 - 持久事件有单调 `seq`，可 `event.replay` 补历史；缺口返回 `resync_required`，客户端应回退全量快照；
@@ -143,13 +143,13 @@ vela --json events --after-seq 1234 --limit 100
 
 ```bash
 # 预览创建，不写库
-vela --json --dry-run host create --name Staging --hostname 10.0.0.9 --username deploy
+skein --json --dry-run host create --name Staging --hostname 10.0.0.9 --username deploy
 
 # 幂等创建：网络抖动重试同一请求不会产生重复主机
-vela --json --idempotency-key create-prod-web host create ...
+skein --json --idempotency-key create-prod-web host create ...
 
 # 批处理：file 为 BatchItem 数组，或 { "operations": [...], "stop_on_error": true }
-vela --json batch execute --file batch.json --stop-on-error
+skein --json batch execute --file batch.json --stop-on-error
 ```
 
 批量项可各自带 `dry_run`/`idempotency_key`。禁止批处理的能力（例如生成注册令牌）会显式返回验证错误，避免敏感输出落到批处理结果中。
@@ -159,36 +159,36 @@ vela --json batch execute --file batch.json --stop-on-error
 ### 8.1 配置、连通性测试与导入导出
 
 ```bash
-vela --json host list --search prod --tag web --group grp_xxx
-vela --json host create --name "Prod Web" --hostname 10.0.0.10 --port 22 \
+skein --json host list --search prod --tag web --group grp_xxx
+skein --json host create --name "Prod Web" --hostname 10.0.0.10 --port 22 \
   --username deploy --credential-ref cred_xxx --host-key-policy strict
-vela --json host test host_xxx --wait
+skein --json host test host_xxx --wait
 
-vela --json host export --host host_xxx --output hosts.json
-vela --json --dry-run host import hosts.json
-vela --json host import hosts.json --conflict-policy rename
+skein --json host export --host host_xxx --output hosts.json
+skein --json --dry-run host import hosts.json
+skein --json host import hosts.json --conflict-policy rename
 ```
 
 ### 8.2 会话与终端
 
 ```bash
-ses=$(vela --json session open host_xxx --cols 120 --rows 36 | jq -r .result.id)
-vela --json session list
-vela --json session send "$ses" --data "uname -a\n"
-vela --json session read "$ses" --offset 0 --max-bytes 65536
-vela --json session resize "$ses" --cols 160 --rows 44
-vela --json session close "$ses"
+ses=$(skein --json session open host_xxx --cols 120 --rows 36 | jq -r .result.id)
+skein --json session list
+skein --json session send "$ses" --data "uname -a\n"
+skein --json session read "$ses" --offset 0 --max-bytes 65536
+skein --json session resize "$ses" --cols 160 --rows 44
+skein --json session close "$ses"
 
 # 本机 PTY shell（无需 host_id；Windows 默认 powershell.exe -NoLogo，Unix 默认 $SHELL 或 /bin/sh）
-local_ses=$(vela --json session open --local --cols 120 --rows 36 | jq -r .result.id)
-vela --json session list
-vela --json session send "$local_ses" --data "echo local-ok\n"
-vela --json session read "$local_ses" --offset 0 --max-bytes 65536
-vela --json session resize "$local_ses" --cols 160 --rows 44
-vela --json session close "$local_ses"
+local_ses=$(skein --json session open --local --cols 120 --rows 36 | jq -r .result.id)
+skein --json session list
+skein --json session send "$local_ses" --data "echo local-ok\n"
+skein --json session read "$local_ses" --offset 0 --max-bytes 65536
+skein --json session resize "$local_ses" --cols 160 --rows 44
+skein --json session close "$local_ses"
 
 # 指定本机 shell、已存在工作目录与 shell 参数（参数放在 `--` 后）
-vela --json session open --local --shell cmd.exe --cwd C:\work -- /C "echo local-ok"
+skein --json session open --local --shell cmd.exe --cwd C:\work -- /C "echo local-ok"
 ```
 
 本机会话 `kind=local`、`host_id` 为空、`shell` 记录实际 shell，不暴露主机凭据（`credential_ref` 为空），不写 `sessions` 崩溃恢复检查点；以 daemon 运行账户权限执行，管理员/系统服务 daemon 会继承高权限。`session send` 的换行按平台约定：Windows ConPTY 通常用 `\r\n`，Unix PTY 用 `\n`。本机会话不支持 `exec --session` 与 `sftp --session`（返回 `invalid_request`）。
@@ -196,8 +196,8 @@ vela --json session open --local --shell cmd.exe --cwd C:\work -- /C "echo local
 ### 8.3 非交互命令
 
 ```bash
-vela --json exec --host host_xxx --command "systemctl is-active nginx"
-vela --json exec --session "$ses" --command "df -h /"
+skein --json exec --host host_xxx --command "systemctl is-active nginx"
+skein --json exec --session "$ses" --command "df -h /"
 ```
 
 返回 `exit_status`、`signal`、`stdout`、`stderr`、`duration_ms`、`truncated`、`route` 等字段。
@@ -206,10 +206,10 @@ vela --json exec --session "$ses" --command "df -h /"
 ### 8.4 SFTP
 
 ```bash
-vela --json sftp ls --host host_xxx /var/log --max-entries 200 --list-timeout-ms 15000
-vela --json sftp put --host host_xxx ./artifact.tar.gz /tmp/artifact.tar.gz \
+skein --json sftp ls --host host_xxx /var/log --max-entries 200 --list-timeout-ms 15000
+skein --json sftp put --host host_xxx ./artifact.tar.gz /tmp/artifact.tar.gz \
   --verify sha256 --resume
-vela --json sftp get --session "$ses" /var/log/app.log ./app.log --verify sha256
+skein --json sftp get --session "$ses" /var/log/app.log ./app.log --verify sha256
 ```
 
 `sftp ls` 返回规范化绝对路径与结构化 `entries`（`name`/`type`/`path`/`size`/`permissions`/`permissions_text`/`mtime` 等）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`；目录优先排序并过滤 `.`/`..`。`--max-entries` 上限 5000，`--list-timeout-ms` 控制本次列目录超时（默认 15000ms，与服务端总超时一致）；`--dry-run` 仅校验目标/路径/参数，不连接远端。
@@ -217,58 +217,58 @@ vela --json sftp get --session "$ses" /var/log/app.log ./app.log --verify sha256
 ### 8.5 虚拟局域网与节点
 
 ```bash
-vela --json network connect \
+skein --json network connect \
   --network-id net_xxx --node-name ops-laptop \
   --coordination-url quic://coord.example.com:7443 \
   --relay-url quic://relay.example.com:7444 \
   --enrollment-token "$ONE_TIME_TOKEN" \
   --ca-file ./ca.crt --auto-connect
 
-vela --json network status
-vela --json node list
-vela --json vip list
-vela --json node deploy --host-id host_xxx --agent-binary ./vela-agent \
+skein --json network status
+skein --json node list
+skein --json vip list
+skein --json node deploy --host-id host_xxx --agent-binary ./skein-agent \
   --network-id net_xxx --node-name edge-01 --coordination-url ... \
   --enrollment-token "$ONE_TIME_TOKEN" --ca-file ./ca.crt \
   --service-mode systemd-user
 ```
 
-`network connect` 与 `node deploy` 是异步操作，可用 `operation wait/cancel`。正式 Agent 安装命令与卸载命令由 `vela node install-command` 生成，不以 C2 载荷形式设计。
+`network connect` 与 `node deploy` 是异步操作，可用 `operation wait/cancel`。正式 Agent 安装命令与卸载命令由 `skein node install-command` 生成，不以 C2 载荷形式设计。
 
 ### 8.6 P2P 服务/端口转发
 
 ```bash
-vela --json service create --network-id net_xxx --name postgres \
+skein --json service create --network-id net_xxx --name postgres \
   --node-id node_xxx --protocol tcp --remote-virtual-ip 10.88.0.7 \
   --remote-port 5432
 # 目标服务仅监听 127.0.0.1:5432 时，目标 Agent 需先配置显式白名单：
-# vela-agent run --config agent.json --service-proxy tcp:5432=5432
-vela --json service create --network-id net_xxx --name postgres-loopback \
+# skein-agent run --config agent.json --service-proxy tcp:5432=5432
+skein --json service create --network-id net_xxx --name postgres-loopback \
   --node-id node_xxx --protocol tcp --remote-virtual-ip 10.88.0.7 \
   --remote-port 5432 --loopback-port 5432
-vela --json forward create --name local-pg \
+skein --json forward create --name local-pg \
   --service-id svc_xxx --bind-address 127.0.0.1 --local-port 15432
-vela --json forward start fwd_xxx
-vela --json forward status
-vela --json forward history --limit 60
+skein --json forward start fwd_xxx
+skein --json forward status
+skein --json forward history --limit 60
 ```
 
-`service` 定义目标服务，`forward` 定义本机监听端口；两者复用虚拟局域网路径，不创建第二张网卡/默认路由。`--loopback-port` 设置 `target_binding={"mode":"loopback_proxy","loopback_port":5432}`，目标 Agent 须声明 `service-proxy` 能力（`vela node list` 可见），否则 `forward start` 返回 `target_service_proxy_unavailable`。
+`service` 定义目标服务，`forward` 定义本机监听端口；两者复用虚拟局域网路径，不创建第二张网卡/默认路由。`--loopback-port` 设置 `target_binding={"mode":"loopback_proxy","loopback_port":5432}`，目标 Agent 须声明 `service-proxy` 能力（`skein node list` 可见），否则 `forward start` 返回 `target_service_proxy_unavailable`。
 
 ### 8.7 设置、审计、诊断与备份
 
 ```bash
-vela --json settings list
-vela --json settings set transfer.verify_mode '"sha256"'
-vela --json audit list --method host.create --outcome success
-vela --json audit export --output audit.ndjson
-vela --json diagnose
+skein --json settings list
+skein --json settings set transfer.verify_mode '"sha256"'
+skein --json audit list --method host.create --outcome success
+skein --json audit export --output audit.ndjson
+skein --json diagnose
 python3 scripts/backup-data.py backup --data-dir <dir> --output backup.tar.gz
 ```
 
 ## 9. 给 AI 的调用建议
 
-1. **先探测**：`vela --json health` → `vela --json version`，检查 `capabilities` 与方法列表，不要假设未声明能力。
+1. **先探测**：`skein --json health` → `skein --json version`，检查 `capabilities` 与方法列表，不要假设未声明能力。
 2. **幂等**：所有写操作带稳定 `--idempotency-key`；遇到 `unavailable`/`timeout` 且 `retryable=true` 时用同一键重试。
 3. **异步**：凡是返回 `operation_id`，优先 `operation wait` 或订阅事件，不要高频短轮询。
 4. **凭据**：只使用 `credential_ref`；需要新建凭据时由受信任调用方通过 stdin 导入，AI 不保存明文。

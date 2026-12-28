@@ -1,6 +1,6 @@
 # 自部署、运维与发布手册（M5）
 
-本文档描述 Vela 自托管协调服务器（Coordination / Signaling）与中继服务器（Relay）的生产化部署、多实例/多区域、热加载、证书轮换、灰度升级、排水、备份恢复与可观测性。客户端不内置任何官方服务器地址；所有地址均由用户显式填写。
+本文档描述 Skein 自托管协调服务器（Coordination / Signaling）与中继服务器（Relay）的生产化部署、多实例/多区域、热加载、证书轮换、灰度升级、排水、备份恢复与可观测性。客户端不内置任何官方服务器地址；所有地址均由用户显式填写。
 
 ## 1. 角色与部署拓扑
 
@@ -30,78 +30,80 @@
 - `rollout`（排水超时、协议范围、admin 监听、热加载开关、证书/票据 TTL、`instance_id`、`advertise_coordination_url`、`canary`、`canary_traffic_percent`）；
 - `shared_state`（`backend`: `sqlite`（默认）/ `memory` / `redis` / `etcd`，外部端点、`key_prefix`、`username`/`password_file`、`ca_file`、连接/请求超时、`on_unavailable`、实例心跳间隔与 TTL）。
 
-完整示例：`vela-server example-config` 或 `vela/deploy/k8s/configmap.yaml`。
+完整示例：`skein-server example-config` 或 `skein/deploy/k8s/configmap.yaml`。
 
 ### 2.1 服务器运维子命令
 
 ```bash
-vela-server --json check --config /etc/vela/server.json --check-files
-vela-server --json init --data-dir /var/lib/vela-server --role signaling-and-relay \
+skein-server --json check --config /etc/skein/server.json --check-files
+skein-server --json init --data-dir /var/lib/skein-server --role signaling-and-relay \
   --listen 0.0.0.0:7443 --relay-listen 0.0.0.0:7444 \
   --server-name coord.example.com --server-name relay.example.com
-vela-server --json run --config /etc/vela/server.json
-vela-server --json status --config /etc/vela/server.json            # 离线状态
-vela-server --json status --config /etc/vela/server.json --live     # 运行实例状态（mTLS admin）
-vela-server --json reload --config /etc/vela/server.json            # 触发热加载
-vela-server --json drain  --config /etc/vela/server.json --reason maintenance
-vela-server --json resume --config /etc/vela/server.json
-vela-server --json rollout status --config /etc/vela/server.json
-vela-server --json rollout set-canary --config /etc/vela/server.json \
+skein-server --json run --config /etc/skein/server.json
+skein-server --json status --config /etc/skein/server.json            # 离线状态
+skein-server --json status --config /etc/skein/server.json --live     # 运行实例状态（mTLS admin）
+skein-server --json reload --config /etc/skein/server.json            # 触发热加载
+skein-server --json drain  --config /etc/skein/server.json --reason maintenance
+skein-server --json resume --config /etc/skein/server.json
+skein-server --json rollout status --config /etc/skein/server.json
+skein-server --json rollout set-canary --config /etc/skein/server.json \
   --instance-id relay-1 --percent 10                                # 0 = 停止灰度/回滚
-vela-server --json instances list --config /etc/vela/server.json
-vela-server --json relays list --config /etc/vela/server.json
-vela-server --json cert rotate --config /etc/vela/server.json --kind server
-vela-server --json cert rotate --config /etc/vela/server.json --kind ticket
-vela-server --json cert rotate --config /etc/vela/server.json --kind ca
-vela-server --json cert ca-cutover begin --config /etc/vela/server.json --grace-seconds 300
-vela-server --json cert ca-cutover status --config /etc/vela/server.json
+skein-server --json instances list --config /etc/skein/server.json
+skein-server --json relays list --config /etc/skein/server.json
+skein-server --json cert rotate --config /etc/skein/server.json --kind server
+skein-server --json cert rotate --config /etc/skein/server.json --kind ticket
+skein-server --json cert rotate --config /etc/skein/server.json --kind ca
+skein-server --json cert ca-cutover begin --config /etc/skein/server.json --grace-seconds 300
+skein-server --json cert ca-cutover status --config /etc/skein/server.json
 ```
 
 `init` 的 `--role` 接受 `signaling-only` / `signaling-and-relay`（CLI 值使用 kebab-case；JSON 配置使用 `signaling_only` / `signaling_and_relay`）。管理面 CLI 默认从配置的 `rollout.admin_listen` 推导 mTLS admin URL，使用数据目录中的 `admin.crt` / `admin.key` / `admin-ca.crt`；可用 `--admin-url`、`--admin-cert`、`--admin-key`、`--admin-ca` 覆盖。
 
 ### 2.2 环境变量覆盖（容器 / StatefulSet）
 
-配置文件是唯一真源；下列 `VELA_*` 变量仅在**运行时**覆盖对应字段，热加载后会再次应用，便于同一配置模板运行多副本：
+配置文件是唯一真源；下列 `SKEIN_*` 变量仅在**运行时**覆盖对应字段，热加载后会再次应用，便于同一配置模板运行多副本：
 
 | 变量 | 覆盖字段 |
 | --- | --- |
-| `VELA_INSTANCE_ID` | `rollout.instance_id` |
-| `VELA_REGION` | `region` |
-| `VELA_DATA_DIR` | `data_dir`（命令行 `--data-dir` 仍优先） |
-| `VELA_COORDINATION_LISTEN` | `coordination.listen` |
-| `VELA_COORDINATION_ADVERTISE_URL` | `rollout.advertise_coordination_url` |
-| `VELA_ADMIN_LISTEN` | `rollout.admin_listen` |
-| `VELA_METRICS_LISTEN` / `VELA_HEALTH_LISTEN` | `observability.*_listen` |
-| `VELA_OTLP_ENDPOINT` / `VELA_OTLP_SERVICE_NAME` | OTLP 导出配置 |
-| `VELA_HOT_RELOAD` | `rollout.hot_reload`（布尔值） |
-| `VELA_CANARY` / `VELA_CANARY_PERCENT` | 灰度准入开关与比例（初始值；运行期优先使用共享 `rollout:*` 元数据） |
-| `VELA_RELAY_ID` / `VELA_RELAY_LISTEN` / `VELA_RELAY_ADVERTISE_URL` / `VELA_RELAY_REGION` | 本地 `relay` 配置（仅 `signaling_and_relay` 实例） |
+| `SKEIN_INSTANCE_ID` | `rollout.instance_id` |
+| `SKEIN_REGION` | `region` |
+| `SKEIN_DATA_DIR` | `data_dir`（命令行 `--data-dir` 仍优先） |
+| `SKEIN_COORDINATION_LISTEN` | `coordination.listen` |
+| `SKEIN_COORDINATION_ADVERTISE_URL` | `rollout.advertise_coordination_url` |
+| `SKEIN_ADMIN_LISTEN` | `rollout.admin_listen` |
+| `SKEIN_METRICS_LISTEN` / `SKEIN_HEALTH_LISTEN` | `observability.*_listen` |
+| `SKEIN_OTLP_ENDPOINT` / `SKEIN_OTLP_SERVICE_NAME` | OTLP 导出配置 |
+| `SKEIN_HOT_RELOAD` | `rollout.hot_reload`（布尔值） |
+| `SKEIN_CANARY` / `SKEIN_CANARY_PERCENT` | 灰度准入开关与比例（初始值；运行期优先使用共享 `rollout:*` 元数据） |
+| `SKEIN_RELAY_ID` / `SKEIN_RELAY_LISTEN` / `SKEIN_RELAY_ADVERTISE_URL` / `SKEIN_RELAY_REGION` | 本地 `relay` 配置（仅 `signaling_and_relay` 实例） |
+
+> 兼容：未设置对应 `SKEIN_*` 时仍回退读取旧 `VELA_*` 环境变量（deprecated）；`SKEIN_*` 始终优先。
 
 ## 3. 本机 / systemd 部署
 
-1. 构建或安装 `vela-server` 到 `/usr/local/bin`。
+1. 构建或安装 `skein-server` 到 `/usr/local/bin`。
 2. 创建低权限用户与数据目录：
 
    ```bash
-   sudo useradd --system --home /var/lib/vela-server --shell /usr/sbin/nologin vela
-   sudo install -d -o vela -g vela -m 0750 /var/lib/vela-server /etc/vela
+   sudo useradd --system --home /var/lib/skein-server --shell /usr/sbin/nologin skein
+   sudo install -d -o skein -g skein -m 0750 /var/lib/skein-server /etc/skein
    ```
 
 3. 生成 CA、证书、票据密钥与配置（不要将私钥输出到终端/日志；文件权限应为 `0600`）：
 
    ```bash
-   sudo VELA_SERVER_BIN=/usr/local/bin/vela-server \
-     deploy/scripts/gen-certs.sh --data-dir /var/lib/vela-server \
+   sudo SKEIN_SERVER_BIN=/usr/local/bin/skein-server \
+     deploy/scripts/gen-certs.sh --data-dir /var/lib/skein-server \
      --server-name coord.example.com --server-name relay.example.com
    ```
 
-4. 按实际地址、区域、中继目录与网络参数编辑 `/etc/vela/coordination.json` 与 `/etc/vela/relay.json`。协调实例配置 `role=signaling_only` 且不要配置 `relay`；中继实例配置 `role=signaling_and_relay` 与 `relay` 段，并设置 `relay.tls.client_ca_file`（强制 mTLS）。
-5. 安装 `deploy/systemd/vela-server-coordination.service` 与 `deploy/systemd/vela-server-relay.service`（单实例便利模式可用 `vela-server.service`），然后：
+4. 按实际地址、区域、中继目录与网络参数编辑 `/etc/skein/coordination.json` 与 `/etc/skein/relay.json`。协调实例配置 `role=signaling_only` 且不要配置 `relay`；中继实例配置 `role=signaling_and_relay` 与 `relay` 段，并设置 `relay.tls.client_ca_file`（强制 mTLS）。
+5. 安装 `deploy/systemd/skein-server-coordination.service` 与 `deploy/systemd/skein-server-relay.service`（单实例便利模式可用 `skein-server.service`），然后：
 
    ```bash
    sudo systemctl daemon-reload
-   sudo systemctl enable --now vela-server-coordination vela-server-relay
-   sudo systemctl reload vela-server-coordination   # SIGHUP 触发热加载
+   sudo systemctl enable --now skein-server-coordination skein-server-relay
+   sudo systemctl reload skein-server-coordination   # SIGHUP 触发热加载
    ```
 
 systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`RestrictAddressFamilies` 等加固项，停止超时大于默认 `drain_timeout_s`。
@@ -132,15 +134,15 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 
 - `shared_state.url` 必填，必须显式带 scheme，且不得在 URL 中内嵌 `user:pass@`；账号写入 `shared_state.username`，密码只从 `shared_state.password_file` 读取（启动时读取，不写入日志/状态/指标）。
 - `rediss://` 与 `https://` 必须配置 `shared_state.ca_file`（PEM 证书包），使用 TLS 1.2/1.3。
-- `shared_state.key_prefix` 默认 `vela/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。
+- `shared_state.key_prefix` 默认 `skein/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。从 Vela 滚动升级时旧实例使用 `vela/shared/`；若需混部共享弱状态，可临时显式设置 `shared_state.key_prefix: "vela/shared/"`，全部升级后再改回 `skein/shared/`。
 - `shared_state.request_timeout_ms` 是单次弱状态操作的**全往返预算**：覆盖有界通道排队（满队列时 `try_send` 截止感知重试，不在计时器之外阻塞）、连接/握手、请求写入与响应读取；`connect_timeout_ms` 只作为其中连接阶段的子预算，实际总耗时仍受 `request_timeout_ms` 限制。每个外部适配器使用独立工作线程与有界通道，不会在异步运行时内死锁阻塞；超时后丢弃连接，避免半读响应污染后续请求。
 - API 采用自实现的最小协议客户端（Redis RESP2 的 `AUTH/SELECT/PING/HGET/HSET/HDEL/HGETALL/HINCRBY/HMGET`；etcd `/v3/kv/put|range|deleterange|txn`），没有引入额外 Redis/etcd 依赖。
 
 **不可用语义与回退**：
 
-- `on_unavailable = "fail"`（默认）：启动时外部后端不可达则 `vela-server run` 以 `unavailable` 失败退出；运行中失联时相关弱状态读写（含配额查询/flush）返回 `unavailable`，`details.reason = "shared_state_unavailable"`、`details.backend = "redis|etcd"`、`details.degraded = false`，并进入 2 秒熔断退避（避免每次请求都等待超时）。不静默切换本地存储，避免多实例状态分裂。
-- `on_unavailable = "memory"`：启动时不可达仍可启动，普通弱状态降级到实例本地内存，**月度用量/配额读写降级到本地 `server.db` 的 `node_usage_periods` 表**（持久化本地回退），并在 2 秒后重试外部后端；运行中失联同样降级。降级期间 `/metrics` 的 `vela_server_shared_state_degraded` 为 1、`vela_server_shared_state_up` 为 0、`vela_server_shared_state_errors_total` 递增，`/status` 的 `shared_state` 显示 `degraded: true` 与后端名；外部恢复后自动切回，但降级窗口内写入本地内存/本地 SQLite 的记录不会自动合并回外部后端（跨实例一致性与全局配额在降级窗口内暂停：配额由各实例本地计量，外部恢复后以外部计数为准，需运维知悉可能短暂少计）。
-- 每次外部操作失败都计入 `vela_server_shared_state_errors_total`；`/metrics` 与 `/status` 不暴露密码、URL 凭据或记录内容。
+- `on_unavailable = "fail"`（默认）：启动时外部后端不可达则 `skein-server run` 以 `unavailable` 失败退出；运行中失联时相关弱状态读写（含配额查询/flush）返回 `unavailable`，`details.reason = "shared_state_unavailable"`、`details.backend = "redis|etcd"`、`details.degraded = false`，并进入 2 秒熔断退避（避免每次请求都等待超时）。不静默切换本地存储，避免多实例状态分裂。
+- `on_unavailable = "memory"`：启动时不可达仍可启动，普通弱状态降级到实例本地内存，**月度用量/配额读写降级到本地 `server.db` 的 `node_usage_periods` 表**（持久化本地回退），并在 2 秒后重试外部后端；运行中失联同样降级。降级期间 `/metrics` 的 `skein_server_shared_state_degraded` 为 1、`skein_server_shared_state_up` 为 0、`skein_server_shared_state_errors_total` 递增，`/status` 的 `shared_state` 显示 `degraded: true` 与后端名；外部恢复后自动切回，但降级窗口内写入本地内存/本地 SQLite 的记录不会自动合并回外部后端（跨实例一致性与全局配额在降级窗口内暂停：配额由各实例本地计量，外部恢复后以外部计数为准，需运维知悉可能短暂少计）。
+- 每次外部操作失败都计入 `skein_server_shared_state_errors_total`；`/metrics` 与 `/status` 不暴露密码、URL 凭据或记录内容。
 
 示例配置见 `deploy/examples/shared-state-redis.coordination.json`、`deploy/examples/shared-state-etcd.coordination.json`；Compose 可用 `--profile shared-state` 启动本地 Redis（`127.0.0.1:16379`）或 etcd（`127.0.0.1:12379`）。
 
@@ -175,7 +177,7 @@ systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHom
 构建镜像（仓库根目录）：
 
 ```bash
-docker build -f deploy/docker/Dockerfile -t vela-server:local .
+docker build -f deploy/docker/Dockerfile -t skein-server:local .
 ```
 
 Dockerfile 使用多阶段构建，运行镜像为 `debian:bookworm-slim`，非 root 用户 `10001:10001`，包含 `curl` 健康检查。默认 Rust 构建镜像为 `rust:1.100-bookworm`，可通过 `--build-arg RUST_VERSION=1.92-bookworm` 调整。
@@ -185,10 +187,10 @@ Dockerfile 使用多阶段构建，运行镜像为 `debian:bookworm-slim`，非 
 ```bash
 deploy/scripts/bootstrap-cluster.sh
 # 如需域名 advertise：
-deploy/scripts/bootstrap-cluster.sh --mode domain --domain vela.example.com
+deploy/scripts/bootstrap-cluster.sh --mode domain --domain skein.example.com
 ```
 
-脚本写入 `deploy/docker/data`（挂载为容器内 `/var/lib/vela-server`）和 `deploy/docker/config` 下四份配置。默认 `loopback` 模式使用本机映射端口：
+脚本写入 `deploy/docker/data`（挂载为容器内 `/var/lib/skein-server`）和 `deploy/docker/config` 下四份配置。默认 `loopback` 模式使用本机映射端口：
 
 | 实例 | 协调/信令 | 中继 | Admin | Metrics | Health |
 | --- | --- | --- | --- | --- | --- |
@@ -205,7 +207,7 @@ docker compose -f deploy/docker/compose.yaml up -d
 docker compose -f deploy/docker/compose.yaml --profile observability up -d
 ```
 
-Compose 内 `otel-collector` 暴露 OTLP/HTTP（4318）与 Prometheus exporter（8889），`prometheus` 抓取四个实例的 `/metrics`（9090）。默认配置关闭 OTLP；需要时在对应实例设置 `VELA_OTLP_ENDPOINT=http://otel-collector:4318`（或写入 `observability.otlp_endpoint`）。
+Compose 内 `otel-collector` 暴露 OTLP/HTTP（4318）与 Prometheus exporter（8889），`prometheus` 抓取四个实例的 `/metrics`（9090）。默认配置关闭 OTLP；需要时在对应实例设置 `SKEIN_OTLP_ENDPOINT=http://otel-collector:4318`（或写入 `observability.otlp_endpoint`）。
 
 停止与升级：`docker compose stop coord-a` 会发送 SIGTERM，`stop_grace_period: 330s` 大于默认 `drain_timeout_s=300`，实例会先进入排水（`/readyz` 503、通知节点迁移）再等待中继会话结束。
 
@@ -213,31 +215,31 @@ Compose 内 `otel-collector` 暴露 OTLP/HTTP（4318）与 Prometheus exporter�
 
 清单位于 `deploy/k8s/`：
 
-- `namespace.yaml`、`pvc.yaml`（`vela-data`，默认 ReadWriteMany）；
+- `namespace.yaml`、`pvc.yaml`（`skein-data`，默认 ReadWriteMany）；
 - `init-job.yaml`：一次性引导 Job（生成 CA/证书/票据密钥/DB，证书 SAN 含 headless Service 通配符）；
 - `configmap.yaml`：`coordinator.json` 与 `relay.json` 模板；
-- `coordination-statefulset.yaml`（2 副本）与 `relay-statefulset.yaml`（2 副本）：`RollingUpdate`、`startup/readiness/liveness` 探针、`preStop` 调 `vela-server drain`、`terminationGracePeriodSeconds: 330`、只读根文件系统、`drop ALL`、资源请求/限制；
+- `coordination-statefulset.yaml`（2 副本）与 `relay-statefulset.yaml`（2 副本）：`RollingUpdate`、`startup/readiness/liveness` 探针、`preStop` 调 `skein-server drain`、`terminationGracePeriodSeconds: 330`、只读根文件系统、`drop ALL`、资源请求/限制；
 - `services.yaml`（headless + ClusterIP）、`pdb.yaml`、`networkpolicy.yaml`、`servicemonitor.yaml`（可选 Prometheus Operator）、`kustomization.yaml`。
 
 部署步骤：
 
 ```bash
-# 1. 构建并推送镜像到你的 registry，并替换清单中的 vela-server:local
+# 1. 构建并推送镜像到你的 registry，并替换清单中的 skein-server:local
 # 2. 按实际环境修改 pvc.yaml 的 StorageClass、configmap.yaml 的 network_id/cidr/limits
 kubectl apply -f deploy/k8s/namespace.yaml
 kubectl apply -f deploy/k8s/pvc.yaml
 kubectl apply -f deploy/k8s/init-job.yaml
-kubectl -n vela-system wait --for=condition=complete job/vela-bootstrap --timeout=180s
+kubectl -n skein-system wait --for=condition=complete job/skein-bootstrap --timeout=180s
 kubectl apply -k deploy/k8s
 # 可选：kubectl apply -f deploy/k8s/servicemonitor.yaml
 ```
 
 说明与限制：
 
-- StatefulSet 名称固定为 `coordination` / `relay`，headless Service DNS 形如 `relay-0.vela-relay-headless.vela-system.svc.cluster.local`；`VELA_RELAY_ID=$(POD_NAME)`、`VELA_INSTANCE_ID=$(POD_NAME)` 与 `VELA_RELAY_ADVERTISE_URL` 使多副本拥有唯一 ID 与地址。`coordinator.json` 的静态 `relays` 与示例中的 `relay-0/1` 对应；新增 relay 副本后如果共享 SQLite，`relay_load` 心跳会自动发现新实例（也可同步更新 ConfigMap）。
-- 外部真实客户端需要可路由的中继/协调地址：将 `VELA_RELAY_ADVERTISE_URL`、`VELA_COORDINATION_ADVERTISE_URL` 改为外部 DNS/LoadBalancer/NodePort 地址，并按需把 `vela-relay` / `vela-coordination` Service 改为 `LoadBalancer` 或使用 L4 入口。示例中的 ClusterIP 仅适合集群内冒烟。
+- StatefulSet 名称固定为 `coordination` / `relay`，headless Service DNS 形如 `relay-0.skein-relay-headless.skein-system.svc.cluster.local`；`SKEIN_RELAY_ID=$(POD_NAME)`、`SKEIN_INSTANCE_ID=$(POD_NAME)` 与 `SKEIN_RELAY_ADVERTISE_URL` 使多副本拥有唯一 ID 与地址。`coordinator.json` 的静态 `relays` 与示例中的 `relay-0/1` 对应；新增 relay 副本后如果共享 SQLite，`relay_load` 心跳会自动发现新实例（也可同步更新 ConfigMap）。
+- 外部真实客户端需要可路由的中继/协调地址：将 `SKEIN_RELAY_ADVERTISE_URL`、`SKEIN_COORDINATION_ADVERTISE_URL` 改为外部 DNS/LoadBalancer/NodePort 地址，并按需把 `skein-relay` / `skein-coordination` Service 改为 `LoadBalancer` 或使用 L4 入口。示例中的 ClusterIP 仅适合集群内冒烟。
 - 当前 `networkpolicies` 允许集群内任意来源访问 `7443/7444`、以及任意命名空间访问 `8080/9100`；生产环境应收紧为节点出口 IP 与监控命名空间。
-- 多区域部署建议按区域使用独立 StatefulSet（覆盖 `VELA_REGION` / `VELA_RELAY_REGION`）与独立共享存储；跨区域共享一个 SQLite 文件不适合高延迟链路。
+- 多区域部署建议按区域使用独立 StatefulSet（覆盖 `SKEIN_REGION` / `SKEIN_RELAY_REGION`）与独立共享存储；跨区域共享一个 SQLite 文件不适合高延迟链路。
 - 本仓库的开发环境没有 Docker/Kubernetes 运行时，因此上述清单做了 YAML/JSON 静态校验，但**未在本环境实际拉起 Docker 或 K8s 集群验证**。
 
 ## 7. 配置热加载
@@ -251,14 +253,14 @@ kubectl apply -k deploy/k8s
 
 1. `rollout.hot_reload = true` 时后台每秒比较配置文件哈希；
 2. Unix `SIGHUP`（`systemctl reload` 或 `kill -HUP`）；
-3. `vela-server reload --config <file>`（通过 mTLS admin 面触发）。
+3. `skein-server reload --config <file>`（通过 mTLS admin 面触发）。
 
 行为保证：
 
 - 先完整校验新配置；非法 JSON/字段不会影响运行中的配置，返回 `reloaded=false` 与 `rejected_reason`，并记录审计/指标。
 - 监听地址变化时先绑定新 QUIC/TCP 监听器，成功后停止旧 accept 循环；旧 QUIC endpoint 会保留到已有连接关闭或超过 `drain_timeout_s`，已有连接不中断。TCP 旧监听立即停止接受新连接，已接受连接继续。
 - TLS 证书更新使用 `Endpoint::set_server_config`（仅影响新连接）与 TCP acceptor 槽热替换；已有 TLS 会话不受影响。
-- 热加载成功后 `vela_server_config_generation` 递增；审计记录 `config.reload`（含 `changed_fields`、`restart_required`）。
+- 热加载成功后 `skein_server_config_generation` 递增；审计记录 `config.reload`（含 `changed_fields`、`restart_required`）。
 
 ## 8. 证书与密钥轮换
 
@@ -267,18 +269,18 @@ kubectl apply -k deploy/k8s
 ### 8.1 服务端 / 管理证书
 
 ```bash
-deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind server --reload
+deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind server --reload
 ```
 
 - 使用现有 Node CA 重签 `server.crt`/`server.key`，保留现有 SAN，可追加 `--server-name`；旧文件备份到 `<data_dir>/backups/rotate-<UTC>/`。
-- `--reload` 调用 `vela-server reload`，协调与中继的新连接立即使用新证书；旧连接继续。
+- `--reload` 调用 `skein-server reload`，协调与中继的新连接立即使用新证书；旧连接继续。
 - 回滚：停止/排水实例 → 从备份目录复制回原文件 → 启动/重载。
-- `--kind admin-server` 重签管理面证书；运行中执行 `vela-server reload`（或热加载）时，协调、中继与管理面 TLS acceptor 均会刷新，仅影响新连接，已有连接继续。`cert rotate` 本身只写入文件，需要随后 reload（或由 CA 切换监控自动触发热加载）。
+- `--kind admin-server` 重签管理面证书；运行中执行 `skein-server reload`（或热加载）时，协调、中继与管理面 TLS acceptor 均会刷新，仅影响新连接，已有连接继续。`cert rotate` 本身只写入文件，需要随后 reload（或由 CA 切换监控自动触发热加载）。
 
 ### 8.2 中继票据密钥（零中断双公钥）
 
 ```bash
-deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --reload
+deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind ticket --reload
 ```
 
 - 生成新 Ed25519 密钥，旧公钥写入 `ticket.pub.prev`，旧文件备份。
@@ -299,21 +301,21 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
 
 ### 9.1 排水
 
-- `vela-server drain --config <file> [--reason ...]` 或 `SIGTERM`（正常关闭）触发：
+- `skein-server drain --config <file> [--reason ...]` 或 `SIGTERM`（正常关闭）触发：
   - `/readyz` 立即返回 `503`（`draining`）；
   - 拒绝新的 `node.register`、`node.hello`、`relay.allocate`（返回 `unavailable`，`details` 带 `reason=draining`、`retry_after_ms`、`coordination_urls`、`relay_directory`；不消耗注册令牌）；
   - 向所有在线事件订阅节点广播 `server.draining`，节点立即切换到其他健康协调端点；
   - 已有信令连接、心跳、证书续期与在途中继会话保持；`relay.drain` 等待在途中继会话完成至 `drain_timeout_s`，超时强制关闭。
-- `vela-server resume` 取消排水并把 `/readyz` 恢复为 `200`。
-- Kubernetes `preStop` 调用 `vela-server drain --admin-url https://127.0.0.1:7445`，随后 `SIGTERM` 由 `terminationGracePeriodSeconds` 覆盖排水窗口。
+- `skein-server resume` 取消排水并把 `/readyz` 恢复为 `200`。
+- Kubernetes `preStop` 调用 `skein-server drain --admin-url https://127.0.0.1:7445`，随后 `SIGTERM` 由 `terminationGracePeriodSeconds` 覆盖排水窗口。
 
 ### 9.2 灰度准入与回滚
 
-- 实例可设置 `rollout.canary = true` 与 `rollout.canary_traffic_percent = 0..100`（或启动 env `VELA_CANARY` / `VELA_CANARY_PERCENT`）。
+- 实例可设置 `rollout.canary = true` 与 `rollout.canary_traffic_percent = 0..100`（或启动 env `SKEIN_CANARY` / `SKEIN_CANARY_PERCENT`）。
 - 准入使用确定性哈希 `SHA-256(instance_id || ":" || node_id) % 100 < percent`：未命中的节点在 `register`/`hello` 阶段收到 `unavailable` + `reason=canary_rollout` + 健康稳定实例列表；`register` 在消费一次性令牌**之前**拒绝，因此令牌不会浪费。
-- 运行期调整：`vela-server rollout set-canary --instance-id <id> --percent <0-100>`（写入共享 `server_meta` 的 `rollout:<id>`，所有实例心跳会读取）。`--percent 0` 等效回滚/停止灰度准入。
+- 运行期调整：`skein-server rollout set-canary --instance-id <id> --percent <0-100>`（写入共享 `server_meta` 的 `rollout:<id>`，所有实例心跳会读取）。`--percent 0` 等效回滚/停止灰度准入。
 - 配合镜像/配置版本回滚（K8s `kubectl rollout undo statefulset/relay`、Compose 切回旧镜像 tag）：先 `drain` 新实例，等待节点迁移，再替换/回滚实例；新旧版本协议兼容由 `rollout.min_protocol_version` / `max_protocol_version` 协商保护。
-- 当前未实现自动“金丝雀指标评估 → 自动 promote/rollback”；需运维或外部发布系统根据 Prometheus 指标（`vela_coordination_canary_rejections_total`、错误率、延迟直方图）决策。
+- 当前未实现自动“金丝雀指标评估 → 自动 promote/rollback”；需运维或外部发布系统根据 Prometheus 指标（`skein_coordination_canary_rejections_total`、错误率、延迟直方图）决策。
 
 ## 10. 可观测性
 
@@ -331,9 +333,9 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
 
 在 M3 指标基础上 M5 新增/扩展：
 
-- 协调：`vela_coordination_requests_total{method}`、`vela_coordination_request_duration_seconds`（直方图）、`vela_coordination_rpc_errors_total{method,code}`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`；
-- 中继：`vela_relay_pending_sessions`、`vela_relay_capacity_sessions`、`vela_relay_rejections_total{reason}`、`vela_relay_session_duration_seconds`（直方图）、`vela_relay_session_bytes_total`、`vela_relay_quota_rejections_total`、`vela_relay_rate_limit_rejections_total`；可选 `vela_relay_node_usage_bytes{node_id}`（仅 `observability.metrics_per_node_labels=true`，默认关闭防止高基数）；
-- 实例：`vela_server_build_info{region,role,instance_id,version}`、`vela_server_uptime_seconds`、`vela_server_draining`、`vela_server_ready`、`vela_server_config_generation`、`vela_server_config_reloads_total`、`vela_server_config_reload_failures_total`、`vela_server_canary_traffic_percent`、`vela_server_trace_dropped_spans_total`。
+- 协调：`skein_coordination_requests_total{method}`、`skein_coordination_request_duration_seconds`（直方图）、`skein_coordination_rpc_errors_total{method,code}`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`；
+- 中继：`skein_relay_pending_sessions`、`skein_relay_capacity_sessions`、`skein_relay_rejections_total{reason}`、`skein_relay_session_duration_seconds`（直方图）、`skein_relay_session_bytes_total`、`skein_relay_quota_rejections_total`、`skein_relay_rate_limit_rejections_total`；可选 `skein_relay_node_usage_bytes{node_id}`（仅 `observability.metrics_per_node_labels=true`，默认关闭防止高基数）；
+- 实例：`skein_server_build_info{region,role,instance_id,version}`、`skein_server_uptime_seconds`、`skein_server_draining`、`skein_server_ready`、`skein_server_config_generation`、`skein_server_config_reloads_total`、`skein_server_config_reload_failures_total`、`skein_server_canary_traffic_percent`、`skein_server_trace_dropped_spans_total`。
 
 所有指标都带 `region`、`role` 标签（保持既有指标名兼容）。
 
@@ -346,16 +348,16 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
   "observability": {
     "otlp_endpoint": "http://otel-collector:4318",
     "otlp_timeout_ms": 3000,
-    "otlp_service_name": "vela-server",
+    "otlp_service_name": "skein-server",
     "otlp_ca_file": null,
     "trace_sample_ratio": 0.05
   }
 }
 ```
 
-- 内置 OTLP/HTTP JSON 导出器（`POST <endpoint>/v1/traces`），批量 64 spans / 1 秒刷新，队列满时丢弃并增加 `vela_server_trace_dropped_spans_total`。
+- 内置 OTLP/HTTP JSON 导出器（`POST <endpoint>/v1/traces`），批量 64 spans / 1 秒刷新，队列满时丢弃并增加 `skein_server_trace_dropped_spans_total`。
 - HTTPS endpoint 需 `otlp_ca_file` 指向信任 CA（否则启动/重载拒绝配置）；OTLP/gRPC 未实现，请使用 collector 的 HTTP receiver（默认 4318）。
-- Span 覆盖：`coordination.<method>`（method、transport、node_id、duration_ms、结果 code）、`relay.register`、`relay.session`（session_id、relay_id、node_a/b、duration_ms、session_bytes）、`config.reload`。不记录请求体、载荷字节、令牌、票据或私钥；敏感属性名会被丢弃，值中的 PEM/`vela_enroll_`/`password=`/`token=` 会替换为 `[redacted]`。
+- Span 覆盖：`coordination.<method>`（method、transport、node_id、duration_ms、结果 code）、`relay.register`、`relay.session`（session_id、relay_id、node_a/b、duration_ms、session_bytes）、`config.reload`。不记录请求体、载荷字节、令牌、票据或私钥；敏感属性名会被丢弃，值中的 PEM/`skein_enroll_`/`password=`/`token=` 会替换为 `[redacted]`。
 - 采样由 `trace_sample_ratio` 控制；OTLP 关闭时 `TraceRecorder` 为无操作，不产生后台任务。
 
 ### 10.4 日志与审计
@@ -370,18 +372,18 @@ deploy/scripts/rotate-certs.sh --config /etc/vela/server.json --kind ticket --re
 - `server.db`（含 WAL/SHM 时先停实例或使用 SQLite 在线备份）：节点、令牌哈希、VIP、月度用量、实例目录、弱状态、审计；
 - `ca.crt`/`ca.key`、`admin-ca.crt`/`admin-ca.key`、`server.crt`/`server.key`、`admin-server.*`、`admin.crt`/`admin.key`、`ticket.pub`/`ticket.key`（及 `.prev`）、`server.json`。
 
-恢复步骤：停止所有实例 → 恢复文件并确保私钥 `0600` → `vela-server check --config <file> --check-files` → 启动一个协调实例 → 启动其余实例与中继 → `vela-server --json instances list` / `status --live` 验证。
+恢复步骤：停止所有实例 → 恢复文件并确保私钥 `0600` → `skein-server check --config <file> --check-files` → 启动一个协调实例 → 启动其余实例与中继 → `skein-server --json instances list` / `status --live` 验证。
 
 ## 12. 压测与故障演练
 
 可重复运行脚本（默认 release；`PROFILE=debug` 可快速本地验证）：
 
 ```bash
-deploy/scripts/fault-drill.sh > /tmp/vela-fault-drill.json
-deploy/scripts/load-test.sh   > /tmp/vela-load.json
+deploy/scripts/fault-drill.sh > /tmp/skein-fault-drill.json
+deploy/scripts/load-test.sh   > /tmp/skein-load.json
 ```
 
-底层工具 `crates/vela-agent/examples/m5_drill.rs` 支持：
+底层工具 `crates/skein-agent/examples/m5_drill.rs` 支持：
 
 - `rolling`：两协调实例 + 两节点；触发排水，等待全部节点迁移并校验 `/readyz`；
 - `failover`：两协调实例 + 节点；直接停止主协调信令端点，等待切换到备用；
@@ -398,5 +400,5 @@ deploy/scripts/load-test.sh   > /tmp/vela-load.json
 - **CA 自动切换的多实例分发**：自动双信任/提升/清理与节点确认已在单实例 + 真实 agent 端到端测试通过；多实例若不共享数据目录，仍需人工保证 rollover CA 文件与状态一致。
 - **OTLP**：仅支持 OTLP/HTTP JSON，不支持 gRPC；HTTPS 需自备 CA 文件。
 - **cargo audit**：CI 已集成 `cargo audit`；本次本地环境因 crates.io 镜像（rsproxy）返回 502/504 且 GitHub Release 下载超时，未能在本机完成真实 advisory 扫描（详见 `docs/operations/benchmarks.md` 的“未验证项”）。
-- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测；Windows 10 原生非管理员已验证 `vela-server init/run`、健康/指标/令牌、`vela-agent` 入网与 daemon `--no-tun` 双节点直连（`docs/operations/windows-acceptance.md`），但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。
+- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测；Windows 10 原生非管理员已验证 `skein-server init/run`、健康/指标/令牌、`skein-agent` 入网与 daemon `--no-tun` 双节点直连（`docs/operations/windows-acceptance.md`），但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。
 - **大规模/真实公网带宽基准**：本地 loopback 小样本结果不代表生产容量；请在目标硬件与网络环境用 `load-test.sh` 重新测量。

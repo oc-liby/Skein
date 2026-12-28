@@ -1,6 +1,6 @@
 # 本地 IPC 契约
 
-本文档描述 `vela-daemon` 与本地客户端（`vela`、GUI、测试）之间的本地 IPC 契约。当前协议版本为 **1**，实现位于 `crates/vela-ipc` 和 `crates/vela-daemon/src/server.rs`。
+本文档描述 `skein-daemon` 与本地客户端（`skein`、GUI、测试）之间的本地 IPC 契约。当前协议版本为 **1**，实现位于 `crates/skein-ipc` 和 `crates/skein-daemon/src/server.rs`。
 
 ## 1. 传输与端点
 
@@ -16,7 +16,7 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 
 ### 1.2 Windows
 
-- 默认端点：`\\.\pipe\vela-<16 hex>`，后缀为 `<data_dir>` 规范化字符串的 SHA-256 前 8 字节（16 个十六进制字符）。
+- 默认端点：`\\.\pipe\skein-<16 hex>`，后缀为 `<data_dir>` 规范化字符串的 SHA-256 前 8 字节（16 个十六进制字符）。
 - 服务端使用显式仅当前用户 SID 的 DACL，并启用 `PIPE_REJECT_REMOTE_CLIENTS` 与 `first_pipe_instance(true)`；首个及后续管道实例均使用该安全属性。
 - 每个连接完成后预先创建下一个管道实例；客户端使用 `ClientOptions::new().open(name)` 连接。
 - 共享令牌 + HMAC 握手始终生效。
@@ -26,14 +26,16 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 
 解析优先级：
 
-1. 数据目录：`--data-dir` > 环境变量 `VELA_DATA_DIR` > 系统 `ProjectDirs`（qualifier=`dev`, organization=`Vela`, application=`Vela`）。
-2. IPC 端点：`--ipc` > 环境变量 `VELA_IPC_ENDPOINT` > 默认端点。
+1. 数据目录：`--data-dir` > 环境变量 `SKEIN_DATA_DIR` > 系统 `ProjectDirs`（qualifier=`dev`, organization=`Skein`, application=`Skein`）。
+2. IPC 端点：`--ipc` > 环境变量 `SKEIN_IPC_ENDPOINT` > 默认端点。
+
+> 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退；显式指定数据目录不触发迁移。首次以默认目录启动且新目录无 `skein.db` 时，会从旧 Vela 默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。
 
 数据目录内布局：
 
 ```text
 <data_dir>/
-├── vela.db               # SQLite 主库（WAL 模式）
+├── skein.db               # SQLite 主库（WAL 模式）
 ├── daemon.lock           # 单实例文件锁（写入 PID）
 └── run/
     ├── ipc.token         # 32 字节随机令牌的 64 位十六进制表示（0600）
@@ -77,12 +79,12 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 | `0x20` | `Event` | Server → Client | 事件推送（payload 为 `EventEnvelope`），`correlation_id=0` |
 | `0x30` | `Ping` | 双向 | 心跳，payload 原样回显 |
 | `0x31` | `Pong` | 双向 | 心跳应答 |
-| `0x7F` | `Goodbye` | 双向 | 关闭原因（payload 可为 `VelaError`） |
+| `0x7F` | `Goodbye` | 双向 | 关闭原因（payload 可为 `SkeinError`） |
 
 - `FLAGS`：保留，必须为 `0`；非 0 返回 `protocol_unsupported`。
 - `CORRELATION_ID`：握手帧为 `0`；请求/响应对使用客户端生成的非零 `u32`（从 1 递增，跳过 0）；事件帧为 `0`。
 - `PAYLOAD_LENGTH`：最大 `16 MiB`（`16_777_216`）；超限返回 `invalid_request` 并关闭连接。大文件/长输出必须走后续流式分块 API，而非放大单帧。
-- JSON 解析失败返回 `invalid_request`；握手期间的协议/认证错误通过 `Goodbye` 帧携带 `VelaError` 返回后关闭。
+- JSON 解析失败返回 `invalid_request`；握手期间的协议/认证错误通过 `Goodbye` 帧携带 `SkeinError` 返回后关闭。
 
 ## 3. 认证握手
 
@@ -162,7 +164,7 @@ selected_protocol_version_be16
 
 ## 4. RPC 消息
 
-业务帧 payload 为 JSON 编码的 `Request` / `Response`（定义于 `vela-types::rpc`）。
+业务帧 payload 为 JSON 编码的 `Request` / `Response`（定义于 `skein-types::rpc`）。
 
 ### 4.1 `Request`
 
@@ -279,8 +281,8 @@ selected_protocol_version_be16
 | `host.update` | `HostUpdate { id, expected_revision, patch }` | `Host` | 支持 | 支持 | PATCH 语义；显式 `null` 清空可空字段；校验代理/跳板、存在性与环；revision 冲突返回 `conflict` |
 | `host.delete` | `HostDeleteParams { id, expected_revision? }` | `DeleteResult` | 支持 | 支持 | 可带乐观锁 revision；仍被作为跳板引用时返回 `conflict` + `details.references` |
 | `host.test_connection` | `{id}` | `Operation`（顶层 `operation_id`） | 支持 | 支持 | 直连主机做 TCP 探测；代理/跳板主机做真实 SSH 连接/认证，结果含 `route`/`authenticated`/`error_code` |
-| `host.export` | `HostExportParams { host_ids?, group_id?, tags? }` | `HostExportDocument` | 不支持 | 忽略 | 导出版本化 `vela.hosts` v1 JSON；只含配置与 credential_ref，不含秘密 |
-| `host.import` | `HostImportParams { document, conflict_policy?, allow_missing_credentials? }` | `HostImportPreview`（dry-run）或 `HostImportResult` | 支持 | 支持 | 严格校验文档（未知字段拒绝）；`fail`/`skip`/`overwrite`/`rename`；原子事务；跳板/分组映射与环校验 |
+| `host.export` | `HostExportParams { host_ids?, group_id?, tags? }` | `HostExportDocument` | 不支持 | 忽略 | 导出版本化 `skein.hosts` v1 JSON；只含配置与 credential_ref，不含秘密 |
+| `host.import` | `HostImportParams { document, conflict_policy?, allow_missing_credentials? }` | `HostImportPreview`（dry-run）或 `HostImportResult` | 支持 | 支持 | 严格校验文档（未知字段拒绝，兼容读取旧 `vela.hosts`）；`fail`/`skip`/`overwrite`/`rename`；原子事务；跳板/分组映射与环校验 |
 | `group.list` | `{}` | `GroupList` | 不支持 | 忽略 | 按 sort_order、名称排序，带 host_count |
 | `group.get` | `{id}` | `Group` | 不支持 | 忽略 | — |
 | `group.create` | `GroupCreate` | `Group` | 支持 | 支持 | 名称大小写不敏感唯一 |
@@ -301,8 +303,8 @@ selected_protocol_version_be16
 | `credential.update` | `{id,label}` | `CredentialMetadata` | 支持 | 支持 | 仅更新标签 |
 | `credential.delete` | `{id}` | `DeleteResult` | 支持 | 支持 | 仍被主机引用时返回 `conflict` + `details.references` |
 | `credential.rotate` | `{id?, rotate_kek?}` | `CredentialRotateResult { rotated_deks, rotated_kek, rotated_ids, dry_run }` | 支持 | 支持 | 指定 `id` 轮换单条 DEK；省略 `id` 轮换全部 DEK；`rotate_kek=true` 轮换 KEK 并重封装 DEK（不可与 `id` 同用）；支持幂等键 |
-| `credential.export` | `{ids?, passphrase}` | `CredentialBundle`（`vela.credentials.v1`） | 不支持 | 支持（只返回数量/ID 预览） | 口令至少 12 字符；响应仅为密文包；禁止出现在 batch；成功/失败写审计且不记录口令 |
-| `credential.import_bundle` | `{bundle, passphrase, preserve_refs?}` | `CredentialBundleImportResult { imported, mappings, dry_run }` | 支持 | 支持（AEAD 校验并返回预览） | 校验 Argon2id 参数、SHA-256 与 AEAD；保留引用冲突返回 `conflict`；写入前可演练；同幂等键重放返回首次导入结果；禁止出现在 batch |
+| `credential.export` | `{ids?, passphrase}` | `CredentialBundle`（`skein.credentials.v1`） | 不支持 | 支持（只返回数量/ID 预览） | 口令至少 12 字符；响应仅为密文包；禁止出现在 batch；成功/失败写审计且不记录口令 |
+| `credential.import_bundle` | `{bundle, passphrase, preserve_refs?}` | `CredentialBundleImportResult { imported, mappings, dry_run }` | 支持 | 支持（AEAD 校验并返回预览） | 校验 Argon2id 参数、SHA-256 与 AEAD（兼容旧 `vela.credentials.v1` 包）；保留引用冲突返回 `conflict`；写入前可演练；同幂等键重放返回首次导入结果；禁止出现在 batch |
 | `session.open` | `SessionOpenParams { kind?, host_id?, shell?, args?, cwd?, cols, rows, term, encoding?, output_buffer_bytes, pixel_width?, pixel_height? }` | `Session` | 支持 | 支持（返回 `created` 预览，不建连/不启动进程） | `kind=ssh`（默认）需 `host_id` 并同步连接打开远程 PTY；`kind=local` 由 daemon 启动本机 PTY shell（`host_id` 必须省略，`shell/args/cwd` 仅本地允许）；本机会话不写 `sessions` 检查点 |
 | `session.list` | `{}` | `SessionList` | 不支持 | 忽略 | 活动/重连/失败会话快照 |
 | `session.get` | `{id}` | `Session` | 不支持 | 忽略 | 不存在返回 `not_found` |
@@ -384,14 +386,14 @@ selected_protocol_version_be16
 
 ## 8. 安全注意事项
 
-- 不要把 `vela.db`、`ipc.token` 或 Socket 放在其他用户可读写的位置；Unix 上目录 `0700`、Socket 与令牌 `0600`；Windows 上命名管道与令牌使用显式仅当前用户 DACL，命名管道启用 `PIPE_REJECT_REMOTE_CLIENTS`。
-- 不要通过环境变量传递明文秘密；`VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 只包含路径/端点。
+- 不要把 `skein.db`、`ipc.token` 或 Socket 放在其他用户可读写的位置；Unix 上目录 `0700`、Socket 与令牌 `0600`；Windows 上命名管道与令牌使用显式仅当前用户 DACL，命名管道启用 `PIPE_REJECT_REMOTE_CLIENTS`。
+- 不要通过环境变量传递明文秘密；`SKEIN_DATA_DIR`/`SKEIN_IPC_ENDPOINT` 只包含路径/端点。
 - `credential_ref` 之外的秘密字段会被 `deny_unknown_fields` 拒绝；不要为了绕过模型而在 `params` 中塞入额外字段。
 - `host.import` 的导出行同样使用 `deny_unknown_fields`；包含 `password`/`private_key` 等未知字段的导入文档直接拒绝。代理 URL 中不得带明文密码（`user:pass@`），只允许用户名 + `proxy_credential_ref`。
 - `settings.set` 拒绝任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）；敏感设置（如 `proxy.default_credential_ref`）只能存储 `credential_ref` 或 `null`。`settings.updated` 事件与审计只含该引用，不含秘密。
 - `credential.import` 与迁移包口令是仅有的秘密/口令单向入口：秘密仅在请求内单向传给 daemon 保险库，响应只含元数据或密文包；不得记录、回显、写入审计详情或事件。`batch.execute` 明确拒绝 `credential.import`、`credential.export`、`credential.import_bundle`。
 - 网络注册令牌与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
 - 终端输入（`session.send`）与输出（`session.read`/`session.output`）不进入审计详情；`session.output` 为 ephemeral 事件，不持久化到 SQLite。运维日志只记录 session_id、字节数、offset、seq 与错误码。
-- `audit.list`/`audit.export` 返回的 `details` 在存储层递归脱敏（敏感字段、PEM、URI 密码、`key=value` 敏感片段），且 `vela diagnose` 与内存日志同样经过脱敏；`sftp.progress` 与 `operation.*` 不包含文件内容或凭据。
+- `audit.list`/`audit.export` 返回的 `details` 在存储层递归脱敏（敏感字段、PEM、URI 密码、`key=value` 敏感片段），且 `skein diagnose` 与内存日志同样经过脱敏；`sftp.progress` 与 `operation.*` 不包含文件内容或凭据。
 - 本地 IPC 仅用于本机同用户进程；远程管理能力只能通过节点/服务器协议或 SSH 连接提供。
 - 发现令牌权限异常时不要自动放宽，应修复权限或重新初始化数据目录。

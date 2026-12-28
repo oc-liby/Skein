@@ -2,7 +2,7 @@
 
 ## 1. 产品定位与不变量
 
-虚拟局域网与 P2P 内网穿透是 Vela 的加分能力，服务于 SSH 管理与终端操作，不压过核心叙事，也不允许出现两套相互竞争的组网实现。
+虚拟局域网与 P2P 内网穿透是 Skein 的加分能力，服务于 SSH 管理与终端操作，不压过核心叙事，也不允许出现两套相互竞争的组网实现。
 
 四条硬性不变量：
 
@@ -11,7 +11,7 @@
 3. **P2P 转发负责服务/端口互通**：`forward` / `service` / `local_port` 命名空间只把本机端口映射到虚拟局域网内节点的服务端口，复用已有连通性，不重复打洞、不重复中继、不创建虚拟网卡或默认路由。
 4. **服务器由用户提供**：客户端不内置任何官方协调/中继服务器地址；用户手动填写协调服务器地址，以及可选的中继服务器地址。后续若增加官方服务器，只能是独立可选能力，不改变当前配置模型与协议。
 
-> 当前状态（M4 + 后续增强）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。`service.target_binding=loopback_proxy` 允许目标服务仅监听目标机 `127.0.0.1:<port>`，由目标 Agent 在 `<VIP>:<remote-port>` 按显式 `service_proxies` 白名单做字节转发；仍经同一 VIP/TUN/对端路径，不形成第二套数据面。CLI（`vela service`/`vela forward`/`vela network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载、路由冲突检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节），Windows 真实 Wintun 跨机数据面/转发与 Windows 转发引擎实机路径仍未验证；macOS utun 为代码路径/交叉检查。客户端仍不内置任何官方服务器。
+> 当前状态（M4 + 后续增强）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。`service.target_binding=loopback_proxy` 允许目标服务仅监听目标机 `127.0.0.1:<port>`，由目标 Agent 在 `<VIP>:<remote-port>` 按显式 `service_proxies` 白名单做字节转发；仍经同一 VIP/TUN/对端路径，不形成第二套数据面。CLI（`skein service`/`skein forward`/`skein network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载、路由冲突检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节），Windows 真实 Wintun 跨机数据面/转发与 Windows 转发引擎实机路径仍未验证；macOS utun 为代码路径/交叉检查。客户端仍不内置任何官方服务器。
 
 ## 2. 资源命名空间
 
@@ -46,18 +46,18 @@
 
 ### 2.3 CLI 命名（M3/M4 已实现）
 
-与现有 `vela host`、`vela group`、`vela operation` 保持同一风格，网络与转发在 CLI 中**分开命名**：
+与现有 `skein host`、`skein group`、`skein operation` 保持同一风格，网络与转发在 CLI 中**分开命名**：
 
 ```text
 # M3 已实现（经本地 daemon 与统一 IPC）
-vela network status|connect|disconnect|token create
-vela node list|enroll|deploy|install-command|revoke
-vela vip list
+skein network status|connect|disconnect|token create
+skein node list|enroll|deploy|install-command|revoke
+skein vip list
 
 # M4 已实现
-vela service list|get|create|update|delete
-vela forward list|get|create|update|delete|start|stop|status
-vela network direct-mode auto|relay-only
+skein service list|get|create|update|delete
+skein forward list|get|create|update|delete|start|stop|status
+skein network direct-mode auto|relay-only
 ```
 
 资源命名严格分开：`network/node/virtual_ip` 属于机器互通，`forward/service/local_port` 属于服务/端口互通。CLI、IPC、事件、GUI 与 SQLite 表均遵循同一命名空间。
@@ -65,7 +65,7 @@ vela network direct-mode auto|relay-only
 ## 3. 三种开源项目组合关系（概念层）
 
 ```text
-┌──────────────────────────── 统一 Vela 产品 ────────────────────────────┐
+┌──────────────────────────── 统一 Skein 产品 ────────────────────────────┐
 │                                                                        │
 │  SSH 连接管理器（核心）       虚拟局域网（加分）      P2P 端口转发（加分） │
 │  ┌──────────────────┐        ┌────────────────┐    ┌─────────────────┐ │
@@ -79,7 +79,7 @@ vela network direct-mode auto|relay-only
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                           ┌─────────▼─────────┐
-                          │ 目标机 vela-agent │
+                          │ 目标机 skein-agent │
                           │ 正规节点程序/服务 │
                           └───────────────────┘
 ```
@@ -100,7 +100,7 @@ vela network direct-mode auto|relay-only
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `present` | bool | 虚拟网卡是否存在 |
-| `interface_name` | string? | 接口名（如 `vela0`、`utun7`、Wintun 适配器名） |
+| `interface_name` | string? | 接口名（如 `skein0`、`utun7`、Wintun 适配器名） |
 | `up` | bool | 接口是否启用 |
 | `local_virtual_ip` | string? | 本地虚拟 IP |
 | `virtual_cidr` | string? | 虚拟网段（如 `10.88.0.0/24`） |
@@ -136,14 +136,14 @@ vela network direct-mode auto|relay-only
 
 ### 4.3 路径变化事件
 
-`PathChangeEvent` 类型已定型，以下主题在 M3 已启用并持久化到 `event_log`（`EventEnvelope.seq` 单调递增，可由 `vela events --after-seq`/`event.replay` 重放）：
+`PathChangeEvent` 类型已定型，以下主题在 M3 已启用并持久化到 `event_log`（`EventEnvelope.seq` 单调递增，可由 `skein events --after-seq`/`event.replay` 重放）：
 
 - `network.path.changed`：payload 为 `PathChangeEvent`，包含 `network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`。
 - `network.node.state`：payload 为 `NodeStateEvent`，包含节点快照与 `change`（上线/离线/虚拟 IP 变化等）。
 - `forward.created/updated/deleted`：转发配置生命周期事件，payload 为 `ForwardSpec` 或 `DeleteResult`。
 - `forward.state`：转发运行状态变化，payload 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous`、`status`、`reason?`、`last_error?`、`occurred_at`）。
 - `forward.traffic`：ephemeral 流量事件（不落盘，高半区 seq），payload 为 `ForwardTrafficEvent`（含 `path` 与 `ForwardStats`），每秒仅在统计变化时推送。
-- `forward.traffic.history`：只读查询 RPC（非事件）；返回 `ForwardTrafficHistory`（按 `sampled_at` 升序的最近样本、`retention`、`truncated`），数据来自 daemon 按 `forward.traffic_sample_interval_s` 周期落库的 `forward_traffic_samples`（停止/降级/删除前补写末笔）。CLI `vela forward history`、GUI 转发页“流量历史”面板与 AI 均可查询；保留策略为 `forward.traffic_retention_max_rows`/`forward.traffic_retention_max_age_hours`。
+- `forward.traffic.history`：只读查询 RPC（非事件）；返回 `ForwardTrafficHistory`（按 `sampled_at` 升序的最近样本、`retention`、`truncated`），数据来自 daemon 按 `forward.traffic_sample_interval_s` 周期落库的 `forward_traffic_samples`（停止/降级/删除前补写末笔）。CLI `skein forward history`、GUI 转发页“流量历史”面板与 AI 均可查询；保留策略为 `forward.traffic_retention_max_rows`/`forward.traffic_retention_max_age_hours`。
 - `service.created/updated/deleted`：服务定义与目标策略变更事件。
 - `service.proxy.state`：内嵌节点目标侧代理的监听/错误/停止快照；高频错误事件按 100ms 窗口节流合并，恢复为 `listening` 与停止 `stopped` 会发布终态事件。
 
@@ -163,7 +163,7 @@ vela network direct-mode auto|relay-only
 ### 4.4 GUI 与 CLI 展示要求
 
 - GUI：已实现「虚拟局域网」与「P2P 端口转发」页面。网络页展示网卡/接口/VIP/网段/路由、服务器地址与角色、当前 `direct_mode`、节点在线与 VIP、每个对端的路径徽标（直连/中继/不可达/连接中）、直连/候选地址、NAT、延迟/丢包/吞吐、中继会话与配额、MTU/metric、路径变化事件流，并提供连接/断开、自动/仅中继切换、注册令牌/安装命令/从 SSH 主机部署入口。转发页提供服务定义与转发 CRUD、启停、实时状态/路径/连接数/流量/延迟与事件流；CLI 操作通过共享事件与轮询在 GUI 中实时同步。
-- CLI（已实现）：`vela network status --json`、`vela node list --json`、`vela vip list --json`、`vela service ...`、`vela forward ...`、`vela events --topic "network.*|forward.*|service.*"` 提供完整字段；AI 可订阅路径、转发状态与流量事件，不依赖解析人类文案。
+- CLI（已实现）：`skein network status --json`、`skein node list --json`、`skein vip list --json`、`skein service ...`、`skein forward ...`、`skein events --topic "network.*|forward.*|service.*"` 提供完整字段；AI 可订阅路径、转发状态与流量事件，不依赖解析人类文案。
 - 禁止只返回布尔“已连接”；不可用字段必须为 `null`/缺省并在 UI 标注“不可用”，不能填假值。
 
 ## 5. 入网与连通模型
@@ -171,17 +171,17 @@ vela network direct-mode auto|relay-only
 ### 5.1 节点加入
 
 1. 用户在自部署协调服务器创建网络/租户并生成**短期、一次性注册令牌**（或安装命令）。
-2. 目标机安装 `vela-agent`（正规安装包/服务）：生成本机 Ed25519 密钥对，私钥只保存在本机受保护目录；用注册令牌通过 TLS 1.3 出站连接协调服务器，提交节点公钥与能力集，换取节点证书/短期会话凭据。
+2. 目标机安装 `skein-agent`（正规安装包/服务）：生成本机 Ed25519 密钥对，私钥只保存在本机受保护目录；用注册令牌通过 TLS 1.3 出站连接协调服务器，提交节点公钥与能力集，换取节点证书/短期会话凭据。
 3. 本地机器上的 daemon（内嵌节点运行时）用同样流程加入同一网络。
 4. 协调服务器完成地址交换后，双方节点尝试 QUIC/UDP 打洞；成功后数据面直连，打洞失败则分配中继。
 5. 目标机无需开放任何入站端口，也无需手动配置防火墙/端口映射。
 
 ### 5.2 部署入口（M3 已实现部分）
 
-- 生成注册令牌/安装命令：`vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）与 `vela node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
-- 本机入网：`vela network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；或独立运行 `vela-agent enroll` / `vela-agent run`。
-- 从已知 SSH 主机部署：`vela node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
-- 部署/安装/本机入网命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 配置目标侧白名单（`network connect`、`node deploy`、`node install-command` 与 GUI 网络页连接/安装/部署表单均支持；`vela-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单，启用项要求 TUN；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/错误/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。内嵌节点的白名单保存到 `network_configs.service_proxies_json`（v9）并在 `auto_connect` 恢复；实时快照通过 `NetworkStatus.service_proxies`/`vela network status` 暴露，GUI 以快照初始化并结合事件更新。
+- 生成注册令牌/安装命令：`skein-server token create`、`skein network token create`（daemon 经 Admin mTLS 端点）与 `skein node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
+- 本机入网：`skein network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；或独立运行 `skein-agent enroll` / `skein-agent run`。
+- 从已知 SSH 主机部署：`skein node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`，上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
+- 部署/安装/本机入网命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 配置目标侧白名单（`network connect`、`node deploy`、`node install-command` 与 GUI 网络页连接/安装/部署表单均支持；`skein-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单，启用项要求 TUN；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/错误/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。内嵌节点的白名单保存到 `network_configs.service_proxies_json`（v9）并在 `auto_connect` 恢复；实时快照通过 `NetworkStatus.service_proxies`/`skein network status` 暴露，GUI 以快照初始化并结合事件更新。
 - 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS currentUser 已构建并实测安装/覆盖升级/卸载，MSI 已构建并于 2026-12-27 管理员验收通过干净 `perMachine` 安装/卸载，WinSW 服务与 Wintun 单机实网卡同步通过，28 PASS / 0 FAIL；Windows 真实 Wintun 跨机数据面/转发仍未实机；macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
 - AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
 - Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
@@ -208,7 +208,7 @@ vela network direct-mode auto|relay-only
 - 打洞失败：自动分配中继并发出 `direct_failed_fallback_relay`；随后后台周期性探测直连，成功则发 `relay_upgraded_to_direct`。
 - 中继不可达/配额耗尽：协调服务器签发的 `RelayAllocation` 携带 `fallback_relay_urls`；节点按分配主中继 → 备用中继 → 配置的 failover/目录端点依次尝试，全部失败后重新申请分配；配额耗尽返回 `rate_limited` + `retry_after_ms`；已建立直连不受影响；SSH 会话按重连策略处理。
 - 本地 IP/端口变化：协调服务器 UDP 端口同时提供无认证的 STUN 风格 Binding 端点（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed> <nonce>`，nonce 8–64 字符可见字符以限制放大），节点从共享数据 UDP 端口向已发现的多个协调端点并发探测，并将带 observer 标签的 `nat_observations` 随 `node.hello` / `peer.address_update` 上报；服务器据此区分 endpoint-independent（`cone`）与地址/端口相关映射（`symmetric`），旧客户端缺少该字段时回退单观测点启发式。
-- 网卡切换/地址重协商：Agent 每秒检查本机接口候选，变化时立即通知本地 peer 任务并向服务器发送 `peer.address_update`（含新候选与新观测）；`PeerMachine` 对**本端或对端任一侧**候选变化都进入重协商：字典序较小侧发起新直连（`connect_direct_once`），较大侧在 Auto 模式接受该节点的入站新 QUIC 连接；新链路建立并切换成功（双向 `AddressUpdated` 且 `detail` 含 `renegotiated`）后才关闭旧链路（make-before-break），中继路径则立即触发升级探测。整个过程不重建转发监听、不丢 `outbound_rx` 队列。QUIC 服务端显式启用 active path migration（`ServerConfig::migration(true)`），NAT rebinding 由 QUIC 路径验证跟随；`vela-network` 单测验证客户端 UDP socket `rebind_abstract` 后既有 QUIC 连接继续传输。`m3_tun` 真实 TUN 用例通过运行时候选提供者测试钩子仅替换发起侧（较小 `node_id`）的候选列表（不修改宿主接口）；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选，随后验证双侧 `AddressUpdated`（含 `renegotiated`）、未回退中继、ICMP 数据继续。
+- 网卡切换/地址重协商：Agent 每秒检查本机接口候选，变化时立即通知本地 peer 任务并向服务器发送 `peer.address_update`（含新候选与新观测）；`PeerMachine` 对**本端或对端任一侧**候选变化都进入重协商：字典序较小侧发起新直连（`connect_direct_once`），较大侧在 Auto 模式接受该节点的入站新 QUIC 连接；新链路建立并切换成功（双向 `AddressUpdated` 且 `detail` 含 `renegotiated`）后才关闭旧链路（make-before-break），中继路径则立即触发升级探测。整个过程不重建转发监听、不丢 `outbound_rx` 队列。QUIC 服务端显式启用 active path migration（`ServerConfig::migration(true)`），NAT rebinding 由 QUIC 路径验证跟随；`skein-network` 单测验证客户端 UDP socket `rebind_abstract` 后既有 QUIC 连接继续传输。`m3_tun` 真实 TUN 用例通过运行时候选提供者测试钩子仅替换发起侧（较小 `node_id`）的候选列表（不修改宿主接口）；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选，随后验证双侧 `AddressUpdated`（含 `renegotiated`）、未回退中继、ICMP 数据继续。
 - 验证边界：绑定探测、NAT 分类、socket 重绑定迁移、双节点直连/中继/升级路径已在 Windows 单机回环与 WSL Kali 真实 TUN 环境实测；单侧候选变化重协商由 WSL Kali `m3_tun` 通过候选提供者测试钩子注入验证（断言已执行、非跳过；未修改真实网卡）；真实 Wi-Fi/蜂窝/多物理网卡切换与真实公网对称 NAT 未实机验证。
 - 直连候选：多个候选地址（srflx、host 非回环、回环）按非回环优先排序，并在 `direct_timeout` 内**并发竞速** QUIC 握手，避免单个不可达候选耗尽超时；本端虚拟网段内的地址（TUN/Wintun/utun 虚拟 IP）从 underlay 候选中排除，收到对端候选时也做同样过滤，防止经由虚拟网卡/当前中继链路递归连接自身。握手早于 peer task 注册时，入站连接进入每对端最多 4 条的 pending 队列，注册后立即投递。
 - 转发端口冲突：`forward` 创建时先检查配置表（同协议/端口与通配地址重叠）再检查 OS bind；分别返回 `conflict` + `details.reason=local_port_conflict` 或 `local_port_in_use`。外部端口被占用/转发启动失败不会触发新的打洞/中继。
@@ -225,7 +225,7 @@ vela network direct-mode auto|relay-only
 | Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
 | 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过；STUN 风格多观测点 NAT 判定与 UDP socket 重绑定 QUIC 迁移单测通过 | M3 |
 | 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机适配器/IP/路由/MTU/metric/清理验收通过（跨机数据面未实机）；macOS 代码路径通过交叉检查、未实机 | M3 |
-| CLI（`vela network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
+| CLI（`skein network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
 | 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
 | 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、监听/错误/停止 `service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；内嵌节点白名单 v9 持久化并纳入 `NetworkStatus.service_proxies` 快照；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径仍未实机验证；独立 Agent 暂无反向状态通道） |
 | 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |

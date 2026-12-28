@@ -682,7 +682,7 @@ Do not edit it by hand; rerun the script after dependency changes.
 
 - The inventory includes Windows, macOS, and wasm-only dependencies from
   `Cargo.lock`, not just the Linux build graph.
-- Workspace crates (`vela-*`) are first-party source; they appear in
-  `sbom.cdx.json` with `vela:first_party=true`.
+- Workspace crates (`skein-*`) are first-party source; they appear in
+  `sbom.cdx.json` with `skein:first_party=true`.
 - Missing license data is reported as `UNKNOWN`; CI fails if any package
   remains unknown.

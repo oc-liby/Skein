@@ -1,6 +1,6 @@
 # 安全审查与发布检查清单
 
-本文记录 Vela M6 的安全设计、已实现的防护、威胁模型、审查发现与明确未验证项。它同时作为发布前检查清单使用。
+本文记录 Skein M6 的安全设计、已实现的防护、威胁模型、审查发现与明确未验证项。它同时作为发布前检查清单使用。
 
 ## 1. 资产与信任边界
 
@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | SSH 密码、私钥、口令、代理密码 | OS Keychain 或 0600 加密文件保险库 | 不进入 SQLite、日志、事件、审计、IPC 响应；只以 `credential_ref` 引用 |
 | IPC token / 本地 socket/pipe | `<data-dir>/run/ipc.token`；Unix socket / Windows Named Pipe | 仅当前 OS 用户可连接；防止本机其他用户/远程 SMB 命名管道访问 |
-| 节点私钥/证书/CA | `<data-dir>/network/`、目标机 `/etc/vela-agent` 等 | 0600/0700；CSR + PoP；CA 分离；证书吊销 |
+| 节点私钥/证书/CA | `<data-dir>/network/`、目标机 `/etc/skein-agent` 等 | 0600/0700；CSR + PoP；CA 分离；证书吊销 |
 | 服务器管理面与票据密钥 | 用户自建服务器数据目录 | 独立 Admin CA mTLS；私钥 0600；双公钥滚动过渡 |
-| 本地数据库/事件/审计 | `<data-dir>/vela.db` | daemon 独占；WAL；迁移校验和；写操作事务化；审计脱敏 |
+| 本地数据库/事件/审计 | `<data-dir>/skein.db` | daemon 独占；WAL；迁移校验和；写操作事务化；审计脱敏 |
 | 发布产物与更新清单 | 用户选择的发布渠道/本地介质 | SHA-256、Ed25519 清单签名、平台适配、用户确认；无内置官方服务器 |
 
 信任边界：
@@ -66,7 +66,7 @@
 - 托盘退出/关闭到托盘、单实例锁、窗口状态校验；一键启动 daemon 不提升权限、不执行任意 shell；
 - 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；Windows HKCU Run 写入/移除已在原生环境实测；
 - 本机 PTY shell 仅在已认证本地 IPC 下通过 `session.open kind=local` 创建，以 daemon 当前 OS 账户权限运行，不经过 SSH、不读取主机凭据（`credential_ref` 为空）；GUI 对话框与文档明确提示：管理员/`LocalSystem` daemon 会让本机 shell 继承高权限；
-- 更新清单版本化（`vela.update.v1`），要求 Ed25519 签名；资产按 SHA-256/大小校验；默认不启用自动安装、无官方服务器、不静默安装；
+- 更新清单版本化（`skein.update.v1`），要求 Ed25519 签名；资产按 SHA-256/大小校验；默认不启用自动安装、无官方服务器、不静默安装；
 - GUI 更新器默认关闭；只有用户显式配置本地/HTTPS 清单、Ed25519 公钥（HTTPS 还需显式 CA 包）后才可检查；检查先验证清单原始字节签名再解析；下载写 `.part` 并校验大小/SHA-256；安装必须显式确认，从缓存重新验签与校验哈希后只启动白名单安装器，不经过 shell、不静默执行；
 - 发布流水线：`cargo fmt/clippy/test`、前端 typecheck/test/build、SBOM（CycloneDX 1.5）、第三方许可证清单、`cargo audit` CI、校验和与可选签名；
 - 安装包与包内文档不包含签名私钥或明文凭据；Wintun 下载脚本固定官方 ZIP 与 DLL 的 SHA-256。
@@ -98,14 +98,14 @@
 | 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
-| 原实现无发布签名/更新校验 | M6 增加 `vela.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
-| 原实现缺少更新下载/安装 UI | 新增 `vela-gui::update` 与“设置 → 软件更新”页：默认关闭、无内置服务器，支持本地/HTTPS 清单、用户 Ed25519 公钥与 CA、验签后解析、流式下载缓存、大小/SHA-256 复核、显式确认与平台安装器白名单启动；Rust 单测通过，真实 HTTPS/安装器执行留待目标平台验收 |
-| 原实现无凭据/DEK 轮换与跨机迁移 | 新增 `credential.rotate`（单条/全部 DEK、KEK 重封装）、周期自动轮换设置与后台维护、`vela.credentials.v1` Argon2id/XChaCha20-Poly1305 加密迁移包、引用保留/重新映射与演练/审计；加密文件后端单测及 CLI 跨数据目录端到端测试通过 |
+| 原实现无发布签名/更新校验 | M6 增加 `skein.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
+| 原实现缺少更新下载/安装 UI | 新增 `skein-gui::update` 与“设置 → 软件更新”页：默认关闭、无内置服务器，支持本地/HTTPS 清单、用户 Ed25519 公钥与 CA、验签后解析、流式下载缓存、大小/SHA-256 复核、显式确认与平台安装器白名单启动；Rust 单测通过，真实 HTTPS/安装器执行留待目标平台验收 |
+| 原实现无凭据/DEK 轮换与跨机迁移 | 新增 `credential.rotate`（单条/全部 DEK、KEK 重封装）、周期自动轮换设置与后台维护、`skein.credentials.v1` Argon2id/XChaCha20-Poly1305 加密迁移包、引用保留/重新映射与演练/审计；加密文件后端单测及 CLI 跨数据目录端到端测试通过 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
 
-1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell、`vela-agent`/`vela-server`/daemon `--no-tun` 运行，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导安装（本机已预装）、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
+1. Windows 原生已验证命名管道 DACL（仅当前用户 SID）、令牌受保护 ACL、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、本机 PTY shell、`skein-agent`/`skein-server`/daemon `--no-tun` 运行，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导安装（本机已预装）、跨用户拒绝访问（需多用户/管理员）、数据库文件 ACL 与 Authenticode 签名（见 `docs/operations/windows-acceptance.md`）；
 2. macOS 原生 utun、LaunchAgent、dmg/pkg、Developer ID 签名与公证未在本机实测（脚本与 CI 模板已提供）；
 3. 真实 OS Keychain 桌面环境端到端验证与版本化账号 KEK 轮换（无头环境使用加密文件后备）；
 4. DEK/KEK 轮换与跨机加密迁移已完成代码、文档与加密文件后端端到端测试；未声称在真实 OS Keychain 桌面环境完成轮换验收；

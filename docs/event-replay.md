@@ -1,6 +1,6 @@
 # 事件重放、保留策略与快照回退
 
-本文定义 Vela 本地 IPC 事件流的游标语义、断线重连恢复方式与快照回退策略。实现位于 `vela-store::events`、`vela-daemon` 的 `event.replay` 分发逻辑，以及 `vela events --after-seq`。
+本文定义 Skein 本地 IPC 事件流的游标语义、断线重连恢复方式与快照回退策略。实现位于 `skein-store::events`、`skein-daemon` 的 `event.replay` 分发逻辑，以及 `skein events --after-seq`。
 
 ## 1. 事件分类
 
@@ -42,7 +42,7 @@
 - **去重**：回放完成后，实时流中 `seq <= cursor` 的持久事件应跳过；临时事件始终按到达顺序处理。
 - **过滤订阅的 seq 间隙**：当 `topics` 非空时，seq 不连续是正常的（其他主题也占用全局 seq）。只有 `topics` 为空、且收到 `seq > cursor + 1` 的持久事件时，客户端才应主动回放补齐。
 
-参考 `vela events --after-seq <N>` 的实现顺序：
+参考 `skein events --after-seq <N>` 的实现顺序：
 
 1. 发送 `event.subscribe`，注册实时缓冲；
 2. 循环调用 `event.replay` 直到 `has_more=false`，按 `seq` 去重输出；
@@ -79,7 +79,7 @@ host/group/operation/settings 等重放 payload 与实时事件完全一致，�
 4. 若 `resync_required=false`，输出回放事件并继续实时流，实现保留窗口内的**无缺口恢复**；
 5. 若 `resync_required=true`，**不得**把不完整回放当作完整历史；必须执行下一节的快照回退，并将游标重置到新快照边界。
 
-`vela events --after-seq` 在检测到 `resync_required=true` 时以 `conflict`（退出码 5，`details.resync_required=true`）结束，提示调用方执行快照重同步，而不是静默继续并漏事件。
+`skein events --after-seq` 在检测到 `resync_required=true` 时以 `conflict`（退出码 5，`details.resync_required=true`）结束，提示调用方执行快照重同步，而不是静默继续并漏事件。
 
 ## 5. 快照与回退策略
 

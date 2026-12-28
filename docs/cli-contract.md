@@ -1,21 +1,23 @@
 # 本地 CLI 契约
 
-`vela` 是 Vela 的本地命令工具，同时服务于人类用户与外部 AI 工具。它**不直接读写 SQLite**、不管理 daemon 生命周期，也不通过模拟 GUI 操作产品；每次调用都连接已运行的 `vela-daemon`（本地 Unix Socket 或 Windows Named Pipe）。
+`skein` 是 Skein 的本地命令工具，同时服务于人类用户与外部 AI 工具。它**不直接读写 SQLite**、不管理 daemon 生命周期，也不通过模拟 GUI 操作产品；每次调用都连接已运行的 `skein-daemon`（本地 Unix Socket 或 Windows Named Pipe）。
 
 ## 1. 全局参数
 
 ```text
-vela [GLOBAL OPTIONS] <COMMAND> [ARGS]
+skein [GLOBAL OPTIONS] <COMMAND> [ARGS]
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--json` | 关闭 | stdout 输出结构化 JSON（错误也输出 JSON）；`events` 下为 NDJSON |
-| `--data-dir <DIR>` | 环境 `VELA_DATA_DIR` / OS 默认目录 | 定位 daemon 端点与 IPC 令牌 |
-| `--ipc <ENDPOINT>` | 环境 `VELA_IPC_ENDPOINT` / 默认端点 | 覆盖本地 IPC 端点 |
+| `--data-dir <DIR>` | 环境 `SKEIN_DATA_DIR` / OS 默认目录 | 定位 daemon 端点与 IPC 令牌 |
+| `--ipc <ENDPOINT>` | 环境 `SKEIN_IPC_ENDPOINT` / 默认端点 | 覆盖本地 IPC 端点 |
 | `--timeout-ms <MS>` | `30000` | 单次 IPC 请求超时，范围 1–600000；`operation.wait` 会自动放宽到等待时间 + 5 秒 |
 | `--dry-run` | 关闭 | 写操作只校验并返回预览，不持久化、不消耗幂等键 |
 | `--idempotency-key <KEY>` | 无 | 1–128 个可打印 ASCII 字符（无空白）；只允许写方法 |
+
+> 兼容：`--data-dir`/`--ipc` 未传时，环境变量优先读 `SKEIN_DATA_DIR`/`SKEIN_IPC_ENDPOINT`，并回退 deprecated 的 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT`；显式数据目录不触发旧目录自动迁移。其余相关旧变量 `VELA_ENROLL_TOKEN` 也作为 deprecated 回退。
 
 全局参数可放在子命令前或后。连接失败、参数解析失败或本地校验失败时：
 
@@ -26,7 +28,7 @@ vela [GLOBAL OPTIONS] <COMMAND> [ARGS]
   "ok": false,
   "error": {
     "code": "unavailable",
-    "message": "cannot connect to Vela daemon ...",
+    "message": "cannot connect to Skein daemon ...",
     "retryable": true
   }
 }
@@ -42,8 +44,8 @@ daemon 返回的 RPC 失败响应在 `--json` 下按标准 `Response` 信封输�
 ### 2.1 系统
 
 ```bash
-vela health
-vela version
+skein health
+skein version
 ```
 
 - `health`：查询 daemon 健康状态（版本、PID、uptime、协议版本、存储 schema、IPC 连接数、event seq、运行中操作数、能力集）。
@@ -52,16 +54,16 @@ vela version
 ### 2.2 主机配置
 
 ```bash
-vela host list [--search TEXT] [--group GROUP_ID] [--tag TAG]... \
+skein host list [--search TEXT] [--group GROUP_ID] [--tag TAG]... \
                [--limit N] [--offset N] \
                [--sort name|hostname|created_at|updated_at] [--desc]
-vela host get <HOST_ID>
-vela host create (--name ... --hostname ... --username ... | --file PATH|-)
-vela host update <HOST_ID> [PATCH FLAGS | --file PATH|-] [--revision N]
-vela host delete <HOST_ID> [--revision N]
-vela host test <HOST_ID> [--wait] [--wait-timeout-ms MS]
-vela host export [--output PATH|-] [--host HOST_ID]... [--group GROUP_ID] [--tag TAG]...
-vela host import <PATH|-> [--conflict-policy fail|skip|overwrite|rename] \
+skein host get <HOST_ID>
+skein host create (--name ... --hostname ... --username ... | --file PATH|-)
+skein host update <HOST_ID> [PATCH FLAGS | --file PATH|-] [--revision N]
+skein host delete <HOST_ID> [--revision N]
+skein host test <HOST_ID> [--wait] [--wait-timeout-ms MS]
+skein host export [--output PATH|-] [--host HOST_ID]... [--group GROUP_ID] [--tag TAG]...
+skein host import <PATH|-> [--conflict-policy fail|skip|overwrite|rename] \
                  [--allow-missing-credentials]
 ```
 
@@ -103,7 +105,7 @@ vela host import <PATH|-> [--conflict-policy fail|skip|overwrite|rename] \
 - `--proxy-url` 支持 `socks5://[username@]host[:port]`（默认 1080）与 `http://[username@]host[:port]`（HTTP CONNECT，默认 8080）；URL 中禁止明文密码（包括 `user:pass@`），必须是 `proxy_credential_ref` 并在保险库中作为 `proxy_password` 存在。若 URL 带用户名但未设置 `proxy_credential_ref`，连接时回退读取敏感设置 `proxy.default_credential_ref`。
 - `--jump-host` 可重复，最多 16 跳且不得重复；按给定顺序连接，并递归展开每个跳板主机自己的 `jump_host_ids`。配置跳板链时不能同时配置 `proxy_url`（代理只能配置在链首跳板主机上）；服务层检测自跳转与环，仍被用作跳板的主机不可删除（`conflict` + `details.references`）。
 - `--host-key-policy` 默认 `accept_new`（TOFU：首次连接写入 known_hosts，后续密钥变化拒绝）；`strict` 要求已有 known_hosts 项或匹配 pin；`insecure` 仅跳过未知密钥记录，pin 或 known_hosts 冲突仍会拒绝。
-- `--known-hosts` 为空时读取 Vela 管理的 `<data_dir>/known_hosts` 与用户 `~/.ssh/known_hosts`，TOFU 只写入 Vela 管理文件；显式指定时只使用该文件（`~/` 会展开，相对路径在 daemon 启动时转为绝对路径）。已有父目录权限不会被修改。
+- `--known-hosts` 为空时读取 Skein 管理的 `<data_dir>/known_hosts` 与用户 `~/.ssh/known_hosts`，TOFU 只写入 Skein 管理文件；显式指定时只使用该文件（`~/` 会展开，相对路径在 daemon 启动时转为绝对路径）。已有父目录权限不会被修改。
 - known_hosts 支持标准 `@cert-authority` 与 `@revoked` 标记（通配符、`[host]:port` 与 HMAC-SHA1 hashed 主机模式）。服务器出示 SSH 主机证书时：
   - 证书必须是 host certificate、主体匹配目标主机（空主体视为全主机）、无未识别的 critical options、处于有效期内，并由匹配主机的 `@cert-authority` 公钥签名；叶子公钥或 CA 公钥被 `@revoked` 命中会直接拒绝；
   - 未配置可信 CA 时，`strict` 与 `accept_new` 返回 `host_key_unknown`（`details.reason=host_certificate_untrusted_ca`），不会自动学习主机证书；`insecure` 仅跳过信任校验并记录告警；
@@ -158,13 +160,13 @@ PATCH 语义：未指定字段保持不变，显式清空参数把可空字段�
 
 #### `host export`
 
-- 导出格式 `vela.hosts` v1 JSON：`format`、`version`、`exported_at`、`groups[]`、`hosts[]`；主机包含全部连接参数、分组、标签、`jump_host_ids`/`jump_host_names`、`credential_ref`、`proxy_credential_ref`，**绝不包含任何秘密**。
+- 导出格式 `skein.hosts` v1 JSON：`format`、`version`、`exported_at`、`groups[]`、`hosts[]`；主机包含全部连接参数、分组、标签、`jump_host_ids`/`jump_host_names`、`credential_ref`、`proxy_credential_ref`，**绝不包含任何秘密**。
 - `--host` 可重复，导出指定主机；否则可用 `--group`、`--tag` 过滤，按分页读取全部匹配主机。
 - `--output PATH|-` 写原始 JSON 文档到文件（临时文件 + 原子重命名）或 stdout；不指定时按普通响应渲染（`--json` 输出标准 Response 信封）。
 
 #### `host import`
 
-- 输入必须是严格校验的 `vela.hosts` v1 文档；未知字段（包括 `password`、`private_key` 等秘密字段）直接拒绝为 `invalid_request`。
+- 输入必须是严格校验的 `skein.hosts` v1 文档（兼容读取旧 `vela.hosts` v1）；未知字段（包括 `password`、`private_key` 等秘密字段）直接拒绝为 `invalid_request`。
 - 默认 `--conflict-policy fail`：存在任何分组/主机冲突时整体拒绝（`conflict`，`details.conflicts` 列出明细），不产生部分写入。
 - `--conflict-policy skip|overwrite|rename`：跳过已有项、覆盖已有项（通过乐观锁 revision 防护并发修改）或重命名后创建（` (imported)`、` (imported 2)`…）。
 - 导入在一个 SQLite 事务中写入分组/主机、标签、`host.created`/`host.updated`/`group.created`/`group.updated` 与 `host.imported` 汇总事件；`--dry-run` 只做完整校验并返回 `HostImportPreview`（含 `would_fail`、冲突、待创建/更新/跳过/重命名清单与 warnings）。
@@ -174,12 +176,12 @@ PATCH 语义：未指定字段保持不变，显式清空参数把可空字段�
 ### 2.3 分组
 
 ```bash
-vela group list
-vela group get <GROUP_ID>
-vela group create --name <NAME> [--description TEXT] [--order N]
-vela group update <GROUP_ID> [--name ...] [--description ...|--clear-description] \
+skein group list
+skein group get <GROUP_ID>
+skein group create --name <NAME> [--description TEXT] [--order N]
+skein group update <GROUP_ID> [--name ...] [--description ...|--clear-description] \
                   [--order N] [--revision N]
-vela group delete <GROUP_ID> [--revision N]
+skein group delete <GROUP_ID> [--revision N]
 ```
 
 - 分组名称大小写不敏感唯一；重名返回 `conflict`（退出码 5）。
@@ -189,11 +191,11 @@ vela group delete <GROUP_ID> [--revision N]
 ### 2.4 异步操作
 
 ```bash
-vela operation get <OPERATION_ID>
-vela operation list [--status queued|running|succeeded|failed|cancelled|interrupted] \
+skein operation get <OPERATION_ID>
+skein operation list [--status queued|running|succeeded|failed|cancelled|interrupted] \
                     [--limit N] [--offset N]
-vela operation wait <OPERATION_ID> [--wait-timeout-ms MS]
-vela operation cancel <OPERATION_ID>
+skein operation wait <OPERATION_ID> [--wait-timeout-ms MS]
+skein operation cancel <OPERATION_ID>
 ```
 
 - `operation get/list` 返回持久化操作状态（`Operation` / `OperationList`）。
@@ -208,7 +210,7 @@ vela operation cancel <OPERATION_ID>
 ### 2.5 事件订阅
 
 ```bash
-vela events [--topic PATTERN]... [--after-seq N] [--limit N]
+skein events [--topic PATTERN]... [--after-seq N] [--limit N]
 ```
 
 - 不指定 `--topic` 表示订阅全部；`--topic` 可重复，支持精确主题与尾部 `*` 前缀（如 `host.*`）。
@@ -219,15 +221,15 @@ vela events [--topic PATTERN]... [--after-seq N] [--limit N]
 - Ctrl-C 退出码 0；daemon 关闭导致事件流断开时返回 `unavailable`（退出码 6）。
 - 已启用主题：`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.created/updated/deleted`、`service.proxy.state`、`forward.created/updated/deleted/state/traffic`、`session.status`、`session.resized`、`session.output`、`sftp.progress`、`settings.updated`、`host.imported`。
 - 持久事件（`host.*`、`group.*`、`operation.*`、`network.node.state`、`network.path.changed`、`service.*`、`forward.created/updated/deleted/state`、`session.status`、`session.resized`、`settings.updated`、`host.imported`）写入 `event_log` 并可由 `event.replay` 重放；`session.output`、`sftp.progress` 与 `forward.traffic` 带 `"ephemeral": true`，只实时推送、不写入事件日志，其 `seq` 使用高半区（`>= 2^63`）。`session.output` 的 payload 内 `seq`/`offset`/`bytes` 提供每会话输出排序，缓冲缺口时回退 `session.read`；`sftp.progress` 只作提示，最终状态以 `operation get/wait` 为准；`forward.traffic` 每秒仅在统计变化时推送，最终状态以 `forward status` / `forward get` 为准；需要历史趋势时调用 `forward.traffic.history`（独立落库样本，不写入事件日志）。
-- 网络事件 payload：`network.node.state` 为 `NodeStateEvent`（`network_id`、`node`、`change`、`occurred_at`），`network.path.changed` 为 `PathChangeEvent`（`network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`）。先调用 `vela network status` 取全量快照（含 `seq`），再以 `vela events --topic "network.*"` 订阅；重连时用 `--after-seq` 补齐保留窗口内事件，缺口按 `resync_required` 回退快照。
-- 转发事件 payload：`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。先取 `vela forward status` 快照（含 `seq`），再订阅 `--topic "forward.*" --topic "service.*"`，按 seq 无缝衔接。
+- 网络事件 payload：`network.node.state` 为 `NodeStateEvent`（`network_id`、`node`、`change`、`occurred_at`），`network.path.changed` 为 `PathChangeEvent`（`network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`）。先调用 `skein network status` 取全量快照（含 `seq`），再以 `skein events --topic "network.*"` 订阅；重连时用 `--after-seq` 补齐保留窗口内事件，缺口按 `resync_required` 回退快照。
+- 转发事件 payload：`forward.state` 为 `ForwardStateEvent`（`forward_id`、`service_id`、`node_id`、`previous?`、`status`、`reason?`、`last_error?`、`occurred_at`）；`forward.traffic` 为 `ForwardTrafficEvent`（`forward_id`、`service_id`、`node_id`、`path?`、`stats`、`occurred_at`）。先取 `skein forward status` 快照（含 `seq`），再订阅 `--topic "forward.*" --topic "service.*"`，按 seq 无缝衔接。
 - 游标缺口：若回放返回 `resync_required=true`（游标早于保留窗口或领先于数据库），或全主题实时流/事件订阅 `Lagged` 后无法从保留窗口补齐，CLI 以 `conflict`（退出码 5，`details.resync_required=true`）退出，并提示调用方按 `docs/event-replay.md` 执行快照重同步；在保留窗口内则自动回放补齐实现无缺口衔接。
 - `sftp.progress` payload：`operation_id`、`direction`、`local_path`、`remote_path`、`transferred_bytes`、`total_bytes`、`percent`（写入/下载路径不含秘密）。
 
 ### 2.6 批量执行
 
 ```bash
-vela batch --file <PATH|-> [--stop-on-error]
+skein batch --file <PATH|-> [--stop-on-error]
 ```
 
 - 输入可以是：
@@ -243,44 +245,44 @@ vela batch --file <PATH|-> [--stop-on-error]
 ### 2.7 凭据管理
 
 ```bash
-vela credential status
-vela credential list
-vela credential get <CRED_ID>
-vela credential import --kind ssh-password|ssh-private-key|ssh-key-passphrase|proxy-password \
+skein credential status
+skein credential list
+skein credential get <CRED_ID>
+skein credential import --kind ssh-password|ssh-private-key|ssh-key-passphrase|proxy-password \
                        --label <LABEL> [--raw]   # 秘密从 stdin 单向读入
-vela credential update <CRED_ID> --label <LABEL>
-vela credential delete <CRED_ID>
-vela credential rotate [CRED_ID] [--kek] [--dry-run]
-vela credential export [--id <CRED_ID>...] [--output <FILE>] [--passphrase-file <FILE>]
-vela credential import-bundle <BUNDLE_JSON_FILE> [--passphrase-file <FILE>] [--no-preserve-refs] [--dry-run]
+skein credential update <CRED_ID> --label <LABEL>
+skein credential delete <CRED_ID>
+skein credential rotate [CRED_ID] [--kek] [--dry-run]
+skein credential export [--id <CRED_ID>...] [--output <FILE>] [--passphrase-file <FILE>]
+skein credential import-bundle <BUNDLE_JSON_FILE> [--passphrase-file <FILE>] [--no-preserve-refs] [--dry-run]
 ```
 
 - 秘密**只能**经 `credential import` 的 stdin 单向写入 daemon；不支持 `--password`/`--private-key` 参数，不接受把秘密放入 argv、环境变量或 batch。默认去掉 stdin 末尾一个换行（`\r\n`/`\n`），`--raw` 保留原样。
-- `vela credential import/list/get/update/status` 的响应、日志、事件、审计和 SQLite 仅包含元数据（`credential_ref`、类型、标签、不可逆指纹、时间戳）；秘密不会出现在响应或任何落盘明文中。
+- `skein credential import/list/get/update/status` 的响应、日志、事件、审计和 SQLite 仅包含元数据（`credential_ref`、类型、标签、不可逆指纹、时间戳）；秘密不会出现在响应或任何落盘明文中。
 - `ssh_private_key` 输入可以是未加密 OpenSSH/PEM 私钥文本，或 JSON 信封 `{"private_key":"...","passphrase":"..."}`；导入时即校验可解析性，错误信息不回显秘密。
 - 指纹：私钥为公钥 `SHA256:` 指纹；密码类使用保险库主密钥的 `hmac-sha256:` 截断值。
 - `credential delete` 在仍被主机引用时返回 `conflict`（退出码 5，`details.references` 列出主机 ID）；先解除引用或删除主机再删除。
 - `credential.import`、`credential.export` 不支持幂等键且禁止进入 batch；`credential.import-bundle` 支持幂等键但禁止进入 batch；`credential.update/delete/rotate/import-bundle` 支持幂等键。`credential.import --dry-run` 只做校验与指纹预览；`credential.rotate`/`import-bundle` 的 dry-run 不写保险库/元数据；`credential.export --dry-run --output` 只输出数量/ID 预览，不创建文件。
 - `credential rotate` 默认轮换全部 DEK，指定 ID 只轮换该条；`--kek` 轮换保险库主密钥并重封装全部 DEK，不能与 ID 同用。
-- `credential export` 从 stdin（或 `--passphrase-file`）读取至少 12 字符的迁移口令，输出 `vela.credentials.v1` Argon2id + XChaCha20-Poly1305 密文包；`--output` 写文件，省略时把密文包作为结果输出。`credential import-bundle` 默认保留原 `credential_ref`，目标冲突返回 `conflict`；`--no-preserve-refs` 生成新引用并返回映射。默认口令输入为 stdin，因此 bundle 使用 `-` 时必须配合 `--passphrase-file`。
-- `vela credential status` 返回当前保险库后端（`os_keychain` 或 `encrypted_file`）、可用性与说明。
+- `credential export` 从 stdin（或 `--passphrase-file`）读取至少 12 字符的迁移口令，输出 `skein.credentials.v1` Argon2id + XChaCha20-Poly1305 密文包（导入兼容旧 `vela.credentials.v1`）；`--output` 写文件，省略时把密文包作为结果输出。`credential import-bundle` 默认保留原 `credential_ref`，目标冲突返回 `conflict`；`--no-preserve-refs` 生成新引用并返回映射。默认口令输入为 stdin，因此 bundle 使用 `-` 时必须配合 `--passphrase-file`。
+- `skein credential status` 返回当前保险库后端（`os_keychain` 或 `encrypted_file`）、可用性与说明。
 
 ### 2.8 会话、远程 PTY 与本机 PTY
 
 ```bash
-vela session open <HOST_ID> [--cols 80] [--rows 24] [--term xterm-256color] \
+skein session open <HOST_ID> [--cols 80] [--rows 24] [--term xterm-256color] \
                   [--encoding ENC] [--buffer-bytes 262144] \
                   [--pixel-width N] [--pixel-height N]
-vela session open --local [--shell PATH] [--cwd DIR] [-- ...ARGS] \
+skein session open --local [--shell PATH] [--cwd DIR] [-- ...ARGS] \
                   [--cols 80] [--rows 24] [--term xterm-256color] \
                   [--encoding ENC] [--buffer-bytes 262144] \
                   [--pixel-width N] [--pixel-height N]
-vela session list
-vela session get <SESSION_ID>
-vela session read <SESSION_ID> [--offset N] [--max-bytes N]
-vela session send <SESSION_ID> (--data TEXT | --file PATH|-)
-vela session resize <SESSION_ID> --cols N --rows N [--pixel-width N] [--pixel-height N]
-vela session close <SESSION_ID>
+skein session list
+skein session get <SESSION_ID>
+skein session read <SESSION_ID> [--offset N] [--max-bytes N]
+skein session send <SESSION_ID> (--data TEXT | --file PATH|-)
+skein session resize <SESSION_ID> --cols N --rows N [--pixel-width N] [--pixel-height N]
+skein session close <SESSION_ID>
 ```
 
 别名：`list=ls`，`get=show`，`close=rm`。
@@ -298,7 +300,7 @@ vela session close <SESSION_ID>
 ### 2.9 非交互命令执行
 
 ```bash
-vela exec (--host <HOST_ID> | --session <SESSION_ID>) \
+skein exec (--host <HOST_ID> | --session <SESSION_ID>) \
           (--command "<CMD>" | -- <CMD ARGS...>) \
           [--exec-timeout-ms MS] [--max-output-bytes N] [--encoding ENC] \
           [--no-wait] [--wait-timeout-ms MS]
@@ -311,7 +313,7 @@ vela exec (--host <HOST_ID> | --session <SESSION_ID>) \
 - 命令超时 `--exec-timeout-ms`：1–86400000 ms；超时后发送 `SIGKILL` 并关闭 channel，operation 进入 `failed`，`error.code=timeout`。外部 `operation cancel` 会发送 `SIGTERM` 并标记 `cancelled`。
 - `--max-output-bytes`：1024–2097152（默认 1048576），是 stdout 与 stderr **合计**的捕获上限；超限后继续排空远程输出但不再缓存，结果中设置 `stdout_truncated`/`stderr_truncated`/`truncated` 并保留实际流字节数 `stdout_bytes`/`stderr_bytes`。
 - 结构化结果位于 `Operation.result`（`ExecResult`）：`host_id`/`session_id` 之一、`exit_status`、`signal`、`stdout`、`stderr`、字节数、截断标记、`duration_ms`、`encoding`。
-- 远程非零退出码不代表 CLI 启动失败：`operation.status=succeeded`，退出码在 `result.result.exit_status` 中；CLI 进程退出码仍为 0。若连接/认证/超时等使 operation 终态为 `failed` 或 `cancelled`，`vela exec --wait` 返回 `ok=true` 的终态 `Operation`（CLI 退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数/目标校验失败则在启动阶段直接返回对应错误码。
+- 远程非零退出码不代表 CLI 启动失败：`operation.status=succeeded`，退出码在 `result.result.exit_status` 中；CLI 进程退出码仍为 0。若连接/认证/超时等使 operation 终态为 `failed` 或 `cancelled`，`skein exec --wait` 返回 `ok=true` 的终态 `Operation`（CLI 退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数/目标校验失败则在启动阶段直接返回对应错误码。
 
 ### 2.10 编码白名单
 
@@ -323,12 +325,12 @@ vela exec (--host <HOST_ID> | --session <SESSION_ID>) \
 ### 2.11 SFTP 文件传输
 
 ```bash
-vela sftp ls (--host <HOST_ID> | --session <SESSION_ID>) [REMOTE_PATH] \
+skein sftp ls (--host <HOST_ID> | --session <SESSION_ID>) [REMOTE_PATH] \
              [--max-entries N] [--list-timeout-ms MS]
-vela sftp put (--host <HOST_ID> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
+skein sftp put (--host <HOST_ID> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
               [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
-vela sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_PATH> \
+skein sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
               [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
 ```
@@ -339,20 +341,20 @@ vela sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_P
 - 目标必须是 `--host` 或 `--session` 之一；`--host` 新建独立 SSH 连接并打开 SFTP 子系统；`--session` 复用已有 SSH 会话连接，不影响 PTY shell。目标会话必须处于 `connected`；本机 shell 会话（`kind=local`）返回 `invalid_request`。
 - 传输是流式分块的，不使用单个 IPC 大帧：`--chunk-bytes` 4096–4194304（默认读取设置 `transfer.chunk_size_bytes`，初始 32768）；`--max-bytes` 1–68719476736（默认读取 `transfer.max_file_bytes`，初始 536870912）；`--rate-limit-bps` 1024–10737418240。
 - `--verify size|sha256`：默认读取 `transfer.verify_mode`（初始 `size`）。`size` 校验目标字节数；`sha256` 在传输期间计算 SHA-256 并在完成后重新读取目标文件比对，任何不一致返回 `integrity_mismatch`。
-- **staging 与原子性**：非续传上传写 `<REMOTE>.vela-tmp-<pid>-<nonce>`，下载写 `<LOCAL>.vela-tmp-<pid>-<nonce>`，校验成功后安装到目标；取消或失败时清理临时文件。`--no-overwrite`（即 `overwrite=false`，默认允许覆盖）在目标已存在时返回 `conflict`。
-- **断点续传**：`--resume` 使用固定 sidecar `<REMOTE>.vela-part` / `<LOCAL>.vela-part`；若 sidecar 已存在，先对源与 sidecar 的已有前缀重新计算 SHA-256 并比对，前缀不一致返回 `conflict`；取消时保留 sidecar，下次续传成功后安装并删除 sidecar。`--resume` 与 `--no-overwrite` 可组合，最终安装前仍检查目标冲突。
+- **staging 与原子性**：非续传上传写 `<REMOTE>.skein-tmp-<pid>-<nonce>`，下载写 `<LOCAL>.skein-tmp-<pid>-<nonce>`，校验成功后安装到目标；取消或失败时清理临时文件。`--no-overwrite`（即 `overwrite=false`，默认允许覆盖）在目标已存在时返回 `conflict`。
+- **断点续传**：`--resume` 使用固定 sidecar `<REMOTE>.skein-part` / `<LOCAL>.skein-part`；若 sidecar 已存在，先对源与 sidecar 的已有前缀重新计算 SHA-256 并比对，前缀不一致返回 `conflict`；取消时保留 sidecar，下次续传成功后安装并删除 sidecar。`--resume` 与 `--no-overwrite` 可组合，最终安装前仍检查目标冲突。
 - 传输作为异步 operation（kind=`sftp.put`/`sftp.get`）运行，返回顶层 `operation_id`；默认等待终态，`--no-wait` 立即返回。`operation cancel` 可中断传输并清理/保留 staging 文件；`operation wait` 超时只影响等待请求，不自动取消传输。
 - 传输期间发布 `sftp.progress` ephemeral 事件，并周期性更新 `operations.progress`；完成事件的 `Operation.result` 为 `SftpTransferResult`：
   `direction`、`host_id`/`session_id`、`local_path`、`remote_path`、`file_bytes`、`resumed_bytes`、`transferred_bytes`、`sha256`、`verified_by`、`chunk_size_bytes`、`duration_ms`、`completed_at`。
 - `--dry-run` 只校验参数、目标与本地文件/目录（上传还返回 `local_size_bytes`），不连接远端、不创建 operation；`--idempotency-key` 将首次返回的 `Operation` 句柄缓存为幂等结果。
-- 传输失败/取消时 operation 终态为 `failed`/`cancelled`；`vela sftp` 默认等待后返回 `ok=true` 的终态 `Operation`（退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数或本地文件校验失败在启动阶段直接返回错误码。
+- 传输失败/取消时 operation 终态为 `failed`/`cancelled`；`skein sftp` 默认等待后返回 `ok=true` 的终态 `Operation`（退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数或本地文件校验失败在启动阶段直接返回错误码。
 
 ### 2.12 设置管理
 
 ```bash
-vela settings list
-vela settings get <KEY>
-vela settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
+skein settings list
+skein settings get <KEY>
+skein settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 ```
 
 - `settings list` 返回所有 schema 项的 `{key,value,default_value,is_default,sensitive,description,updated_at}`；`settings get` 对未持久化项返回默认值且 `is_default=true`，未知 key 返回 `not_found`。
@@ -375,72 +377,72 @@ vela settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 | `vault.dek_rotate_interval_days` | `30` | 0–3650；0 关闭凭据 DEK 自动轮换 |
 | `vault.kek_rotate_interval_days` | `90` | 0–3650；0 关闭保险库 KEK 自动轮换 |
 
-- 任意设置值中出现 `password`/`secret`/`token`/`private_key`/`passphrase` 等敏感字段时以 `validation_failed` 拒绝；敏感设置只保存 `credential_ref`，秘密必须经 `vela credential import` 写入保险库。
+- 任意设置值中出现 `password`/`secret`/`token`/`private_key`/`passphrase` 等敏感字段时以 `validation_failed` 拒绝；敏感设置只保存 `credential_ref`，秘密必须经 `skein credential import` 写入保险库。
 - 成功写入产生 `settings.updated` 持久事件（payload 含 `key`、`value`、`previous_value`、`item`），并写入审计；`settings.set` 支持 `--dry-run` 与 `--idempotency-key`；重启后保持。
 - 设置变更立即影响对应行为：`transfer.*` 作为 SFTP 默认值（请求显式参数优先）；`events.retention*`/`audit.retention_max_rows`/`forward.traffic_retention_*` 在 daemon 启动、设置变更与 60 秒维护任务（事件回放前亦会清理事件）触发清理；`forward.traffic_sample_interval_s` 控制转发流量历史最小采样间隔；`diagnostics.log_tail_lines` 控制诊断日志摘要条数。
 
 ### 2.13 审计查询与导出
 
 ```bash
-vela audit list [--method M] [--resource-type T] [--resource-id ID] \
+skein audit list [--method M] [--resource-type T] [--resource-id ID] \
                 [--outcome success|failure|replayed|dry-run] [--actor A] \
                 [--request-id REQ_ID] [--since RFC3339] [--until RFC3339] \
                 [--limit N] [--offset N]
-vela audit export [同上过滤项] [--output <PATH|->] [--limit N]
+skein audit export [同上过滤项] [--output <PATH|->] [--limit N]
 ```
 
 - `audit list` 默认 `limit=50`，范围 1–5000，按 `ts DESC, id DESC` 返回 `AuditList { items,total,limit,offset }`；`--request-id` 必须是合法 `req_<32 hex>`，`--since/--until` 必须是 RFC3339 且 `since <= until`。
 - `audit export` 以 1000 条/页循环读取并在无显式 `--until` 时固定为导出开始时刻，避免并发新审计导致分页漂移；输出为 **严格 NDJSON**（每行一条 `AuditRecord`），`--output` 写临时文件后原子安装，`--limit` 限制总导出条数（默认全部）。
-- 所有返回与导出记录都经过 `vela-core::redaction`：递归将敏感字段（`password`/`secret`/`token`/`private_key`/`passphrase`/`authorization`/`cookie`/`api_key` 及 `_password`/`_secret` 等后缀）替换为 `"[REDACTED]"`，并清洗 PEM 私钥块与 `scheme://user:password@` URI；`credential_ref`、`idempotency_key` 等非秘密标识保留。
+- 所有返回与导出记录都经过 `skein-core::redaction`：递归将敏感字段（`password`/`secret`/`token`/`private_key`/`passphrase`/`authorization`/`cookie`/`api_key` 及 `_password`/`_secret` 等后缀）替换为 `"[REDACTED]"`，并清洗 PEM 私钥块与 `scheme://user:password@` URI；`credential_ref`、`idempotency_key` 等非秘密标识保留。
 - 导出文件权限由创建时 umask/Windows 目录 ACL 约束；导出操作本身不记录秘密。
 
 ### 2.14 诊断
 
 ```bash
-vela diagnose [--json]
+skein diagnose [--json]
 ```
 
 - 调用 `system.diagnose`，返回 `Diagnosis`：产品/版本/协议范围、daemon（PID/uptime/连接数/运行操作数/脱敏端点）、数据库（脱敏路径、schema、journal、外键、大小与表计数）、凭据后端（backend/available/description，不含凭据内容）、事件（latest/oldest/retained/保留策略/subscribers）、能力集与最近脱敏日志摘要。
 - 路径中的用户主目录前缀替换为 `~`；最近日志来自 daemon 内存环形缓冲（最多 512 条），写入前经过统一文本脱敏（包含 PEM、URI 密码与 `password=`/`token=` 等片段）。
-- `vela diagnose --json` 输出标准 `Response` 信封；诊断不读取或输出凭据密文、令牌或秘密。
+- `skein diagnose --json` 输出标准 `Response` 信封；诊断不读取或输出凭据密文、令牌或秘密。
 
 ### 2.15 虚拟局域网与节点（M3/M5 已实现）
 
 ```bash
-vela network status
-vela network direct-mode auto|relay-only
-vela network connect --network-id <NET_ID> --node-name <NAME> \
+skein network status
+skein network direct-mode auto|relay-only
+skein network connect --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--relay-url <URL>] [--ca-file <PEM>] \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
   [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
   [--interface-name <IF>] [--listen-port <PORT>] [--relay-only] [--no-tun] \
   [--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>]... \
   [--auto-connect] [--no-wait] [--wait-timeout-ms MS]
-vela network disconnect
-vela network token create --admin-url <URL> --admin-cert-file <PEM> \
+skein network disconnect
+skein network token create --admin-url <URL> --admin-cert-file <PEM> \
   --admin-key-file <PEM> --admin-ca-file <PEM> --network-id <NET_ID> \
   [--tenant-id default] [--node-name <NAME>] [--ttl-seconds 600]
 
-vela node list
-vela node enroll --network-id <NET_ID> --node-name <NAME> \
+skein node list
+skein node enroll --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--ca-file <PEM>] \
   [--failover-coordination-url <URL>]... \
   [--token <TOKEN> | --token-file <PATH> | --token-stdin]
-vela node deploy --host-id <HOST_ID> --network-id <NET_ID> --node-name <NAME> \
+skein node deploy --host-id <HOST_ID> --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--relay-url <URL>] --ca-file <PEM> \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
   --agent-binary <PATH> [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
   [--service-mode systemd-user|systemd-system|user-process|files-only] \
   [--remote-bin-dir <DIR>] [--relay-only] [--no-tun] [--force-install] \
   [--no-wait] [--wait-timeout-ms 60000]
-vela node install-command --network-id <NET_ID> --node-name <NAME> \
+skein node install-command --network-id <NET_ID> --node-name <NAME> \
   --coordination-url <URL> [--relay-url <URL>] [--ca-file <PEM>] --token <TOKEN> \
   [--failover-coordination-url <URL>]... [--failover-relay-url <URL>]... \
-  [--platform linux|macos|windows] [--agent-binary vela-agent]
-vela node revoke --admin-url <URL> --admin-cert-file <PEM> \
+  [--platform linux|macos|windows] [--agent-binary skein-agent]
+skein node revoke --admin-url <URL> --admin-cert-file <PEM> \
   --admin-key-file <PEM> --admin-ca-file <PEM> --node-id <NODE_ID>
 
-vela vip list
+skein vip list
 ```
 
 - `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由、节点列表、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
@@ -450,46 +452,46 @@ vela vip list
 - `network token create`：daemon 通过自部署服务器的 Admin mTLS 端点创建一次性短期令牌，返回 `NetworkTokenCreateResult { token_id, token, network_id, tenant_id, expires_at, max_uses }`。`token` 只在本次响应出现，不写 daemon 数据库/审计/日志；该方法不能出现在 `batch` 中（`invalid_request`）。`--token` 参数会进入 argv，调用方应优先使用 `--token-file` 或 `--token-stdin`。
 - `node list`：返回 `NetworkNodeList`（本地节点 + 已知对端）；离线时仍返回已入网节点的本地快照。`vip list` 返回 `VirtualIpList`。
 - `node enroll`：在本地完成一次性入网（不启动数据面），材料写入 `<data_dir>/network/`（`node.key` 0600、`node.crt`、`ca.crt`、`enrolled.json`）；支持 `--failover-coordination-url` 与 `--dry-run`。入网遇到排水/灰度 `unavailable` 时自动尝试下一个端点且不浪费一次性令牌。
-- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接上传 `vela-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动。配置可携带 `--failover-coordination-url` / `--failover-relay-url`，以及可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>`（也接受 `=127.0.0.1:<PORT>`），由 Agent 持久化为目标侧显式白名单；白名单非空且启用 TUN 时 Agent 自动声明 `service-proxy` 能力。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
+- `node deploy`：对应异步操作 `node.deploy`（默认等待，`--no-wait` 返回句柄），复用 `host_id` 的 SSH/SFTP 连接上传 `skein-agent`、配置、CA 与一次性令牌文件（0600），校验远端 SHA-256、enroll 后删除令牌，并按 `service-mode` 安装/启动。配置可携带 `--failover-coordination-url` / `--failover-relay-url`，以及可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>`（也接受 `=127.0.0.1:<PORT>`），由 Agent 持久化为目标侧显式白名单；白名单非空且启用 TUN 时 Agent 自动声明 `service-proxy` 能力。结果为 `NodeDeployResult`（远端二进制/配置/CA 路径、`binary_sha256`、`binary_bytes`、`installed`、`started`、`service_unit_path`）。`--service-mode` 默认 `user-process`；支持 `--dry-run`（完整校验并计算本地 SHA-256，不建立连接）与 `--idempotency-key`。
 - `node install-command`：同步生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令（`NodeInstallCommandResult`）；同一 `--service-proxy` 参数会写入生成的 `config.json` 的 `service_proxies` 白名单。服务单元与配置不含令牌，安装命令文本含一次性短期令牌，应按秘密处理。支持 `--dry-run`，不接受幂等键。
 - `node revoke`：daemon 经 Admin mTLS 吊销节点，返回 `NodeRevokeResult { node_id, revoked, revoked_at }`；支持 `--dry-run` 与 `--idempotency-key`。
-- 令牌解析顺序：`--token` > `--token-file` > `--token-stdin`；独立 `vela-agent` 额外支持环境变量 `VELA_ENROLL_TOKEN`。令牌是一次性且短期的，注册成功后即失效；daemon 不保存令牌明文，操作/幂等缓存仅保存请求指纹与响应。
+- 令牌解析顺序：`--token` > `--token-file` > `--token-stdin`；独立 `skein-agent` 额外支持环境变量 `SKEIN_ENROLL_TOKEN`（旧 `VELA_ENROLL_TOKEN` 为 deprecated 回退）。令牌是一次性且短期的，注册成功后即失效；daemon 不保存令牌明文，操作/幂等缓存仅保存请求指纹与响应。
 
 ### 2.16 P2P 服务转发（M4 已实现）
 
 ```bash
-vela service list
-vela service get <SERVICE_ID>
-vela service create [--file <PATH|->] \
+skein service list
+skein service get <SERVICE_ID>
+skein service create [--file <PATH|->] \
   --network-id <NET_ID> --name <NAME> --node-id <NODE_ID> \
   --protocol tcp|udp --remote-virtual-ip <IP> --remote-port <PORT> \
   [--loopback-port <TARGET_127_0_0_1_PORT>] \
   [--allowed-cidr <CIDR>]... [--denied-cidr <CIDR>]... \
   [--allowed-port <PORT>]... [--denied-port <PORT>]...
-vela service update <SERVICE_ID> [--file <PATH|->] \
+skein service update <SERVICE_ID> [--file <PATH|->] \
   [--name <NAME>] [--node-id <NODE_ID>] [--protocol tcp|udp] \
   [--remote-virtual-ip <IP>] [--remote-port <PORT>] \
   [--loopback-port <TARGET_127_0_0_1_PORT> | --virtual-ip-target] \
   [--allowed-cidr <CIDR>]... [--denied-cidr <CIDR>]... \
   [--allowed-port <PORT>]... [--denied-port <PORT>]... \
   [--revision N]
-vela service delete <SERVICE_ID> [--revision N]
+skein service delete <SERVICE_ID> [--revision N]
 
-vela forward list
-vela forward get <FORWARD_ID>
-vela forward create [--file <PATH|->] \
+skein forward list
+skein forward get <FORWARD_ID>
+skein forward create [--file <PATH|->] \
   --name <NAME> --service-id <SERVICE_ID> --local-port <PORT> \
   [--bind-address 127.0.0.1] [--max-connections 128] \
   [--idle-timeout-ms 300000] [--allow-non-loopback]
-vela forward update <FORWARD_ID> [--file <PATH|->] \
+skein forward update <FORWARD_ID> [--file <PATH|->] \
   [--name <NAME>] [--service-id <SERVICE_ID>] [--bind-address <IP>] \
   [--local-port <PORT>] [--max-connections N] [--idle-timeout-ms MS] \
   [--allow-non-loopback] [--revision N]
-vela forward delete <FORWARD_ID> [--revision N]
-vela forward start <FORWARD_ID>
-vela forward stop <FORWARD_ID>
-vela forward status [FORWARD_ID]
-vela forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--limit <N>]
+skein forward delete <FORWARD_ID> [--revision N]
+skein forward start <FORWARD_ID>
+skein forward stop <FORWARD_ID>
+skein forward status [FORWARD_ID]
+skein forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--limit <N>]
 ```
 
 - 命名空间严格分离：`service` 定义目标（`svc_`，`network_id`、`node_id`、协议、目标虚拟 IP/端口与 `TargetPolicy`）；`forward` 定义本机监听（`fwd_`，`service_id`、`bind_address`、`local_port`、`enabled`、`status`、`max_connections`、`idle_timeout_ms`、`allow_non_loopback`、`revision`）。`forward` 创建/更新时复制 service 的目标快照，之后 service 修改不影响已存在 forward；仍被引用时删除 service 返回 `conflict`（`details.reason=service_in_use`、`details.references` 列出 forward ID）。
@@ -649,7 +651,7 @@ vela forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--lim
 - 相同 key + 相同 method + 相同指纹：返回首次结果，`meta.idempotent_replay=true`，不重复写库、不重复发事件。
 - 相同 key + 不同指纹：`idempotency_conflict`（退出码 5）。
 - 支持幂等键的方法：`host.create/update/delete/test_connection`、`group.create/update/delete`、`operation.cancel`、`batch.execute`、`credential.update/delete/rotate/import_bundle`、`session.open/resize/close`、`exec.start`、`network.connect`、`network.set_direct_mode`、`service.create/update/delete`、`forward.create/update/delete/start/stop`、`node.deploy`、`node.revoke`。只读方法、`credential.import`（避免保存秘密派生哈希）、`credential.export`（迁移口令/密文包）、`network.token.create`（令牌秘密）、`node.enroll`、`network.disconnect`、`node.install_command` 与 `session.send`（终端输入副作用）会拒绝幂等键（`invalid_request`）。
-- 复用 `host.test_connection` / `exec.start` 的幂等键时返回首次创建的 `Operation` 句柄快照（`meta.idempotent_replay=true`），其状态可能仍是 `queued`；调用方应继续 `operation get/wait`。`vela exec --wait` 会把起始请求的重放标记透传到最终响应。
+- 复用 `host.test_connection` / `exec.start` 的幂等键时返回首次创建的 `Operation` 句柄快照（`meta.idempotent_replay=true`），其状态可能仍是 `queued`；调用方应继续 `operation get/wait`。`skein exec --wait` 会把起始请求的重放标记透传到最终响应。
 - 只对**成功完成**的请求保存结果；校验失败不会占用 key（可修正参数后重试，但同一 key 若先成功再改参数即为冲突）。
 
 ### 5.2 dry-run
@@ -681,14 +683,14 @@ vela forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--lim
 
 ## 7. AI 调用建议
 
-1. 启动或确认 daemon 已运行（GUI 托盘或系统服务）；AI 调用 `vela --json health` 确认可用。
+1. 启动或确认 daemon 已运行（GUI 托盘或系统服务）；AI 调用 `skein --json health` 确认可用。
 2. 优先使用 `--json` 与 `--idempotency-key`；根据退出码和 `error.code` 分支。
 3. 长任务使用异步 operation：发起 → 得到 `operation_id` → 使用 `operation wait` 或订阅 `operation.*` 事件 → 必要时 `operation cancel`。
-4. 需要实时同步或等待网络路径变化时，使用 `vela --json events --topic "..."` 长连接，读取 NDJSON。
-5. 修改多个资源时使用 `vela batch --file -`，为每个写子项提供独立幂等键。
+4. 需要实时同步或等待网络路径变化时，使用 `skein --json events --topic "..."` 长连接，读取 NDJSON。
+5. 修改多个资源时使用 `skein batch --file -`，为每个写子项提供独立幂等键。
 6. AI 只使用已存在的 `credential_ref`；不得调用 `credential import` 注入明文秘密（该入口面向用户本机单向注册）。
 7. 对可能因自动读取 revision 而变化的更新重试，显式传入 `--revision`，避免幂等指纹变化。
-8. 长命令使用 `vela exec --no-wait` 获取 `operation_id`，再 `operation wait/cancel`；终端交互使用 `vela session open` + `session send/read/resize/close`，实时同步可订阅 `session.*` 事件。
+8. 长命令使用 `skein exec --no-wait` 获取 `operation_id`，再 `operation wait/cancel`；终端交互使用 `skein session open` + `session send/read/resize/close`，实时同步可订阅 `session.*` 事件。
 
 ## 8. 兼容性规则
 

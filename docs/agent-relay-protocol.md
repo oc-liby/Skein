@@ -1,6 +1,6 @@
 # 节点 Agent、协调服务器与中继服务器协议设计
 
-> 状态说明（M3 + M5 已实现）：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态（M3）之上，M5 已落地共享弱状态抽象（SQLite 共享/内存/Redis/etcd）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标补齐、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `vela-network`、`vela-agent`、`vela-server`、`vela-daemon`，运维细节见 `deployment.md`。Redis/etcd 适配器已由进程内假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
+> 状态说明（M3 + M5 已实现）：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态（M3）之上，M5 已落地共享弱状态抽象（SQLite 共享/内存/Redis/etcd）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标补齐、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `skein-network`、`skein-agent`、`skein-server`、`skein-daemon`，运维细节见 `deployment.md`。Redis/etcd 适配器已由进程内假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
 
 ## 1. 角色分离
 
@@ -28,7 +28,7 @@
 - M5 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
 - 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 可看到其他实例的在线节点与待配对中继；实例停止只清理自己持有的 presence；
 - 灰度准入（`rollout.canary` + `canary_traffic_percent`）按 `SHA-256(instance_id || ":" || node_id) % 100 < percent` 判定；未命中的 `register`/`hello` 返回 `unavailable` + `reason=canary_rollout` + 健康协调端点/中继目录，且 `register` 在消费令牌前拒绝；
-- `vela-server init` 生成独立 Node CA 与 Admin CA、服务器/管理证书与 Ed25519 中继票据密钥。
+- `skein-server init` 生成独立 Node CA 与 Admin CA、服务器/管理证书与 Ed25519 中继票据密钥。
 
 后续（非 M5 已验证范围）：
 
@@ -67,14 +67,14 @@
 
 - 每个节点首次启动生成 Ed25519 密钥对；节点目录 `<data_dir>/network/` 以 `0700` 创建，`node.key`/`node.crt`/`ca.crt`/`enrolled.json` 以 `0600` 原子写入（当前未接入 OS Keychain/TPM，属后续增强）。
 - `node_id = "node_" + hex(SHA-256(public_key)[..16])`（32 位小写十六进制），与 `NodeId` 格式一致。
-- `vela-server init` 生成两级 CA：Node CA（签发节点证书与协调/中继服务器证书）与 Admin CA（独立签发 Admin 服务端/客户端证书）。节点证书由 Node CA 签发，身份绑定 `node_id`，TTL 由 `rollout.cert_ttl_s` 控制（默认 86400 秒）。
+- `skein-server init` 生成两级 CA：Node CA（签发节点证书与协调/中继服务器证书）与 Admin CA（独立签发 Admin 服务端/客户端证书）。节点证书由 Node CA 签发，身份绑定 `node_id`，TTL 由 `rollout.cert_ttl_s` 控制（默认 86400 秒）。
 - 节点在证书到期前 `cert_renew_before_s`（默认 3600 秒）通过 mTLS `cert.renew` 提交 CSR 与续期 PoP 签名完成续期，并原子替换本地证书；新信令连接使用新证书，已建立数据面 QUIC 的内层证书热轮换需重连（M5 优化）。
 - 长期身份是节点密钥；**不**使用跨节点共享静态令牌作为常态鉴权。
 - 管理面监听器只信任 Admin CA 签发的客户端证书；节点证书访问 Admin 端口被拒绝（集成测试覆盖）。
 
 ### 2.2 入网与短期令牌（已实现）
 
-1. 管理员通过 `vela-server token create`、`vela network token create`（daemon 经 Admin mTLS 端点）或 Admin RPC 生成注册令牌；支持 `ttl_seconds`（1–3600，默认 600）、`tenant_id`、可选 `node_name` 与 `max_uses`。令牌明文只返回一次，服务器仅保存 `SHA-256` 哈希。
+1. 管理员通过 `skein-server token create`、`skein network token create`（daemon 经 Admin mTLS 端点）或 Admin RPC 生成注册令牌；支持 `ttl_seconds`（1–3600，默认 600）、`tenant_id`、可选 `node_name` 与 `max_uses`。令牌明文只返回一次，服务器仅保存 `SHA-256` 哈希。
 2. 节点生成 Ed25519 密钥对与 CSR，使用 TLS 1.3 建连协调服务器（注册阶段不要求客户端证书），发送 `node.register`：`enrollment_token`、`network_id`、`node_name`、`node_id`、Ed25519 公钥（base64url）、CSR PEM、PoP 签名（`POP_CONTEXT || token_hash || network_id || node_name`）、能力集与协议版本范围。
 3. 协调服务器在单一事务中校验并消费令牌（过期、吊销、使用次数、网络/租户匹配），校验公钥派生的 `node_id` 与 PoP，分配虚拟 IP，签发节点证书并返回 `RegisterResponse`（`node_id`、`tenant_id`、`virtual_ip`、`network`、`node_cert_pem`、`ca_cert_pem`、`cert_not_after`、`server_role`、协商版本、能力交集、`refresh_after_s`）。令牌不存在/过期/已用/吊销统一返回同一错误，避免探测令牌状态。
 4. 节点将证书/CA/注册信息原子写入本地 `network/` 目录；此后协调、事件与中继连接均使用 mTLS。注册使用匿名 TLS，注册成功后节点重新以 mTLS 建连并执行 `node.hello`。
@@ -101,7 +101,7 @@
    - `vela-data/1`：节点间 QUIC 直连数据面；
    - `vela-admin/1`：运维管理面（独立 Admin CA）。
 
-`coordination_url` 与 `relay_url` 完全由用户填写，使用 `quic://` 或 `https://`/`tcp://`；回退 TCP 时保持同一 TLS 证书与 ALPN 语义。非回环地址禁止 `http://` 明文（`vela-agent` 与 daemon 校验已实现），URL 不允许内嵌凭据。客户端不内置任何默认服务器地址。
+`coordination_url` 与 `relay_url` 完全由用户填写，使用 `quic://` 或 `https://`/`tcp://`；回退 TCP 时保持同一 TLS 证书与 ALPN 语义。非回环地址禁止 `http://` 明文（`skein-agent` 与 daemon 校验已实现），URL 不允许内嵌凭据。客户端不内置任何默认服务器地址。
 
 ### 3.2 握手与能力协商
 
@@ -152,7 +152,7 @@ Node                                     Coordinator
 - **版本化与兼容**：新增字段必须可选并有默认值；枚举值新增不能改变旧值语义；不兼容变更提升协议主版本；协商失败返回 `protocol_unsupported`（同统一错误模型）。
 - **帧格式**：控制面/注册流为 `u32 大端长度前缀 + JSON`（长度 1..=4 MiB；`relay.register` 上限 64 KiB）；节点间可靠数据面为 `u8 kind + u16 大端长度 + payload`（payload ≤ 65,535 字节；kind 为 IP 数据/Ping/Pong）。
 - **已实现消息**：请求/响应 `node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status 管理）。
-- **幂等与异步**：`relay.allocate` 支持 `idempotency_key` 与 TTL 缓存（同一节点重复投递返回同一分配）；`node.register` 由一次性令牌与节点记录保证不重复分配 VIP；`vela-daemon` 层的 `network.connect`、`node.deploy` 返回 `operation_id` 并支持查询/等待/取消，协议层握手/续期保持同步语义。
+- **幂等与异步**：`relay.allocate` 支持 `idempotency_key` 与 TTL 缓存（同一节点重复投递返回同一分配）；`node.register` 由一次性令牌与节点记录保证不重复分配 VIP；`skein-daemon` 层的 `network.connect`、`node.deploy` 返回 `operation_id` 并支持查询/等待/取消，协议层握手/续期保持同步语义。
 - **统一错误模型**：错误码与本地 IPC 同源（`invalid_request`、`auth_failed`、`not_found`、`conflict`、`timeout`、`rate_limited`、`unavailable`、`internal` 等），payload 为 `{code,message,retryable,details?,request_id?}`。
 - **事件流与恢复（当前语义）**：协调服务器用内存事件订阅向节点推送 `peer.update`（携带协调 `state_seq`）、`relay.allocated`（中继分配通知）与 `node.revoked`（吊销通知）；`events.subscribe` 成功后先发送全量 `peer.update` 快照，再推送实时事件。协议层不承诺跨事件类型的全局单调 seq（`relay.allocated` 的 seq 为通知时间戳）；断线重连后节点重新执行 `node.hello` + `peer.sync`，以快照与 `state_seq` 为准；若请求的 `last_seq` 领先于服务器 `state_seq` 则返回 `resync_required=true`。当前协议层不保留长期历史事件窗口（历史重放由 daemon 持久事件日志 `event.replay` 提供），多实例/共享事件缓冲属 M5。
 
@@ -160,7 +160,7 @@ Node                                     Coordinator
 
 ### 4.1 候选地址与 NAT 检测
 
-1. 节点采集本机 IPv4 接口与回环地址（`host` candidates），并通过同端口 UDP mux 绑定监听端口；协调服务器在 `node.register`、`node.hello`、`peer.address_update` 中观察源地址，生成 `srflx` 候选参与交换（`vela-agent` 与 `vela-server` 已实现）。
+1. 节点采集本机 IPv4 接口与回环地址（`host` candidates），并通过同端口 UDP mux 绑定监听端口；协调服务器在 `node.register`、`node.hello`、`peer.address_update` 中观察源地址，生成 `srflx` 候选参与交换（`skein-agent` 与 `skein-server` 已实现）。
 2. 协调服务器在同一 UDP 端口响应 STUN 风格 Binding 探测（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed-addr> <nonce>`；nonce 8–64 字符、无认证、响应仅回显源地址并限制放大）。节点从共享数据 UDP 端口向已配置/学习到的多个协调端点并发探测，将 `NatObservation { observer, observed_addr }` 列表随 `node.hello` / `peer.address_update` 的 `nat_observations` 字段上报（字段可选，兼容旧客户端）。
 3. 协调服务器把本端 QUIC 观察与上报观测（按 observer 去重；若本端观察已出现在上报中则不重复计数）合并分类：多观测点映射一致 → `cone`（与 host 完全一致时为 `open`），映射不一致 → `symmetric`；只有单观测点时保留启发式（host 精确匹配 → `open`，host IP 命中或端口保持 → `cone`，否则 `unknown`）。不依赖第三方 STUN 服务。
 4. 协调服务器通过 `peer.update` / `peer.sync` 向同网络节点交换候选地址、能力、观察地址与 NAT 类型；双方基于候选地址独立探测。
@@ -181,7 +181,7 @@ Node                                     Coordinator
 
 ### 4.4 连接恢复、地址变化与优雅关闭
 
-- **地址变化与迁移**：Agent 每秒 `refresh_host_candidates`；变化时通过 `peer.address_update` 上报新候选和重探测的 NAT 观测，协调服务器重算 `observed_addr`/`nat_type` 并向其他节点广播 `peer.update`。本地 peer 任务在**本端候选变化或对端 `candidates_rx` 变化时均标记重协商**：直连路径下由 `node_id` 字典序较小侧发起新 QUIC 直连，较大侧在 Auto 模式接受该节点的入站新连接；新路径建立并切换成功（`address_updated`，完成后才关闭旧链路，make-before-break）后再释放旧链路；中继路径立即安排升级探测。QUIC 服务端启用 active path migration，NAT rebinding 由 QUIC 路径验证自动跟随；`vela-network` 单测验证同一 QUIC 连接在客户端 UDP socket 重绑定后继续传输；`m3_tun` 真实 TUN 测试通过运行时候选提供者测试钩子仅在发起侧（字典序较小 `node_id`）注入新候选、不修改宿主接口；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选，随后双侧产生含 `renegotiated` 的 `AddressUpdated`、不回落中继且 ICMP 数据继续。真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。
+- **地址变化与迁移**：Agent 每秒 `refresh_host_candidates`；变化时通过 `peer.address_update` 上报新候选和重探测的 NAT 观测，协调服务器重算 `observed_addr`/`nat_type` 并向其他节点广播 `peer.update`。本地 peer 任务在**本端候选变化或对端 `candidates_rx` 变化时均标记重协商**：直连路径下由 `node_id` 字典序较小侧发起新 QUIC 直连，较大侧在 Auto 模式接受该节点的入站新连接；新路径建立并切换成功（`address_updated`，完成后才关闭旧链路，make-before-break）后再释放旧链路；中继路径立即安排升级探测。QUIC 服务端启用 active path migration，NAT rebinding 由 QUIC 路径验证自动跟随；`skein-network` 单测验证同一 QUIC 连接在客户端 UDP socket 重绑定后继续传输；`m3_tun` 真实 TUN 测试通过运行时候选提供者测试钩子仅在发起侧（字典序较小 `node_id`）注入新候选、不修改宿主接口；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选，随后双侧产生含 `renegotiated` 的 `AddressUpdated`、不回落中继且 ICMP 数据继续。真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。
 - **断线重连**：信令连接断线后指数退避重连（带抖动），重连后重新 mTLS 鉴权、执行 `node.hello` / `peer.sync` 恢复在线状态与对端快照；心跳默认 5 秒，协调服务器在 `rollout.node_offline_timeout_s`（默认 30 秒）后标记节点离线并通知对端。
 - **租约与恢复**：未过期的短期中继票据随 `hello`/`peer.sync`/`heartbeat` 返回，节点可复用票据恢复中继配对；不允许无认证 0-RTT 修改关键状态（当前也未启用 0-RTT）。
 - **优雅关闭**：节点发送 `node.goodbye`（可选原因）并关闭中继/直连链路，本地清理虚拟网卡与虚拟网段路由；中继收到 `goodbye` 或连接关闭后释放会话。服务器排水时停止接受新会话并等待 `drain_timeout_s`，随后强制关闭剩余转发。
@@ -217,11 +217,11 @@ Node                                     Coordinator
 
 ### 7.1 指标（已实现 Prometheus 端点，M3/M5）
 
-`vela-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，当前指标：
+`skein-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，当前指标：
 
-- 协调：`vela_coordination_online_nodes`、`vela_coordination_registrations_total`、`vela_coordination_registration_failures_total`、`vela_coordination_auth_failures_total`、`vela_coordination_cert_renewals_total`、`vela_coordination_relay_allocations_total`、`vela_coordination_requests_total{method}`、`vela_coordination_request_duration_seconds{method}`（直方图）、`vela_coordination_rpc_errors_total{method,code}`、`vela_coordination_hello_total`、`vela_coordination_heartbeats_total`、`vela_coordination_peer_updates_total`、`vela_coordination_address_updates_total`、`vela_coordination_goodbye_total`、`vela_coordination_canary_rejections_total`、`vela_coordination_connections_active`、`vela_coordination_event_subscribers`；
-- 中继：`vela_relay_active_sessions`、`vela_relay_pending_sessions`、`vela_relay_capacity_sessions`、`vela_relay_sessions_total`、`vela_relay_bytes_forwarded_total`、`vela_relay_session_bytes_total`、`vela_relay_quota_rejections_total`、`vela_relay_rate_limit_rejections_total`、`vela_relay_rejections_total{reason}`、`vela_relay_session_duration_seconds`（直方图）；可选 `vela_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 时开启，默认关闭避免高基数）；
-- 实例：`vela_server_draining`、`vela_server_ready`、`vela_server_uptime_seconds`、`vela_server_config_generation`、`vela_server_config_reloads_total`、`vela_server_config_reload_failures_total`、`vela_server_canary_traffic_percent`、`vela_server_trace_dropped_spans_total`、`vela_server_build_info{region,role,instance_id,version}`。
+- 协调：`skein_coordination_online_nodes`、`skein_coordination_registrations_total`、`skein_coordination_registration_failures_total`、`skein_coordination_auth_failures_total`、`skein_coordination_cert_renewals_total`、`skein_coordination_relay_allocations_total`、`skein_coordination_requests_total{method}`、`skein_coordination_request_duration_seconds{method}`（直方图）、`skein_coordination_rpc_errors_total{method,code}`、`skein_coordination_hello_total`、`skein_coordination_heartbeats_total`、`skein_coordination_peer_updates_total`、`skein_coordination_address_updates_total`、`skein_coordination_goodbye_total`、`skein_coordination_canary_rejections_total`、`skein_coordination_connections_active`、`skein_coordination_event_subscribers`；
+- 中继：`skein_relay_active_sessions`、`skein_relay_pending_sessions`、`skein_relay_capacity_sessions`、`skein_relay_sessions_total`、`skein_relay_bytes_forwarded_total`、`skein_relay_session_bytes_total`、`skein_relay_quota_rejections_total`、`skein_relay_rate_limit_rejections_total`、`skein_relay_rejections_total{reason}`、`skein_relay_session_duration_seconds`（直方图）；可选 `skein_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 时开启，默认关闭避免高基数）；
+- 实例：`skein_server_draining`、`skein_server_ready`、`skein_server_uptime_seconds`、`skein_server_config_generation`、`skein_server_config_reloads_total`、`skein_server_config_reload_failures_total`、`skein_server_canary_traffic_percent`、`skein_server_trace_dropped_spans_total`、`skein_server_build_info{region,role,instance_id,version}`。
 
 节点/daemon 通过 `NetworkStatus` 与 `network.path.changed` 暴露每对端路径、直连地址、候选地址、NAT 类型、RTT/抖动/丢包/吞吐、中继服务器/会话 ID/配额与 MTU/metric；服务器侧通过 peer update/address update/中继分配/canary/拒绝原因等指标提供路径信号计数。中继指标包含每节点转发字节统计（内部 map，可通过可选标签或会话结束同步观测）。
 
@@ -247,7 +247,7 @@ Node                                     Coordinator
 
 ## 9. 服务器配置与命令契约（M3/M5 已实现）
 
-配置模型位于 `crates/vela-server/src/config.rs`，`vela-server --config <file> check [--check-files]` 做完整校验并输出客观计划（`EffectiveServerPlan`）；`example-config` 输出可修改的示例（显式占位，不内置官方服务器地址）。
+配置模型位于 `crates/skein-server/src/config.rs`，`skein-server --config <file> check [--check-files]` 做完整校验并输出客观计划（`EffectiveServerPlan`）；`example-config` 输出可修改的示例（显式占位，不内置官方服务器地址）。
 
 - `region`：区域标识（1–64 位 ASCII 字母数字、`-`、`_`）。
 - `role`：`signaling_only` 或 `signaling_and_relay`，与 `relay` 配置必须一致。
@@ -261,7 +261,7 @@ Node                                     Coordinator
 - `rollout`：`drain_timeout_s`（1–3600）、`min_protocol_version`、`max_protocol_version`、`admin_listen`、`hot_reload`、`cert_ttl_s`、`relay_ticket_ttl_s`、`node_offline_timeout_s`、`instance_id?`、`advertise_coordination_url?`、`canary`、`canary_traffic_percent`。
 - `shared_state`：`backend`（`sqlite`/`memory`/`redis`/`etcd`）、`url`、`key_prefix`、`username`、`password_file`、`ca_file`、`connect_timeout_ms`、`request_timeout_ms`、`on_unavailable`（`fail`/`memory`）、`instance_heartbeat_s`、`instance_ttl_s`（至少为心跳 2 倍）。
 
-`vela-server init --data-dir <dir> [--config-out <file>] [--public-host <host>] ...` 生成：
+`skein-server init --data-dir <dir> [--config-out <file>] [--public-host <host>] ...` 生成：
 
 - Node CA：`ca.crt`/`ca.key`（签发节点证书与协调/中继服务器证书）；
 - Admin CA：`admin-ca.crt`/`admin-ca.key`；管理客户端证书 `admin.crt`/`admin.key`；管理服务端证书 `admin-server.crt`/`admin-server.key`；
@@ -271,47 +271,47 @@ Node                                     Coordinator
 运行与运维子命令：
 
 ```bash
-vela-server --json init --data-dir /var/lib/vela-server --public-host vela.example.com
-vela-server --json run --config /var/lib/vela-server/server.json
-vela-server --json token create --config /var/lib/vela-server/server.json --ttl-seconds 600
-vela-server --json token list --config /var/lib/vela-server/server.json
-vela-server --json token revoke --config /var/lib/vela-server/server.json --token-id <id>
-vela-server --json node list --config /var/lib/vela-server/server.json
-vela-server --json node revoke --config /var/lib/vela-server/server.json --node-id <node_id>
-vela-server --json vip list --config /var/lib/vela-server/server.json
-vela-server --json status --config /var/lib/vela-server/server.json
-vela-server --json status --config /var/lib/vela-server/server.json --live
-vela-server --json reload --config /var/lib/vela-server/server.json
-vela-server --json drain  --config /var/lib/vela-server/server.json --reason maintenance
-vela-server --json resume --config /var/lib/vela-server/server.json
-vela-server --json rollout status --config /var/lib/vela-server/server.json
-vela-server --json rollout set-canary --config /var/lib/vela-server/server.json \
+skein-server --json init --data-dir /var/lib/skein-server --public-host skein.example.com
+skein-server --json run --config /var/lib/skein-server/server.json
+skein-server --json token create --config /var/lib/skein-server/server.json --ttl-seconds 600
+skein-server --json token list --config /var/lib/skein-server/server.json
+skein-server --json token revoke --config /var/lib/skein-server/server.json --token-id <id>
+skein-server --json node list --config /var/lib/skein-server/server.json
+skein-server --json node revoke --config /var/lib/skein-server/server.json --node-id <node_id>
+skein-server --json vip list --config /var/lib/skein-server/server.json
+skein-server --json status --config /var/lib/skein-server/server.json
+skein-server --json status --config /var/lib/skein-server/server.json --live
+skein-server --json reload --config /var/lib/skein-server/server.json
+skein-server --json drain  --config /var/lib/skein-server/server.json --reason maintenance
+skein-server --json resume --config /var/lib/skein-server/server.json
+skein-server --json rollout status --config /var/lib/skein-server/server.json
+skein-server --json rollout set-canary --config /var/lib/skein-server/server.json \
   --instance-id <instance_id> --percent 10
-vela-server --json instances list --config /var/lib/vela-server/server.json
-vela-server --json relays list --config /var/lib/vela-server/server.json
-vela-server --json cert rotate --config /var/lib/vela-server/server.json --kind server
-vela-server --json cert rotate --config /var/lib/vela-server/server.json --kind ticket
+skein-server --json instances list --config /var/lib/skein-server/server.json
+skein-server --json relays list --config /var/lib/skein-server/server.json
+skein-server --json cert rotate --config /var/lib/skein-server/server.json --kind server
+skein-server --json cert rotate --config /var/lib/skein-server/server.json --kind ticket
 ```
 
-`vela-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS。M5 支持 `VELA_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（见 `docs/deployment.md` §2.2）。
+`skein-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS。M5 支持 `SKEIN_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（旧 `VELA_*` 为 deprecated 回退；见 `docs/deployment.md` §2.2）。未显式配置 `data_dir` 时默认使用 `skein-server-data`；若旧 `vela-server-data` 存在且新目录不存在，则沿用旧目录。
 
 ## 10. Agent 配置与部署契约（M3/M5 已实现）
 
-`AgentConfig`（`vela-types::network`）字段：
+`AgentConfig`（`skein-types::network`）字段：
 
 - `server.coordination_url`（必填）、`server.relay_url`（可选）、`server.failover_coordination_urls[]`（可选）与 `server.failover_relay_urls[]`（可选）：完全由用户填写；客户端无内置默认服务器。Agent 运行期还会从 `hello`/`peer.sync`/`heartbeat`/`server.draining` 学习其他健康协调端点与中继目录；
 - `network_id`、`node_name`、可选 `data_dir`、`capabilities[]`、`ca_file`、`interface_name`、`listen_port`、`direct_mode`（`auto`/`relay_only`）、可选 `service_proxies[]`（每项 `{protocol: "tcp"|"udp", virtual_port, loopback_port, enabled?}`，仅允许把目标机 `127.0.0.1:<loopback_port>` 经 `<VIP>:<virtual_port>` 暴露，最多 32 项且协议+VIP 端口唯一）。
 
-`vela-agent` 子命令：
+`skein-agent` 子命令：
 
 - `check --config <file>`：校验节点名、能力令牌、URL 方案（禁止内嵌凭据；非回环地址禁止明文 `http://`）、地址/端口/直连模式；
 - `status --config <file>`：输出持久化的节点快照（`node_id`、虚拟 IP、网络、证书到期时间；未运行时为离线快照）；
 - `example-config`：显式示例占位，不包含内置服务器；
 - `enroll --config <file> [--token | --token-file <path> | --token-stdin] [--ca-file] [--data-dir] [--no-tun]`：生成/载入 Ed25519 密钥、提交一次性令牌完成注册并写入证书；
 - `run --config <file> [--token...] [--ca-file] [--data-dir] [--no-tun] [--relay-only] [--interface-name] [--listen-port]`：入网并运行节点数据面；未注册时可携带令牌首次自动 enroll；
-- `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary vela-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`vela-agent run` 也支持同名参数覆盖。
+- `install-command --coordination-url ... --network-id ... --node-name ... --token ... --ca-file ... [--relay-url ...] [--platform linux|macos|windows] [--agent-binary skein-agent] [--service-mode system|user] [--service-proxy tcp:8080=8080]...`：生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令；`service_proxies` 写入生成的 `config.json`，`skein-agent run` 也支持同名参数覆盖。
 
-`vela-agent` 的 tracing 日志由 `RUST_LOG` 控制（默认 `info`，例如 `RUST_LOG=debug vela-agent run ...`；PowerShell 可用 `$env:RUST_LOG="debug"`），并固定写入 stderr。`--json` 模式不会把日志混入 stdout：stdout 只保留该子命令约定的输出，`run --json` 仅输出连接/启动摘要 JSON，诊断日志继续走 stderr，便于脚本管道解析。
+`skein-agent` 的 tracing 日志由 `RUST_LOG` 控制（默认 `info`，例如 `RUST_LOG=debug skein-agent run ...`；PowerShell 可用 `$env:RUST_LOG="debug"`），并固定写入 stderr。`--json` 模式不会把日志混入 stdout：stdout 只保留该子命令约定的输出，`run --json` 仅输出连接/启动摘要 JSON，诊断日志继续走 stderr，便于脚本管道解析。
 
 M5 故障切换行为：
 
@@ -320,17 +320,17 @@ M5 故障切换行为：
 - 收到 `server.draining` 事件时把当前端点在候选列表中降级并立即重连，不等待心跳超时；长期断线仍使用带抖动的指数退避；
 - `relay.allocate` 响应包含 `relay_url`、`fallback_relay_urls` 与 `region`；Agent 按“偏好（若配置）→ 分配主中继 → 备用中继 → 配置的 failover/目录端点”依次尝试建立端到端中继连接。
 
-令牌解析顺序：`--token` > `--token-file` > `--token-stdin` > 环境变量 `VELA_ENROLL_TOKEN`。优先使用文件/stdin/受控环境变量，避免令牌出现在 shell 历史或进程参数中；令牌不写入 `config.json`、服务单元或 `enrolled.json`，使用后即由服务器标记消费。
+令牌解析顺序：`--token` > `--token-file` > `--token-stdin` > 环境变量 `SKEIN_ENROLL_TOKEN`（旧 `VELA_ENROLL_TOKEN` 为 deprecated 回退）。优先使用文件/stdin/受控环境变量，避免令牌出现在 shell 历史或进程参数中；令牌不写入 `config.json`、服务单元或 `enrolled.json`，使用后即由服务器标记消费。
 
 节点本地文件（daemon 内嵌节点位于 `<daemon_data_dir>/network/`，独立 Agent 位于 `data_dir`）：
 
 - `node.key`（0600）/`node.crt`/`ca.crt`/`enrolled.json`（含 `node_id`、网络、VIP、证书到期时间，不含 token）/`node.lock`；目录 `0700`；
-- `vela-daemon` 的 SQLite `network_configs`（v6）只保存连接参数（URL、故障切换 URL 数组、`network_id`、`node_name`、CA、接口名、监听端口、`direct_mode`、`enable_tun`、`auto_connect`），不保存令牌或节点私钥（私钥在 `network/` 文件，0600）。
+- `skein-daemon` 的 SQLite `network_configs`（v6）只保存连接参数（URL、故障切换 URL 数组、`network_id`、`node_name`、CA、接口名、监听端口、`direct_mode`、`enable_tun`、`auto_connect`），不保存令牌或节点私钥（私钥在 `network/` 文件，0600）。
 
-从已知 SSH 主机部署（`vela node deploy` / daemon `node.deploy`）：
+从已知 SSH 主机部署（`skein node deploy` / daemon `node.deploy`）：
 
-1. 复用 M2 SSH/SFTP 连接与 `credential_ref`，上传 `vela-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
-2. 校验远端二进制 SHA-256 与配置，执行 `vela-agent enroll --config ... --token-file ...`，随后删除远端 token 文件；
+1. 复用 M2 SSH/SFTP 连接与 `credential_ref`，上传 `skein-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
+2. 校验远端二进制 SHA-256 与配置，执行 `skein-agent enroll --config ... --token-file ...`，随后删除远端 token 文件；
 3. 按 `service_mode` 安装并启动：`systemd_user`、`systemd_system`、`user_process`（无 systemd 主机的分离进程）或 `files_only`；
 4. 作为异步 operation 返回 `operation_id`，支持等待/取消；审计只记录主机、节点名、服务模式、二进制 SHA-256/大小与路径，不记录 token 或私钥。
 

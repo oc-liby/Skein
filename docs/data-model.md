@@ -3,7 +3,7 @@
 ## 1. 存储概览
 
 - 引擎：SQLite（`rusqlite`，bundled 编译，不依赖系统 SQLite 版本）。
-- 数据库文件：`<data_dir>/vela.db`（Unix 权限 `0600`，目录 `0700`）。
+- 数据库文件：`<data_dir>/skein.db`（Unix 权限 `0600`，目录 `0700`）。
 - 连接配置：
 
 ```sql
@@ -19,7 +19,7 @@ PRAGMA temp_store = MEMORY;
 
 ## 2. 迁移机制
 
-- 迁移文件位于 `crates/vela-store/migrations/`，通过 `include_str!` 编译进二进制，不依赖安装目录中的外部 SQL。
+- 迁移文件位于 `crates/skein-store/migrations/`，通过 `include_str!` 编译进二进制，不依赖安装目录中的外部 SQL。
 - `schema_migrations` 表：
 
 ```sql
@@ -116,7 +116,7 @@ CREATE INDEX idx_hosts_proxy_credential_ref ON hosts(proxy_credential_ref)
 
 - `proxy_url` 只保存代理 URL（`socks5://[user@]host:port` 或 `http://[user@]host:port`），禁止明文密码；`proxy_credential_ref` 指向保险库中的 `proxy_password` 凭据。
 - `jump_host_ids_json` 保存有序 `HostId` JSON 数组；跳板引用由服务层校验存在性、自引用与环，数据库不设外键。删除仍被其他主机 `jump_host_ids_json` 引用的主机返回 `conflict`（`json_each` 查询）。
-- 导入/导出为版本化 `vela.hosts` JSON 文档，不新增表；`host.import` 在单个 `BEGIN IMMEDIATE` 事务内完成分组/主机写入、标签替换、事件与审计，详见 §4.4。
+- 导入/导出为版本化 `skein.hosts` JSON 文档，不新增表；`host.import` 在单个 `BEGIN IMMEDIATE` 事务内完成分组/主机写入、标签替换、事件与审计，详见 §4.4。
 
 ### 3.3 `host_tags`
 
@@ -147,7 +147,7 @@ CREATE TABLE credentials (
 );
 ```
 
-- 仅元数据；秘密由 `vela-daemon::vault` 使用 OS Keychain 优先 + 0600 主密钥信封加密文件保存（详见 `credential-model.md`）。
+- 仅元数据；秘密由 `skein-daemon::vault` 使用 OS Keychain 优先 + 0600 主密钥信封加密文件保存（详见 `credential-model.md`）。
 - 删除前查询 `hosts.credential_ref` 引用；仍被引用返回 `conflict`，不提供级联删除。
 - 保险库密文位于 `<data_dir>/vault/credentials.json`（0600，JSON 信封），不属于 SQLite 备份范围；备份/迁移时必须单独保护。
 
@@ -258,7 +258,7 @@ CREATE INDEX idx_audit_log_resource ON audit_log(resource_type, resource_id);
 ```
 
 - `outcome`：`success`、`failure`、`replayed`、`dry_run`。
-- `actor`：握手协商的客户端名称（如 `vela-cli/0.1.0`、`vela-gui/0.1.0`）；daemon 日志同时记录连接 ID 与对端标识。
+- `actor`：握手协商的客户端名称（如 `skein-cli/0.1.0`、`skein-gui/0.1.0`）；daemon 日志同时记录连接 ID 与对端标识。
 - 不记录请求 `params`、秘密、令牌或完整错误消息；失败详情仅含 `retryable`，避免敏感数据进入审计。
 - `audit.list`/`audit.export` 返回前在存储层对 `details_json` 做递归脱敏：敏感字段名替换为 `[REDACTED]`，并清洗 PEM 私钥、URI 密码与敏感 `key=value` 片段。
 - 写入时机：
@@ -281,7 +281,7 @@ CREATE TABLE settings (
 );
 ```
 
-- 当前已启用 `settings.get/set/list`；未持久化的键返回 schema 默认值且 `is_default=true`。存储前经 `vela-core::settings::validate_setting_value` 校验类型、范围与敏感规则；任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）直接拒绝。
+- 当前已启用 `settings.get/set/list`；未持久化的键返回 schema 默认值且 `is_default=true`。存储前经 `skein-core::settings::validate_setting_value` 校验类型、范围与敏感规则；任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）直接拒绝。
 - 当前 schema 键：
 
 | 键 | 默认 | 约束 | 作用 |
@@ -328,7 +328,7 @@ CREATE TABLE network_configs (
 - 迁移 v9 新增 `service_proxies_json`，保存 daemon 内嵌节点的显式 `LoopbackServiceProxy[]` 白名单；`auto_connect` 恢复连接时一并传回 Agent 运行时，启用项要求 TUN。`NetworkStatus.service_proxies` 是运行时快照，不从此表伪造。
 - **不保存**注册令牌、节点私钥、密码或中继票据；`relay_url` 可为空（用户可仅配置协调服务器）。`ca_cert_pem` 仅在用户显式提供 PEM 时保存，对应 CA 文件内容也写入 `<data_dir>/network/ca.crt`。
 - 节点身份与注册结果保存在文件系统：`<data_dir>/network/{node.key,node.crt,ca.crt,enrolled.json,node.lock}`（目录 `0700`，私钥/证书/状态 `0600`）；`enrolled.json` 只含 `node_id`、网络与 VIP、证书到期时间，不含令牌。
-- 自部署 `vela-server` 的节点/租户/VIP/令牌哈希/审计位于服务器自己的 SQLite（默认 `<server_data_dir>/server.db`），与本地 daemon 的 `vela.db` 及本机节点私钥完全分离；实例目录、节点在场、待配对中继、中继负载与月度配额/用量属于 `WeakState`，在 `sqlite` 后端落同一 `server.db`，在 `redis`/`etcd` 后端存于外部共享存储。服务器表见 §3.13。
+- 自部署 `skein-server` 的节点/租户/VIP/令牌哈希/审计位于服务器自己的 SQLite（默认 `<server_data_dir>/server.db`），与本地 daemon 的 `skein.db` 及本机节点私钥完全分离；实例目录、节点在场、待配对中继、中继负载与月度配额/用量属于 `WeakState`，在 `sqlite` 后端落同一 `server.db`，在 `redis`/`etcd` 后端存于外部共享存储。服务器表见 §3.13。
 
 `network.set_direct_mode` 更新 `network_configs.direct_mode`；运行中节点的 `NetworkStatus.direct_mode` 取自内存 watch 值并同步落库，重启后保持。
 
@@ -394,7 +394,7 @@ CREATE INDEX idx_forwards_enabled ON forwards(enabled);
 
 - `remote_virtual_ip`/`remote_port`/`target_binding_json`/`node_id`/`protocol` 是创建/更新时从 `service` 复制的目标快照；服务后续修改不改变既有转发，删除仍被引用的服务返回 `conflict`。
 - `bind_address` 规范化为 IP 文本；非回环绑定要求 `allow_non_loopback=1` 并写入审计。配置层先检查同协议/同端口的地址重叠（含 `0.0.0.0`/`::` 通配），运行前再做 OS bind 检查。
-- `enabled` 是期望运行态（重启恢复依据），`status` 是最近物化状态（`stopped`/`starting`/`active`/`degraded`/`failed`），`last_error_json` 序列化 `VelaError`（含稳定错误码与 `details.reason`）。
+- `enabled` 是期望运行态（重启恢复依据），`status` 是最近物化状态（`stopped`/`starting`/`active`/`degraded`/`failed`），`last_error_json` 序列化 `SkeinError`（含稳定错误码与 `details.reason`）。
 - `revision` 只随用户修改配置递增（create=1，update+1）；`forward.start/stop` 与后台对账只更新 `enabled/status/last_error/updated_at`，不推进 revision，避免运行时变化造成客户端乐观锁冲突。
 - 运行态变化与 `forward.state` 事件在同一 `BEGIN IMMEDIATE` 事务中写入；`forward.traffic` 仍为内存 ephemeral 实时事件，不写 `event_log`。
 
@@ -428,9 +428,9 @@ CREATE INDEX idx_forward_traffic_samples_time
 - 历史表不带外键：转发/服务被删除后历史仍按保留策略保留，`forward_id`/`service_id`/`node_id` 仅作为查询与展示标签。
 - `forward_traffic_samples` 不通过事件流实时推送；查询由 `forward.traffic.history` RPC 提供（按 `sampled_at` 倒序取最近 `limit` 条后按时间升序返回，`truncated` 标记是否还有更早记录）。保留策略由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制；daemon 启动、设置变更与 60 秒维护任务触发清理。
 
-### 3.13 服务器 SQLite（`vela-server`，M3/M5）
+### 3.13 服务器 SQLite（`skein-server`，M3/M5）
 
-`<server_data_dir>/server.db` 与本地 `vela.db` 完全独立，使用同一 bundled SQLite 引擎与 WAL/busy-timeout 配置，包含：
+`<server_data_dir>/server.db` 与本地 `skein.db` 完全独立，使用同一 bundled SQLite 引擎与 WAL/busy-timeout 配置，包含：
 
 | 表 | 说明 |
 | --- | --- |
@@ -534,13 +534,13 @@ CREATE TABLE sessions (
 ## 6. 备份、恢复与演进
 
 - 推荐备份工具：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`，使用 SQLite Online Backup API 生成 WAL 一致快照，并打包 `vault/`、`network/` 与 `known_hosts`；恢复使用 `restore`（停 daemon、校验清单/哈希/SQLite integrity、先备份现有数据）。详见 `docs/backup-restore.md`。
-- 手动离线备份：停止 daemon（释放锁并完成 WAL 检查点）后复制 `vela.db` 与上述目录；或使用 `sqlite3 vela.db ".backup '/path/backup.db'"`。不要只复制 `vela.db` 而忽略 `-wal`/`-shm` 文件。
-- `vela backup`/`vela restore` 作为 daemon RPC 尚未实现（当前由离线脚本提供同等一致性快照/恢复能力；事件重放具备游标与保留策略，但不替代物理备份）。
+- 手动离线备份：停止 daemon（释放锁并完成 WAL 检查点）后复制 `skein.db` 与上述目录；或使用 `sqlite3 skein.db ".backup '/path/backup.db'"`。不要只复制 `skein.db` 而忽略 `-wal`/`-shm` 文件。
+- `skein backup`/`skein restore` 作为 daemon RPC 尚未实现（当前由离线脚本提供同等一致性快照/恢复能力；事件重放具备游标与保留策略，但不替代物理备份）。
 - 升级：新 daemon 启动时自动应用更高版本迁移；旧 daemon 遇到更高 `user_version` 与未知迁移校验失败，拒绝启动而不是破坏数据。
 - 降级：不自动回滚 schema；需要恢复升级前备份。发布说明必须声明 schema 版本变更。
-- 数据目录内除 `vela.db` 外还有 `run/ipc.token`（可重新生成）与 `daemon.lock`（运行时文件），备份时无需保留。
-- 凭据密文位于 `<data_dir>/vault/credentials.json` 与后备主密钥文件（均为 0600），备份 `vela.db` 不包含秘密；完整备份/迁移数据目录时必须同时保护这些文件与系统 Keychain 条目。
-- 虚拟局域网节点材料位于 `<data_dir>/network/`（`node.key`/`node.crt`/`ca.crt`/`enrolled.json`，0600）。`node.key` 是节点长期身份，迁移/备份数据目录时必须一并保护；`vela-server` 的 `ca.key`、`admin-ca.key`、`admin.key`、`ticket.key` 同样属于高敏感材料，需独立备份与 0600 权限。
+- 数据目录内除 `skein.db` 外还有 `run/ipc.token`（可重新生成）与 `daemon.lock`（运行时文件），备份时无需保留。
+- 凭据密文位于 `<data_dir>/vault/credentials.json` 与后备主密钥文件（均为 0600），备份 `skein.db` 不包含秘密；完整备份/迁移数据目录时必须同时保护这些文件与系统 Keychain 条目。
+- 虚拟局域网节点材料位于 `<data_dir>/network/`（`node.key`/`node.crt`/`ca.crt`/`enrolled.json`，0600）。`node.key` 是节点长期身份，迁移/备份数据目录时必须一并保护；`skein-server` 的 `ca.key`、`admin-ca.key`、`admin.key`、`ticket.key` 同样属于高敏感材料，需独立备份与 0600 权限。
 
 ## 7. 当前 schema 限制与后续规划
 

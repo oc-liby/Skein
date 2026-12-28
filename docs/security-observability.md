@@ -13,7 +13,7 @@
 ### 1.2 信任假设
 
 - 运行同一 OS 用户/会话的本机进程可以调用 CLI 与访问用户数据目录；产品通过权限位、HMAC 令牌、Unix peer UID 与审计约束“其他用户/错误的本地进程”，而非防御已被完全控制的同用户恶意软件。
-- 外部 AI 工具被视为**不受信任的调用方**：只能使用 `vela` CLI 暴露的能力与 `credential_ref`，不能读取秘密或绕过 daemon 访问存储。
+- 外部 AI 工具被视为**不受信任的调用方**：只能使用 `skein` CLI 暴露的能力与 `credential_ref`，不能读取秘密或绕过 daemon 访问存储。
 - 协调/中继服务器由用户自行部署；客户端不默认信任任何官方或第三方服务器。
 - 中继服务器被设计为“诚实但好奇”也不可见明文：节点间端到端加密，中继只转发密文。
 
@@ -41,8 +41,8 @@
 | 本地转发端口暴露 | 局域网/公网访问本机服务 | `forward` 默认仅绑定 `127.0.0.1`；绑定非回环地址必须显式 `allow_non_loopback=true` 并写审计；目标服务必须显式定义为 `service` 且通过 CIDR/端口策略；无通配目标策略 | 端口访问确认 UI 细化与按用户范围限制（后续） |
 | 转发被当作任意代理跳板 | 绕过网络边界访问目标内网 | 目标必须位于虚拟网段且与 `node_id` 当前 VIP 一致；`allowed_cidrs`/`denied_cidrs`/`allowed_ports`/`denied_ports` 校验；策略拒绝返回 `permission_denied` 并审计；`loopback_proxy` 仅允许目标 Agent 显式 `service_proxies` 白名单中的 `127.0.0.1` 端口（不能填写任意目标地址，最多 32 项），且目标须声明 `service-proxy` 能力 | 每租户/每节点服务 ACL 与 M5 策略分发 |
 | 目标侧 loopback 代理被滥用 | 目标 Agent 成为任意本地端口转发器 | 白名单只能由目标机配置/部署（`service_proxies`，仅 `127.0.0.1:<port>`），不提供远程动态开放接口；每个代理限制并发 128、仅绑定节点 VIP（不绑定 `0.0.0.0`/宿主 LAN），停止/退出释放监听；修改服务目标绑定与服务创建写审计，内嵌节点监听/错误/停止发布 `service.proxy.state` | 独立远程 Agent 暂无反向控制通道，事件仅日志/`run --json` 可见；后续可加受 mTLS 保护的控制 RPC |
-| SSH 主机证书伪造/过期/吊销未处理 | 中间人/冒用主机 | M6 在 `vela-core::ssh` 自实现 known_hosts 解析：`@cert-authority` 签名与有效期校验、主体匹配、critical options 拒绝、`@revoked`（叶子或 CA）检查、通配符与 hashed 主机匹配；未配置 CA 时 `strict`/`accept_new` 拒绝主机证书 | 需管理员保护 `known_hosts` 中的 CA 信任条目 |
-| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `vela-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证（`docs/operations/windows-acceptance.md`） | macOS LaunchAgent 原生写入与卸载清理需实机验收 |
+| SSH 主机证书伪造/过期/吊销未处理 | 中间人/冒用主机 | M6 在 `skein-core::ssh` 自实现 known_hosts 解析：`@cert-authority` 签名与有效期校验、主体匹配、critical options 拒绝、`@revoked`（叶子或 CA）检查、通配符与 hashed 主机匹配；未配置 CA 时 `strict`/`accept_new` 拒绝主机证书 | 需管理员保护 `known_hosts` 中的 CA 信任条目 |
+| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `skein-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证（`docs/operations/windows-acceptance.md`） | macOS LaunchAgent 原生写入与卸载清理需实机验收 |
 | 本机 PTY shell 继承高权限 | 以 daemon 身份执行任意命令 | 本机 shell 只由已认证本地 IPC 的 `session.open kind=local` 创建，不经过 SSH、不读取主机凭据；默认用户态 daemon 仅具当前用户权限，GUI 对话框与文档明确提示系统服务/管理员 daemon 会继承高权限 | 以管理员或 `LocalSystem` 运行 daemon 时本机 shell 即高权限；需用户显式选择系统服务模式 |
 
 ## 3. 本地 IPC 安全
@@ -59,7 +59,7 @@
 - 协议：
   - 帧魔数/版本/类型/flags/长度严格校验，未知值拒绝；
   - JSON 反序列化对公共请求模型启用 `deny_unknown_fields`，防止未定义字段被误当成能力；
-  - 错误响应统一 `VelaError`，不返回 SQL、路径细节以外的内部状态（数据库错误仅给通用描述）。
+  - 错误响应统一 `SkeinError`，不返回 SQL、路径细节以外的内部状态（数据库错误仅给通用描述）。
 - Windows：
   - `first_pipe_instance(true)` 防同目录双 daemon；
   - 命名管道使用显式仅当前用户 SID 的 DACL，并设置 `PIPE_REJECT_REMOTE_CLIENTS`；首次与后续实例均使用该安全属性；
@@ -69,13 +69,13 @@
 ## 4. 凭据与日志脱敏
 
 - 详见 `credential-model.md`：秘密只存在 OS Keychain 或 0600 主密钥信封加密文件（`<data_dir>/vault/`），主机/事件/审计只含 `credential_ref`。
-- 主机请求模型拒绝未知秘密字段；`vela credential import` 只从 stdin 单向读写入口接收秘密，响应仅元数据；不存在秘密读取 RPC。
+- 主机请求模型拒绝未知秘密字段；`skein credential import` 只从 stdin 单向读写入口接收秘密，响应仅元数据；不存在秘密读取 RPC。
 - 代理凭据同样只通过 `proxy_credential_ref` 引用保险库；代理 URL 拒绝 `user:pass@` 明文密码；敏感设置 `proxy.default_credential_ref` 只存引用。
 - 主机导入文档使用严格 `deny_unknown_fields`（包括嵌套主机对象），含 `password`/`private_key` 等字段直接拒绝；导入导出只含配置与 `credential_ref`。
-- 审计查询/NDJSON 导出在存储层对 `details_json` 递归脱敏；`vela diagnose` 与内存日志环形缓冲在写入前调用统一脱敏（敏感字段名、PEM 私钥块、URI 密码、`key=value` 片段），路径中的主目录替换为 `~`。
+- 审计查询/NDJSON 导出在存储层对 `details_json` 递归脱敏；`skein diagnose` 与内存日志环形缓冲在写入前调用统一脱敏（敏感字段名、PEM 私钥块、URI 密码、`key=value` 片段），路径中的主目录替换为 `~`。
 - 已通过真实 sshd 集成测试扫描日志响应、事件与数据目录文件，断言密码、私钥内容、口令不会以明文出现。
 - 注册令牌与节点身份卫生（M3）：
-  - `vela-server` 只保存令牌 SHA-256 哈希并原子消费；`vela network token create` 的明文令牌只出现在单次响应中，不写 daemon 数据库、审计或日志，且禁止进入 `batch`;
+  - `skein-server` 只保存令牌 SHA-256 哈希并原子消费；`skein network token create` 的明文令牌只出现在单次响应中，不写 daemon 数据库、审计或日志，且禁止进入 `batch`;
   - `network_configs` 不保存令牌/节点私钥；节点材料 `<data_dir>/network/{node.key,node.crt,ca.crt,enrolled.json}` 为 `0600`（目录 `0700`），`enrolled.json` 不含令牌；
   - `node.deploy` 将一次性令牌写入本地与远端临时文件（0600），enroll 后立即删除；审计只记主机、节点名、服务模式、二进制 SHA-256/大小与路径；
   - 中继/协调日志不记录票据、令牌、私钥或转发载荷；中继只观察密文，测试通过观察钩子验证无应用明文。
@@ -116,16 +116,16 @@
 | `node.install_command`/`node.revoke` | `success` / `dry_run` / `replayed` | 分发层（安装命令审计记 platform/node_name/二进制路径/`service_proxies`；吊销记 node_id/revoked_at） |
 | 操作执行过程 | 通过 `operations` 表与 `operation.*` 事件记录 | OperationManager |
 
-服务器侧（`vela-server` SQLite `server_audit`）记录 `node.register`、`cert.renew`、`relay.allocate`、`node.revoke`、`token.*`、`vip.*`、`config.reload`（含 `changed_fields`/`restart_required` 与结果）、`instance.drain`/`resume`、`rollout.set` 等，只保存节点/网络/租户/票据/实例 ID 与结果，不保存令牌、私钥、票据或载荷；中继不写业务审计载荷。
+服务器侧（`skein-server` SQLite `server_audit`）记录 `node.register`、`cert.renew`、`relay.allocate`、`node.revoke`、`token.*`、`vip.*`、`config.reload`（含 `changed_fields`/`restart_required` 与结果）、`instance.drain`/`resume`、`rollout.set` 等，只保存节点/网络/租户/票据/实例 ID 与结果，不保存令牌、私钥、票据或载荷；中继不写业务审计载荷。
 
-服务器 OTLP 追踪（M5，默认关闭）：仅记录结构化 span 元数据（method、transport、node_id、session_id、relay_id、duration_ms、bytes、错误码）；`TraceSpan::attr` 丢弃敏感属性名，PEM 私钥块、`vela_enroll_*`、`password=`/`token=` 形式的值替换为 `[redacted]`；单元测试使用本地 mock collector 断言导出 JSON 不含秘密。
+服务器 OTLP 追踪（M5，默认关闭）：仅记录结构化 span 元数据（method、transport、node_id、session_id、relay_id、duration_ms、bytes、错误码）；`TraceSpan::attr` 丢弃敏感属性名，PEM 私钥块、`skein_enroll_*`、`password=`/`token=` 形式的值替换为 `[redacted]`；单元测试使用本地 mock collector 断言导出 JSON 不含秘密。
 
 审计失败采用“最佳努力”：业务事务中的审计失败会导致业务回滚；分发层的附加审计（重放/dry-run/失败）失败只记录服务端 warning，不影响已提交结果。后续评估将全部审计纳入可靠 outbox。
 
 ### 5.2 审计查询与导出（已实现）
 
-- RPC/CLI：`audit.list` / `vela audit list`，支持 `--method`、`--resource-type`、`--resource-id`、`--outcome`、`--actor`、`--request-id`、`--since`、`--until`、分页与结构化 JSON。
-- `audit.export` / `vela audit export` 输出严格 NDJSON；CLI 固定 `until` 快照边界分页读取，`--output` 使用临时文件 + 原子重命名。
+- RPC/CLI：`audit.list` / `skein audit list`，支持 `--method`、`--resource-type`、`--resource-id`、`--outcome`、`--actor`、`--request-id`、`--since`、`--until`、分页与结构化 JSON。
+- `audit.export` / `skein audit export` 输出严格 NDJSON；CLI 固定 `until` 快照边界分页读取，`--output` 使用临时文件 + 原子重命名。
 - 所有查询/导出记录在存储层递归脱敏：敏感字段替换为 `"[REDACTED]"`，PEM 私钥与 URI 密码/敏感 `key=value` 片段被清洗；`credential_ref`/`idempotency_key` 保留。
 - 审计保留由设置 `audit.retention_max_rows`（默认 50000）控制，设置变更与 daemon 60 秒维护任务触发清理；尚未实现压缩归档/哈希链。
 
@@ -133,27 +133,27 @@
 
 ### 6.1 已实现（M0–M4）
 
-- **结构化日志**：`vela-daemon --log-format json|text --log <filter>`，基于 `tracing`/`tracing-subscriber`；启动、握手失败、连接认证/断开、事件滞后、操作错误均记录结构化字段。
-- **健康检查**：`system.health`（CLI `vela health --json`、GUI 控制台）返回：
+- **结构化日志**：`skein-daemon --log-format json|text --log <filter>`，基于 `tracing`/`tracing-subscriber`；启动、握手失败、连接认证/断开、事件滞后、操作错误均记录结构化字段。
+- **健康检查**：`system.health`（CLI `skein health --json`、GUI 控制台）返回：
   - 状态（`ok`/`degraded`）、版本、API 版本、协议版本；
   - PID、uptime、存储 `ok` 与 schema 版本；
   - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.traffic.history`/`forward.events`/`metrics`）与可选 `metrics_listen`。
   - 会话快照：`kind`（`ssh`/`local`）、本机会话 `shell`、`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
-- **结构化诊断**：`system.diagnose` / `vela diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
-- **桌面生命周期诊断（M6）**：`vela-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
+- **结构化诊断**：`system.diagnose` / `skein diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
+- **桌面生命周期诊断（M6）**：`skein-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
 - **资源与操作状态**：持久化 `operations` 表、`event_log`、`audit_log`；operation 完整生命周期可查询与订阅。
 - **请求关联**：`RequestId`、`OperationId`、`Event.seq`、`session_id`、`connection_id` 贯穿 RPC、审计、事件与日志。
 - **M3 网络状态与事件**：`NetworkStatus` 暴露虚拟网卡/接口/本地 VIP/网段/路由、服务器地址与角色、节点在线与 VIP、每个对端路径（直连/中继/不可达）、直连地址/候选/NAT 类型、RTT/抖动/丢包/吞吐、中继服务器/会话 ID/配额、MTU/metric、汇总与 `seq`；`network.node.state`/`network.path.changed` 持久化到 `event_log` 并支持 `event.replay`。状态与事件绝不包含中继票据。
 - **M4 转发状态与事件**：`ForwardView` 暴露监听地址/端口、目标节点/VIP/端口、当前 `peer_path`、`ForwardStats`（活动/累计/拒绝连接、字节/数据报、建连延迟、最近数据面错误）与最近状态/错误；`forward.state`/`service.*` 持久化到 `event_log`，`forward.traffic` 为 ephemeral 高半区事件；`forward.status.seq` 与事件日志对齐。日志仅记录 ID/地址/状态/字节数/错误码，不记录转发载荷。
-- **转发流量历史**：daemon 每 250ms 对账并对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s）记录累计 `ForwardStats` 快照到 `forward_traffic_samples`（v10；停止/降级/删除前补写末笔）；`forward.traffic.history` 只读查询（`since/until/limit`，默认 200/最大 5000），CLI `vela forward history` 与 GUI 转发页“流量历史”面板使用；保留由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168）控制，启动/设置变更/60 秒维护清理。样本只含 ID、路径枚举、计数与可选数据面错误文本，不记录载荷内容。
-- **服务器指标与健康（M3/M5）**：`vela-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，包含：
-  - 协调：`vela_coordination_online_nodes`、`registrations_total`、`registration_failures_total`、`auth_failures_total`、`cert_renewals_total`、`relay_allocations_total`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`、`requests_total{method}`、`request_duration_seconds{method}`（直方图）、`rpc_errors_total{method,code}`；
-  - 中继：`vela_relay_active_sessions`、`pending_sessions`、`capacity_sessions`、`sessions_total`、`bytes_forwarded_total`、`session_bytes_total`、`quota_rejections_total`、`rate_limit_rejections_total`、`rejections_total{reason}`、`session_duration_seconds`（直方图）；可选 `vela_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 才输出，默认关闭）；
-  - 实例：`vela_server_build_info{region,role,instance_id,version}`、`uptime_seconds`、`draining`、`ready`、`config_generation`、`config_reloads_total`、`config_reload_failures_total`、`canary_traffic_percent`、`trace_dropped_spans_total`。
-  - 弱状态：`vela_server_shared_state_up`、`vela_server_shared_state_degraded`、`vela_server_shared_state_errors_total`；`/status` 新增 `shared_state: {backend, up, degraded, errors_total}`。外部后端凭据只从 `shared_state.password_file` 读取，不进入日志、状态或指标；键内容（含短期中继票据）不导出到指标标签。
+- **转发流量历史**：daemon 每 250ms 对账并对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s）记录累计 `ForwardStats` 快照到 `forward_traffic_samples`（v10；停止/降级/删除前补写末笔）；`forward.traffic.history` 只读查询（`since/until/limit`，默认 200/最大 5000），CLI `skein forward history` 与 GUI 转发页“流量历史”面板使用；保留由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168）控制，启动/设置变更/60 秒维护清理。样本只含 ID、路径枚举、计数与可选数据面错误文本，不记录载荷内容。
+- **服务器指标与健康（M3/M5）**：`skein-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，包含：
+  - 协调：`skein_coordination_online_nodes`、`registrations_total`、`registration_failures_total`、`auth_failures_total`、`cert_renewals_total`、`relay_allocations_total`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`、`requests_total{method}`、`request_duration_seconds{method}`（直方图）、`rpc_errors_total{method,code}`；
+  - 中继：`skein_relay_active_sessions`、`pending_sessions`、`capacity_sessions`、`sessions_total`、`bytes_forwarded_total`、`session_bytes_total`、`quota_rejections_total`、`rate_limit_rejections_total`、`rejections_total{reason}`、`session_duration_seconds`（直方图）；可选 `skein_relay_node_usage_bytes{node_id}`（`observability.metrics_per_node_labels=true` 才输出，默认关闭）；
+  - 实例：`skein_server_build_info{region,role,instance_id,version}`、`uptime_seconds`、`draining`、`ready`、`config_generation`、`config_reloads_total`、`config_reload_failures_total`、`canary_traffic_percent`、`trace_dropped_spans_total`。
+  - 弱状态：`skein_server_shared_state_up`、`skein_server_shared_state_degraded`、`skein_server_shared_state_errors_total`；`/status` 新增 `shared_state: {backend, up, degraded, errors_total}`。外部后端凭据只从 `shared_state.password_file` 读取，不进入日志、状态或指标；键内容（含短期中继票据）不导出到指标标签。
   - `health_listen`（默认 `127.0.0.1:8080`）提供 `/livez`、`/readyz`（排水或未就绪返回 503）与 `/status`（JSON 实例状态）；`metrics_listen` 也提供 `/status`。
   - 协调/中继结构化日志记录 `instance_id`、region、错误码、节点/会话 ID、字节数与耗时，不记录载荷、令牌或私钥。
-- **daemon 本地 Prometheus `/metrics`（只读）**：`vela-daemon --metrics-listen`（默认 `127.0.0.1:9187`，`off`/`none` 禁用，或 `VELA_DAEMON_METRICS_LISTEN`）在**仅回环地址**启动只读 HTTP 监听（非回环配置以 `validation_failed` 拒绝；端口被占用时记录 warning 并禁用监听，不影响 daemon 核心；仅响应 `GET /metrics`，其它路径 404、其它方法 405，不提供业务 Web API）。实际监听地址写入 `system.health.metrics_listen`。指标包括：`vela_daemon_build_info{version}`、`vela_daemon_uptime_seconds`、`vela_daemon_schema_version`、`vela_daemon_ipc_connections_active`、`vela_daemon_event_seq`、`vela_daemon_event_subscribers`、`vela_daemon_operations_running`、`vela_daemon_forward_*`（连接/拒绝/字节/数据报聚合与历史样本数）、`vela_daemon_rpc_requests_total`/`vela_daemon_rpc_errors_total`/`vela_daemon_idempotent_replays_total`，以及按方法的 `vela_daemon_rpc_method_requests_total{method}`、`vela_daemon_rpc_request_duration_seconds{method}`（直方图）、`vela_daemon_rpc_method_errors_total{method,code}`。方法标签只使用 `methods::ALL` 白名单，未知方法归一为 `unknown`（防止高基数）；不包含密钥、路径、参数或载荷。
+- **daemon 本地 Prometheus `/metrics`（只读）**：`skein-daemon --metrics-listen`（默认 `127.0.0.1:9187`，`off`/`none` 禁用，或 `SKEIN_DAEMON_METRICS_LISTEN`）在**仅回环地址**启动只读 HTTP 监听（非回环配置以 `validation_failed` 拒绝；端口被占用时记录 warning 并禁用监听，不影响 daemon 核心；仅响应 `GET /metrics`，其它路径 404、其它方法 405，不提供业务 Web API）。实际监听地址写入 `system.health.metrics_listen`。指标包括：`skein_daemon_build_info{version}`、`skein_daemon_uptime_seconds`、`skein_daemon_schema_version`、`skein_daemon_ipc_connections_active`、`skein_daemon_event_seq`、`skein_daemon_event_subscribers`、`skein_daemon_operations_running`、`skein_daemon_forward_*`（连接/拒绝/字节/数据报聚合与历史样本数）、`skein_daemon_rpc_requests_total`/`skein_daemon_rpc_errors_total`/`skein_daemon_idempotent_replays_total`，以及按方法的 `skein_daemon_rpc_method_requests_total{method}`、`skein_daemon_rpc_request_duration_seconds{method}`（直方图）、`skein_daemon_rpc_method_errors_total{method,code}`。方法标签只使用 `methods::ALL` 白名单，未知方法归一为 `unknown`（防止高基数）；不包含密钥、路径、参数或载荷。
 - **指标埋点位置**：IPC 连接数、事件 seq、运行中操作数同时通过 `system.health` 与 daemon `/metrics` 暴露；daemon RPC 计数/延迟/错误在 `Dispatcher::dispatch` 统一记录。
 
 ### 6.2 规划（M6 后续）
@@ -165,17 +165,17 @@
 | 文件传输 | `operation.progress` + `sftp.progress` 暴露字节数/百分比/方向/操作 ID；`SftpTransferResult` 暴露 SHA-256、续传量、校验模式与耗时；Prometheus 指标在后续接入 |
 | 网络/中继/转发 | M3 单实例指标 + M4 `ForwardView`/`forward.traffic`/`forward.traffic.history` + M5 服务器 RPC 延迟/错误码/信令/中继/会话/配额/拒绝原因/灰度/配置重载指标与 OTLP 导出均已实现；daemon 本地只读 `/metrics` 已接入（RPC 延迟/错误/转发聚合/历史样本数）；后续补充每租户精细带宽/流量与服务级聚合 |
 | 追踪 | M5 已实现服务器侧 OTLP/HTTP JSON span（协调方法、`relay.register`、`relay.session`、`config.reload`，默认关闭、敏感属性脱敏）；本地 IPC → 服务 → 事务 → 事件的 daemon 本地 span 与跨节点载荷级追踪不采集（隐私优先） |
-| 诊断 | `vela diagnose --json` 已实现脱敏摘要；后续支持导出压缩诊断包给维护者 |
+| 诊断 | `skein diagnose --json` 已实现脱敏摘要；后续支持导出压缩诊断包给维护者 |
 
 ### 6.3 日志与指标安全
 
 - 指标标签禁止包含高基数/敏感值（主机名、凭据引用、路径、令牌）；使用内部 ID 或哈希。
 - 按节点中继用量标签默认关闭（`metrics_per_node_labels=false`），仅在运维明确接受基数成本时开启；region/role/relay_id 为受控小基数标签。
 - 追踪属性不包含命令内容、终端输出、文件路径（如用户要求）或秘密。
-- OTLP 导出默认关闭；启用后仅向用户显式配置的 collector 发送结构化 span（`POST <endpoint>/v1/traces`），不发送载荷/令牌/票据/私钥；属性值含 PEM、`vela_enroll_`、`password=`、`token=` 时替换为 `[redacted]`。
+- OTLP 导出默认关闭；启用后仅向用户显式配置的 collector 发送结构化 span（`POST <endpoint>/v1/traces`），不发送载荷/令牌/票据/私钥；属性值含 PEM、`skein_enroll_`、`password=`、`token=` 时替换为 `[redacted]`。
 - 服务器指标/健康端口默认绑定 `127.0.0.1` 或内网管理地址，由部署者显式配置暴露范围。
 - 外部共享状态后端（Redis/etcd）不得在 `shared_state.url` 中内嵌凭据；密码文件与 CA 文件路径由配置显式指定，启动时读取，不记录密码哈希或内容；`rediss://`/`https://` 必须配置 `ca_file`。多套集群共用同一存储时必须使用独立 `shared_state.key_prefix`，避免读取/覆盖其他集群的在线状态、月度配额与待配对中继票据。
-- 中继转发路径不记录载荷内容；`vela-server` 的 `test-support` 观察钩子只用于测试断言密文，不进入发布构建。协调/中继日志不记录注册令牌、中继票据、节点私钥或端到端明文。
+- 中继转发路径不记录载荷内容；`skein-server` 的 `test-support` 观察钩子只用于测试断言密文，不进入发布构建。协调/中继日志不记录注册令牌、中继票据、节点私钥或端到端明文。
 
 ## 7. 安全发布检查清单
 

@@ -2,12 +2,12 @@
 
 ## 1. 版本与产物
 
-- 版本唯一来源：`Cargo.toml` 的 `[workspace.package].version`；`crates/vela-gui/tauri.conf.json` 的 `version` 与其保持一致；
+- 版本唯一来源：`Cargo.toml` 的 `[workspace.package].version`；`crates/skein-gui/tauri.conf.json` 的 `version` 与其保持一致；
 - 发布说明：`docs/releases/v<version>.md`，打包时复制为 `RELEASE_NOTES.md`；
 - 产物命名：
-  - Linux：`vela_<version>_<deb-arch>.deb`、`vela-<version>-linux-<arch>.tar.gz`；
-  - Windows：NSIS `.exe`、MSI `.msi`、`vela-<version>-windows-x64.zip`；
-  - macOS：`vela-<version>-macos-<arch>.dmg`、`vela-<version>-macos-<arch>.pkg`；
+  - Linux：`skein_<version>_<deb-arch>.deb`、`skein-<version>-linux-<arch>.tar.gz`；
+  - Windows：NSIS `.exe`、MSI `.msi`、`skein-<version>-windows-x64.zip`；
+  - macOS：`skein-<version>-macos-<arch>.dmg`、`skein-<version>-macos-<arch>.pkg`；
 - 每个发布目录生成 `SHA256SUMS`、`update-manifest.json`（可选 `.sig`）、`sbom.cdx.json`、`THIRD_PARTY_LICENSES.md`、`README.md`、`RELEASE_NOTES.md`。
 
 ## 2. 变更前供应链检查
@@ -24,14 +24,14 @@ python3 scripts/generate-supply-chain.py --check  # CI/发布门禁
 ## 3. 本机 Linux 构建与打包
 
 ```bash
-npm ci --prefix crates/vela-gui/frontend
+npm ci --prefix crates/skein-gui/frontend
 ./scripts/package-linux.sh
 ```
 
 脚本执行：
 
 1. 构建前端；
-2. `cargo build --release --locked -p vela-gui -p vela-daemon -p vela-cli -p vela-agent -p vela-server`；
+2. `cargo build --release --locked -p skein-gui -p skein-daemon -p skein-cli -p skein-agent -p skein-server`；
 3. 组装 Debian 根目录：`/usr/bin` 五个二进制、desktop 文件、图标、systemd user unit、安装/备份/验证工具、README/SBOM/许可证/docs；
 4. `dpkg-deb --root-owner-group --build` 产出 `.deb`；
 5. 组装便携 `tar.gz`；
@@ -40,12 +40,12 @@ npm ci --prefix crates/vela-gui/frontend
 手动安装验证：
 
 ```bash
-dpkg-deb --info dist/linux/vela_0.1.0_amd64.deb
-dpkg-deb --contents dist/linux/vela_0.1.0_amd64.deb | head
-sudo dpkg -i dist/linux/vela_0.1.0_amd64.deb
-vela-daemon --version
+dpkg-deb --info dist/linux/skein_0.1.0_amd64.deb
+dpkg-deb --contents dist/linux/skein_0.1.0_amd64.deb | head
+sudo dpkg -i dist/linux/skein_0.1.0_amd64.deb
+skein-daemon --version
 # GUI 不提供 --help；用 xvfb-run 启动并确认 IPC/托盘初始化
-xvfb-run -a timeout 8s vela-gui || true
+xvfb-run -a timeout 8s skein-gui || true
 ```
 
 本机实际安装/启动结果记录在 `docs/operations/m6-acceptance.md`。
@@ -65,15 +65,15 @@ xvfb-run -a timeout 8s vela-gui || true
 # 自备 Wintun / 离线
 .\scripts\package-windows.ps1 -WintunDll C:\deps\wintun.dll
 
-# 签名（环境变量 VELA_WINDOWS_CERT_THUMBPRINT）
-$env:VELA_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
+# 签名（环境变量 SKEIN_WINDOWS_CERT_THUMBPRINT）
+$env:SKEIN_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 .\scripts\package-windows.ps1
 ```
 
 脚本流程：
 
 1. 构建前端与 release 二进制；
-2. 将 `vela-daemon.exe`、`vela.exe` 以 Tauri sidecar 形式暂存（目标 triple 后缀），GUI 可在同目录发现 daemon/CLI；
+2. 将 `skein-daemon.exe`、`skein.exe` 以 Tauri sidecar 形式暂存（目标 triple 后缀），GUI 可在同目录发现 daemon/CLI；
 3. 通过 `fetch-wintun.ps1` 固定校验 Wintun ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256；以 Tauri resource 映射放到安装目录资源根（可执行文件同目录），`LoadLibraryW("wintun.dll")` 可命中；
 4. `cargo/tauri build --config <override> --bundles nsis,msi`：
    - NSIS：`currentUser`、中英语言选择、WebView2 `downloadBootstrapper`（静默）、`deploy/windows/nsis-hooks.nsh`；
@@ -96,18 +96,18 @@ npm install -g @tauri-apps/cli@^2
 # 签名/公证（可选但生产必须）
 APPLE_SIGNING_IDENTITY="Developer ID Application: ..." \
 APPLE_INSTALLER_IDENTITY="Developer ID Installer: ..." \
-APPLE_NOTARY_PROFILE="vela-notary" \
+APPLE_NOTARY_PROFILE="skein-notary" \
 ./scripts/package-macos.sh
 ```
 
 脚本流程：
 
 1. 构建前端与 release 二进制；
-2. 暂存 `vela-daemon`、`vela` sidecar；
+2. 暂存 `skein-daemon`、`skein` sidecar；
 3. `tauri build --bundles app` 生成签名前 `.app`（内含 sidecar）；
 4. 可用时 `scripts/sign-macos.sh` 执行 `codesign --options runtime --timestamp`；
 5. `hdiutil` 生成 DMG（签名后的 app + Applications 链接）；
-6. `pkgbuild` 生成 PKG：`/Applications/Vela.app`、`/usr/local/bin/{vela,vela-daemon,vela-agent,vela-server}`、`/Library/LaunchAgents/dev.vela.daemon.plist`、文档；
+6. `pkgbuild` 生成 PKG：`/Applications/Skein.app`、`/usr/local/bin/{skein,skein-daemon,skein-agent,skein-server}`、`/Library/LaunchAgents/dev.skein.daemon.plist`、文档；
 7. 可用时签名/公证 DMG 与 PKG；
 8. 生成 `dist/macos/SHA256SUMS`。
 
@@ -120,7 +120,7 @@ APPLE_NOTARY_PROFILE="vela-notary" \
 ```bash
 ./scripts/release.sh                 # 测试 + 当前平台打包 + 校验和 + 更新清单
 ./scripts/release.sh --skip-tests    # 已跑过测试时
-VELA_UPDATE_SIGNING_KEY=/secure/key.pem ./scripts/release.sh --skip-tests
+SKEIN_UPDATE_SIGNING_KEY=/secure/key.pem ./scripts/release.sh --skip-tests
 ```
 
 GitHub Actions：
@@ -134,9 +134,11 @@ GitHub Actions：
 WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD
 MACOS_CERT_P12_BASE64 / MACOS_CERT_PASSWORD
 MACOS_SIGNING_IDENTITY / MACOS_INSTALLER_IDENTITY / APPLE_NOTARY_PROFILE
-VELA_UPDATE_SIGNING_KEY_PEM
-VELA_GPG_PRIVATE_KEY / VELA_GPG_KEY_ID
+SKEIN_UPDATE_SIGNING_KEY_PEM
+SKEIN_GPG_PRIVATE_KEY / SKEIN_GPG_KEY_ID
 ```
+
+> 更名说明：GitHub Actions 与发布脚本中的签名相关变量统一改为 `SKEIN_*`；发布前需在仓库 Secrets 配置新名称，旧 `VELA_*` secret 不再被流水线读取。
 
 ## 7. 发布前验收
 
@@ -147,7 +149,7 @@ VELA_GPG_PRIVATE_KEY / VELA_GPG_KEY_ID
 5. `python3 scripts/generate-supply-chain.py --check`
 6. 所有 `scripts/*.sh` 的 `bash -n`、`scripts/*.py` 的 `py_compile`、PowerShell 解析
 7. `scripts/install-daemon.sh --unit-dir` 幂等与 `systemd-analyze verify`
-8. Linux deb/tar 构建、安装、启动、`vela health`、GUI Xvfb 冒烟
+8. Linux deb/tar 构建、安装、启动、`skein health`、GUI Xvfb 冒烟
 9. `verify-update.py` 正/负向测试（签名通过、篡改资产拒绝）
 10. 签名密钥/证书未混入产物；更新清单与 `SHA256SUMS` 校验通过
 

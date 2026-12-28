@@ -2,8 +2,8 @@
 
 记录时间：2026-12-21  
 环境：Linux x86_64（容器内），8 逻辑 CPU，本机回环网络，debug 构建  
-工具：`crates/vela-agent/examples/m5_drill.rs`（`deploy/scripts/fault-drill.sh` 与 `load-test.sh` 的底层实现）  
-Vela 版本：`0.1.0`
+工具：`crates/skein-agent/examples/m5_drill.rs`（`deploy/scripts/fault-drill.sh` 与 `load-test.sh` 的底层实现）  
+Skein 版本：`0.1.0`
 
 > 说明：以下为小规模、本机回环、debug 构建的可重复性验证结果，用于证明故障演练与配额/吞吐计数链路真实工作；**不能作为生产容量承诺**。生产基准请在目标硬件上用 release 构建与真实网络重新运行脚本并记录。
 
@@ -12,7 +12,7 @@ Vela 版本：`0.1.0`
 首次快速验证使用 debug 构建并直接运行演练工具：
 
 ```bash
-cargo build -p vela-agent --example m5_drill
+cargo build -p skein-agent --example m5_drill
 target/debug/examples/m5_drill --scenario rolling  --timeout-s 15
 target/debug/examples/m5_drill --scenario failover --timeout-s 15
 target/debug/examples/m5_drill --scenario load  --node-pairs 2 --packets 16 --packet-bytes 4096 --timeout-s 15
@@ -116,11 +116,11 @@ PROFILE=debug deploy/scripts/load-test.sh
 
 本阶段新增并通过的自动化测试：
 
-- `vela-server` 单元测试：配置校验、区域中继调度（同区域优先/负载/容量拒绝）、SQLite 弱状态共享（presence/pending relay）、Prometheus 渲染、OTLP 批处理脱敏与本地 collector 导出、变更分类；
-- `vela-server` 集成测试 `tests/m5_operations.rs`：热加载限流/黑白名单与 `network.mtu` 等需重启项、无效配置回滚、服务端证书与票据密钥轮换、监听地址热重绑并保持已有连接、排水/恢复/灰度管理、运行实例上的 CLI `status --live`/`reload`/`drain`/`rollout`/`instances`/`relays`/`cert rotate`；
-- `vela-agent` 集成测试 `tests/m5_failover.rs`：两协调实例的排水迁移与硬故障切换、灰度实例把新节点重定向到稳定实例、配置远端 relay 目录并按区域实际经远端中继建立数据面；
+- `skein-server` 单元测试：配置校验、区域中继调度（同区域优先/负载/容量拒绝）、SQLite 弱状态共享（presence/pending relay）、Prometheus 渲染、OTLP 批处理脱敏与本地 collector 导出、变更分类；
+- `skein-server` 集成测试 `tests/m5_operations.rs`：热加载限流/黑白名单与 `network.mtu` 等需重启项、无效配置回滚、服务端证书与票据密钥轮换、监听地址热重绑并保持已有连接、排水/恢复/灰度管理、运行实例上的 CLI `status --live`/`reload`/`drain`/`rollout`/`instances`/`relays`/`cert rotate`；
+- `skein-agent` 集成测试 `tests/m5_failover.rs`：两协调实例的排水迁移与硬故障切换、灰度实例把新节点重定向到稳定实例、配置远端 relay 目录并按区域实际经远端中继建立数据面；
 - 既有 M2/M3/M4 测试（SSH/PTY/SFTP、配额/限流、TUN、转发、CLI/GUI 后端）全部保留；
-- 前端测试：`npm test` 与 `npm run build`（见 `crates/vela-gui/frontend`，在 `platform-compatibility.md` 记录）。
+- 前端测试：`npm test` 与 `npm run build`（见 `crates/skein-gui/frontend`，在 `platform-compatibility.md` 记录）。
 
 ## 5. 未验证项与后续基准建议
 
@@ -145,6 +145,6 @@ PROFILE=debug deploy/scripts/load-test.sh
    NODE_PAIRS=8 PACKETS=2000 PACKET_BYTES=8192 deploy/scripts/load-test.sh
    ```
 
-   并同时用 Prometheus 记录 `vela_relay_bytes_forwarded_total`、`vela_relay_active_sessions`、`vela_coordination_request_duration_seconds` 与 CPU/带宽上限。
+   并同时用 Prometheus 记录 `skein_relay_bytes_forwarded_total`、`skein_relay_active_sessions`、`skein_coordination_request_duration_seconds` 与 CPU/带宽上限。
 4. **跨区域共享状态**：SQLite 共享仅验证了同机多实例（单文件、多连接）。跨主机/多区域需引入外部 `WeakState` 适配器后再做故障与延迟测试。
 5. **真实桌面（Windows/macOS）**：以上为 Linux M6 压测记录；Windows 10 原生已完成构建/测试、NSIS/GUI、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 验收，并于 2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows 真实 Wintun 跨机转发仍未实机；macOS 未原生运行；本轮未在 Windows/macOS 重新做 release 大流量基准。

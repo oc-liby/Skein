@@ -2,14 +2,14 @@
 
 ## 1. 产品定位与运行形态
 
-Vela 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不是 Web 服务器产品：
+Skein 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不是 Web 服务器产品：
 
 - 桌面端常驻系统托盘，拥有原生窗口；关闭窗口默认隐藏到托盘，退出由托盘菜单显式触发。
-- 核心能力由常驻 `vela-daemon` 提供，独占本地 SQLite、凭据保险库、SSH 引擎、终端/文件传输、虚拟局域网与转发数据面。
-- 本地 CLI（`vela`）与 GUI 都只是 daemon 的客户端，通过**本地 IPC**访问同一套 RPC 与事件流。
+- 核心能力由常驻 `skein-daemon` 提供，独占本地 SQLite、凭据保险库、SSH 引擎、终端/文件传输、虚拟局域网与转发数据面。
+- 本地 CLI（`skein`）与 GUI 都只是 daemon 的客户端，通过**本地 IPC**访问同一套 RPC 与事件流。
 - 外部 AI 工具和主流模型通过本地 CLI 使用产品；AI 不需要 GUI，不模拟点击，也不读取/修改 SQLite 文件。
-- 目标机运行正规的 `vela-agent`（虚拟局域网节点程序），主动出站连接用户自行部署的协调/中继服务器。
-- 协调/中继服务器是独立程序（`vela-server`），客户端不内置任何官方服务器地址；用户手动填写协调地址与可选中继地址。
+- 目标机运行正规的 `skein-agent`（虚拟局域网节点程序），主动出站连接用户自行部署的协调/中继服务器。
+- 协调/中继服务器是独立程序（`skein-server`），客户端不内置任何官方服务器地址；用户手动填写协调地址与可选中继地址。
 
 不会出现两个并行控制面（例如 GUI 自己写库、CLI 另开一个 daemon）。所有资源状态变化都在 daemon 内发生，再通过事件总线实时广播给 GUI/CLI 订阅者。
 
@@ -19,22 +19,22 @@ Vela 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不是
 ┌──────────────────────────── 本机（同一用户会话） ────────────────────────────┐
 │                                                                             │
 │   ┌──────────────┐      本地 IPC（认证 + 版本协商）      ┌───────────────┐   │
-│   │  vela-gui    │◄─────────────────────────────────────►│               │   │
-│   │ Tauri + 托盘 │                                       │ vela-daemon   │   │
+│   │  skein-gui    │◄─────────────────────────────────────►│               │   │
+│   │ Tauri + 托盘 │                                       │ skein-daemon   │   │
 │   └──────────────┘                                       │               │   │
 │                                                          │ ┌───────────┐ │   │
 │   ┌──────────────┐      本地 IPC（JSON/NDJSON）          │ │ SQLite    │ │   │
-│   │  vela CLI    │◄─────────────────────────────────────►│ │ 单实例锁  │ │   │
+│   │  skein CLI    │◄─────────────────────────────────────►│ │ 单实例锁  │ │   │
 │   │（人类 / AI） │                                       │ │ 事件总线  │ │   │
 │   └──────────────┘                                       │ │ 操作管理  │ │   │
 │                                                          │ │ SSH 引擎  │ │   │
-│   其他 AI 工具 ──► 调用 vela CLI ──► 本地 IPC             │ │ 凭据保险库│ │   │
+│   其他 AI 工具 ──► 调用 skein CLI ──► 本地 IPC             │ │ 凭据保险库│ │   │
 │                                                          │ └───────────┘ │   │
 │                                                          └───────┬───────┘   │
 └──────────────────────────────────────────────────────────────────┼───────────┘
                                                                    │ 出站连接
                               ┌────────────────────────────────────┼─────────────┐
-                              │ 用户自行部署的 Vela Server（M5 支持多实例/多区域）▼ │
+                              │ 用户自行部署的 Skein Server（M5 支持多实例/多区域）▼ │
                               │  ┌─────────────────────┐   ┌──────────────────┐  │
                               │  │ Coordination (信令) │   │ Relay (透明转发) │  │
                               │  │ 注册/鉴权/地址交换  │   │ 主动出站连接模型 │  │
@@ -43,7 +43,7 @@ Vela 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不是
                               └───────────────────────────────▲─────────────────┘
                                                               │ 主动出站
                                                     ┌─────────┴─────────┐
-                                                    │   vela-agent      │
+                                                    │   skein-agent      │
                                                     │ 目标机虚拟局域网节点│
                                                     └───────────────────┘
 ```
@@ -61,48 +61,48 @@ Vela 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不是
 ## 3. Workspace 与依赖规则
 
 ```text
-vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、网络契约）
+skein-types        （无运行时依赖：ID、错误、事件、RPC、操作、网络契约）
    ▲
-   ├── vela-core       （领域校验、应用服务、仓储/凭据端口）
+   ├── skein-core       （领域校验、应用服务、仓储/凭据端口）
    │      ▲
-   │      └── vela-store   （SQLite 迁移与事务性仓储实现）
+   │      └── skein-store   （SQLite 迁移与事务性仓储实现）
    │              ▲
-   ├── vela-ipc    │       （帧、握手、传输、客户端；只依赖 vela-types）
+   ├── skein-ipc    │       （帧、握手、传输、客户端；只依赖 skein-types）
    │      ▲       │
-   │      ├───────┴── vela-daemon  （装配 core + store + ipc，拥有 daemon 状态）
+   │      ├───────┴── skein-daemon  （装配 core + store + ipc，拥有 daemon 状态）
    │      │                 ▲
-   │      ├── vela-cli      │
-   │      ├── vela-gui      │
-   │      └── vela-network  （Ed25519/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP、限流、TUN/Wintun/utun）
+   │      ├── skein-cli      │
+   │      ├── skein-gui      │
+   │      └── skein-network  （Ed25519/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP、限流、TUN/Wintun/utun）
    │             ▲
-   │             ├── vela-agent / vela-server（不依赖 store/daemon）
-   │             ├── vela-daemon（内嵌节点运行时与 SSH 虚拟 IP 解析）
-   │             └── vela-cli（共享网络地址/参数校验）
+   │             ├── skein-agent / skein-server（不依赖 store/daemon）
+   │             ├── skein-daemon（内嵌节点运行时与 SSH 虚拟 IP 解析）
+   │             └── skein-cli（共享网络地址/参数校验）
 ```
 
 依赖规则：
 
-1. `vela-types` 不依赖任何运行时、数据库或传输库；所有跨进程/跨 crate 的共享数据结构放这里。
-2. `vela-core` 只依赖 `vela-types` 与纯工具库，通过端口 trait（`HostRepository`、`OperationRepository`、`CredentialVault` 等）与存储/集成解耦。
-3. `vela-store` 实现仓储端口；所有资源写操作在 SQLite 事务中同时完成业务写入、审计、事件 outbox 与幂等记录。
-4. `vela-ipc` 不理解 SSH、主机业务或数据库，只处理本地传输、帧、握手、认证与 RPC 响应/事件通道。
-5. `vela-daemon` 是唯一同时依赖 `core + store + ipc` 的进程，负责装配与生命周期管理。
-6. `vela-cli`、`vela-gui` 只依赖 `vela-types + vela-ipc`（GUI 额外依赖 Tauri 以及桌面自更新所需的 Ed25519/SHA-256/HTTPS 原语），不依赖 `vela-store`（CLI 的 dev-dependency 仅用于集成测试启动 daemon）。
-7. `vela-network` 承载跨 Agent/Server/daemon 共享的网络协议、密码学、传输与虚拟网卡抽象，只依赖 `vela-types` 与网络/加密库，不依赖 store/daemon。
-8. `vela-agent` 与 `vela-server` 不依赖桌面 daemon 或 SQLite，保证目标机二进制轻量、可交叉编译；`vela-network` 统一协议与 TUN 实现，避免两套打洞/中继/网卡。
+1. `skein-types` 不依赖任何运行时、数据库或传输库；所有跨进程/跨 crate 的共享数据结构放这里。
+2. `skein-core` 只依赖 `skein-types` 与纯工具库，通过端口 trait（`HostRepository`、`OperationRepository`、`CredentialVault` 等）与存储/集成解耦。
+3. `skein-store` 实现仓储端口；所有资源写操作在 SQLite 事务中同时完成业务写入、审计、事件 outbox 与幂等记录。
+4. `skein-ipc` 不理解 SSH、主机业务或数据库，只处理本地传输、帧、握手、认证与 RPC 响应/事件通道。
+5. `skein-daemon` 是唯一同时依赖 `core + store + ipc` 的进程，负责装配与生命周期管理。
+6. `skein-cli`、`skein-gui` 只依赖 `skein-types + skein-ipc`（GUI 额外依赖 Tauri 以及桌面自更新所需的 Ed25519/SHA-256/HTTPS 原语），不依赖 `skein-store`（CLI 的 dev-dependency 仅用于集成测试启动 daemon）。
+7. `skein-network` 承载跨 Agent/Server/daemon 共享的网络协议、密码学、传输与虚拟网卡抽象，只依赖 `skein-types` 与网络/加密库，不依赖 store/daemon。
+8. `skein-agent` 与 `skein-server` 不依赖桌面 daemon 或 SQLite，保证目标机二进制轻量、可交叉编译；`skein-network` 统一协议与 TUN 实现，避免两套打洞/中继/网卡。
 
 ## 4. 核心模块职责
 
-### 4.1 `vela-types`
+### 4.1 `skein-types`
 
 - 资源 ID：带前缀的 UUIDv7（`host_`、`grp_`、`op_`、`req_`、`evt_`、`ses_`、`sub_`、`aud_`、`cred_`、`net_`、`node_`、`vip_`、`fwd_`、`svc_`），JSON 反序列化严格校验前缀与十六进制长度。
-- 统一错误码 `ErrorCode` 与结构化 `VelaError { code, message, retryable, details, request_id }`；CLI 退出码映射固定。
+- 统一错误码 `ErrorCode` 与结构化 `SkeinError { code, message, retryable, details, request_id }`；CLI 退出码映射固定。
 - RPC 信封：`Request { id, method, params, dry_run, idempotency_key }`、`Response { id, ok, result, error, operation_id, meta }`。
 - 资源模型：`Host`、`HostDraft`、`HostCreate`、`HostPatch`（区分字段缺省与显式 `null`，含代理/跳板字段）、`Group*`、`Operation*`、`EventEnvelope`/`EventReplayParams`/`EventReplayResult`、`Batch*`、`Health`、`VersionInfo`、`Credential*`、`Session*`、`ExecStartParams`/`ExecResult`、`SftpListParams`/`SftpListPreview`/`SftpListResult`/`SftpEntry`、`SftpPutParams`/`SftpGetParams`/`SftpTransferResult`/`SftpProgress`、`SettingItem`/`SettingsList`、`AuditQuery`/`AuditRecord`/`AuditList`、`HostExportDocument`/`HostImportParams`/`HostImportResult`、`Diagnosis`、`HostKeyPolicy`、`SshAlgorithmPreferences`、`LoopbackServiceProxy`、`ServiceTargetBinding`、`LoopbackProxyStatus`/`LoopbackProxyEvent`。
 - 错误码覆盖 `permission_denied`（代理/SFTP/转发权限拒绝）与 `integrity_mismatch`（传输大小/SHA-256 校验不一致）。
 - 网络与转发契约：`ServerEndpoints`、`AgentConfig`、`ServerRole`、`DirectMode`、`VirtualInterfaceState`、`PeerPathState`、`PathMetrics`、`RelayInfo`、`PathChangeEvent`、`NetworkStatus`（含 `direct_mode` 与 `seq`）、`TargetPolicy`、`ServiceSpec`/`ServiceCreate`/`ServicePatch`/`ServiceUpdate`、`ForwardSpec`/`ForwardCreate`/`ForwardPatch`/`ForwardUpdate`/`ForwardView`/`ForwardStats`/`ForwardStatusSnapshot`、`ForwardStateEvent`、`ForwardTrafficEvent` 等。
 
-### 4.2 `vela-core`
+### 4.2 `skein-core`
 
 - `HostService` / `GroupService`：校验、规范化、dry-run 预览、幂等预查、乐观锁校验与事件发布编排。
 - 规范化规则：名称/主机名/用户名校验、主机名拒绝 URL/空白/控制字符、标签去重（大小写不敏感）、编码白名单、超时/keepalive/重连范围、主机密钥策略/pin 格式与 SSH 算法白名单。
@@ -114,11 +114,11 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - `forward`：TCP/UDP 本机转发引擎（`check_local_port_available`、`start_forward`、`RunningForward`）；TCP 按连接允许上限、空闲超时、建连超时并双向流式转发，UDP 为每个本机客户端维护独立出站套接字映射与空闲回收；计数器输出 `ForwardStats`，`RunningForward::stop` 优雅停止并释放监听端口。引擎不感知 TUN/路由，仅拨号目标虚拟 IP。
 - `ssh`：`russh` 连接引擎、known_hosts/pin 校验、密码/私钥/Agent 认证、算法偏好、连接超时与 keepalive；提供独立 exec channel 执行器（取消/超时/输出上限）。
 - `proxy`：解析并校验 SOCKS5/HTTP CONNECT URL（拒绝 URL 内明文密码），实现无认证/用户名密码 SOCKS5 与 Basic HTTP CONNECT 隧道，映射稳定错误码与 `stage` 细节。
-- `sftp`：基于 `russh-sftp` 的目录读取（`sftp_list`：realpath 规范化、`.`/`..` 过滤、目录优先稳定排序、权限文本/mtime、上限/截断）、流式上传/下载、staging/`.vela-part` 安装、SHA-256 完整性校验、限速、取消检查、上传/下载前缀校验续传与大小上限。
+- `sftp`：基于 `russh-sftp` 的目录读取（`sftp_list`：realpath 规范化、`.`/`..` 过滤、目录优先稳定排序、权限文本/mtime、上限/截断）、流式上传/下载、staging/`.skein-part` 安装、SHA-256 完整性校验、限速、取消检查、上传/下载前缀校验续传与大小上限。
 - `settings` / `redaction`：设置 schema、默认值、范围与敏感引用校验；统一递归脱敏与文本脱敏（审计/诊断/日志复用）。
 - 主机服务：校验 `proxy_url`/`proxy_credential_ref` 类型、跳板存在性/自引用/环，并阻止删除仍被 `jump_host_ids` 引用的主机。
 
-### 4.3 `vela-store`
+### 4.3 `skein-store`
 
 - 基于 `rusqlite`（bundled SQLite）+ WAL；单连接由 `Mutex` 串行化，适合桌面单用户高可靠性场景。
 - 校验和迁移：`schema_migrations` 记录版本、名称、SHA-256；迁移内容被篡改时拒绝启动。
@@ -130,15 +130,15 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - 转发持久化：迁移 `0005_forward.sql` 新增 `services`（目标、策略、revision、网络内唯一名称）与 `forwards`（服务引用、目标快照、监听地址/端口、`enabled`、`status`、并发/空闲限制、`allow_non_loopback`、`last_error_json`、revision、唯一名称与唯一协议/地址/端口索引）；迁移 `0008_service_target_binding.sql` 为两张表增加 `target_binding_json`（`virtual_ip` / `loopback_proxy` 默认值）；状态变化与 `forward.state` 事件在同一事务写入。
 - 崩溃恢复：daemon 启动时把遗留 `queued`/`running` 操作标记为 `interrupted`。
 
-### 4.4 `vela-ipc`
+### 4.4 `skein-ipc`
 
 - 16 字节固定帧头 + JSON payload，最大 16 MiB；帧类型区分握手、请求、响应、事件、心跳与关闭。
 - 握手：服务端挑战 → 客户端证明 → 服务端选择版本并反向证明；5 秒单帧超时。
 - 传输：Unix Domain Socket（0600、同 UID 校验）与 Windows Named Pipe（`first_pipe_instance`、显式仅当前用户 DACL、`PIPE_REJECT_REMOTE_CLIENTS`）；令牌文件在 Unix 校验 `0600`/普通文件，在 Windows 校验仅当前用户 DACL。
 - `IpcClient`：后台写任务 + 读任务 + 按 `correlation_id` 匹配的 pending 表 + `broadcast` 事件通道；支持同一连接多请求/响应乱序、事件与心跳。
-- 路径解析：`--data-dir` > `VELA_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `VELA_IPC_ENDPOINT` > 默认端点。
+- 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动迁移旧 Vela 数据（见 `docs/installation.md`）。
 
-### 4.5 `vela-daemon`
+### 4.5 `skein-daemon`
 
 - 启动顺序：创建私有目录 → 获取 `daemon.lock` 单实例锁 → 读取/创建 IPC 令牌 → 打开数据库并迁移 → 标记中断操作 → 清理陈旧 Socket → 绑定监听 → 启动接受循环。
 - 连接生命周期：同 UID 校验 → 握手 → 每连接写任务、事件泵、请求任务集合（允许管道化/并发请求）→ 断连清理 → 关闭时 1 秒优雅排空后中止；每连接 32 在途请求信号量、10 秒获取超时（超限 `rate_limited`）、150 秒/等待宽限硬超时与出站队列背压。
@@ -146,33 +146,33 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 - `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文；支持单条/全部 DEK 与版本化 KEK 轮换、后台按周期自动轮换，以及 Argon2id + XChaCha20-Poly1305 跨机加密迁移包。
 - `SessionManager`：每会话 actor 管理 SSH 连接/远程 PTY（断线检测与指数退避重连）或本机 PTY（`portable-pty`/ConPTY，含 `ESC[6n]` 自动应答、子进程退出检测与终止）；两者共用有界环形输出缓冲、流式解码、20ms/16KiB 分块事件、resize、关闭与 daemon 关闭清理；仅 SSH 会话写 `sessions` 崩溃恢复检查点。
 - 操作管理：持久化状态机、取消信号 `oneshot`、等待轮询（50 ms）、终态事件、重启中断标记；支持 `host.test_connection`（直连 TCP 或代理/跳板真实 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`；`sftp.list` 为同步只读 RPC（`OperationManager::list_sftp`），复用主机/会话目标解析与总超时，不创建 operation。
-- `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `vela-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed`/`service.proxy.state` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。
+- `NetworkManager`：持有 daemon 内嵌节点运行时（共享 `skein-network`）与单活动网络状态；管理 `network_configs`、`<data_dir>/network/` 节点材料、自动重连（`auto_connect`）、`network.node.state`/`network.path.changed`/`service.proxy.state` 持久化事件转发、经 Admin mTLS 的令牌创建/节点吊销、本机 enroll、`node.install-command` 与 SSH/SFTP 节点部署；实现 `NetworkNodeResolver`，在 SSH connect 时把 `network_node_id` 解析为节点当前虚拟 IP。
 - `ForwardManager`：管理 `services`/`forwards` 生命周期，串行化变更与 250ms 对账循环；对账网络运行态、虚拟网卡/路由、目标节点/VIP/TUN 能力（`loopback_proxy` 另要求 `service-proxy` 能力）、`target_binding` 与 peer 路径，驱动 `active/degraded/failed` 转换、自动重启监听、`forward.state` 持久事件、`forward.traffic` ephemeral 事件与周期流量历史快照（`forward_traffic_samples`，v10）；支持 dry-run、幂等、乐观锁、运行中更新回滚与 daemon 关闭清理。
-- `vela-daemon::metrics`：仅回环只读 Prometheus `/metrics`（默认 `127.0.0.1:9187`，非业务 Web API）；在 `Dispatcher::dispatch` 记录 RPC 方法请求/错误/延迟，结合 IPC 连接、事件、操作与 `ForwardManager` 聚合统计渲染指标，`Health.metrics_listen` 暴露实际地址。
+- `skein-daemon::metrics`：仅回环只读 Prometheus `/metrics`（默认 `127.0.0.1:9187`，非业务 Web API）；在 `Dispatcher::dispatch` 记录 RPC 方法请求/错误/延迟，结合 IPC 连接、事件、操作与 `ForwardManager` 聚合统计渲染指标，`Health.metrics_listen` 暴露实际地址。
 - RPC 分发：统一参数解析、dry-run、幂等预查与审计、批量顺序执行、错误审计；`event.replay`（先清理保留再分页回放）、`settings.*`、`audit.list/export`、`host.export/import`、`system.diagnose`、`network.*`（含 `network.set_direct_mode`）、`service.*`、`forward.*`、`node.*`；`network.token.create` 与 `credential.import` 被批量执行拒绝。
 - 可观测性：`tracing` 日志层与显式关键事件写入 512 条内存环形缓冲，`system.diagnose` 汇总脱敏 daemon/DB/vault/事件/日志摘要；启动/设置变更/事件重放前/60 秒维护任务清理事件与审计保留窗口。
 
-### 4.6 `vela-cli`
+### 4.6 `skein-cli`
 
 - 薄客户端，只做参数解析、请求构造、JSON/人类输出渲染与退出码映射；绝不打开 SQLite。
 - 全局参数：`--json`、`--data-dir`、`--ipc`、`--timeout-ms`、`--dry-run`、`--idempotency-key`。
 - 支持从文件或 stdin 读取 JSON（`--file -`），方便 AI 与脚本调用。
-- `vela events --json` 在 stdout 输出纯 NDJSON，stderr 输出订阅确认，便于程序等待就绪。
-- M2 命令族：`vela credential`、`vela session`、`vela exec`、`vela sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`vela host export/import`、`vela settings get/set/list`、`vela audit list/export`、`vela diagnose`、`vela events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
-- M3 命令族：`vela network status|connect|disconnect|token create`、`vela node list|enroll|deploy|install-command|revoke`、`vela vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`。
-- M4 命令族：`vela network direct-mode auto|relay-only`、`vela service list|get|create|update|delete`、`vela forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
+- `skein events --json` 在 stdout 输出纯 NDJSON，stderr 输出订阅确认，便于程序等待就绪。
+- M2 命令族：`skein credential`、`skein session`、`skein exec`、`skein sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`skein host export/import`、`skein settings get/set/list`、`skein audit list/export`、`skein diagnose`、`skein events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
+- M3 命令族：`skein network status|connect|disconnect|token create`、`skein node list|enroll|deploy|install-command|revoke`、`skein vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`。
+- M4 命令族：`skein network direct-mode auto|relay-only`、`skein service list|get|create|update|delete`、`skein forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
 
-### 4.7 `vela-agent` / `vela-server`
+### 4.7 `skein-agent` / `skein-server`
 
-- **`vela-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封（含心跳 CA 轮换 ACK）、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、macOS utun、Windows Wintun 实现。
-- **`vela-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
-- **`vela-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`ca_cutover`（dual_trust/promoted/complete 状态机、rollover/previous CA、自动提升与清理）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、CA ACK 门禁、离线检测、吊销、灰度准入、区域中继调度、弱状态集成）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水；月度用量经 `WeakState`）、`cluster`（`WeakState` SQLite 共享/内存后端与区域/负载调度器）、`shared_state`（Redis RESP2 / etcd v3 HTTP JSON 外部弱状态与月度配额适配器、全往返超时、熔断与不可用回退）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面与 TLS 热加载：token/node/vip、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、CA 切换监控、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert` 含 `ca-cutover`）。
-### 4.8 `vela-gui`
+- **`skein-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封（含心跳 CA 轮换 ACK）、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、macOS utun、Windows Wintun 实现。
+- **`skein-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
+- **`skein-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`ca_cutover`（dual_trust/promoted/complete 状态机、rollover/previous CA、自动提升与清理）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、CA ACK 门禁、离线检测、吊销、灰度准入、区域中继调度、弱状态集成）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水；月度用量经 `WeakState`）、`cluster`（`WeakState` SQLite 共享/内存后端与区域/负载调度器）、`shared_state`（Redis RESP2 / etcd v3 HTTP JSON 外部弱状态与月度配额适配器、全往返超时、熔断与不可用回退）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面与 TLS 热加载：token/node/vip、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、CA 切换监控、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert` 含 `ca-cutover`）。
+### 4.8 `skein-gui`
 
 - Tauri 2 桌面壳：单窗口、系统托盘、托盘菜单（显示窗口/重新连接守护进程/重置窗口位置/退出）、关闭到托盘、基于私有目录锁与激活信号的单实例激活，以及 `gui-window-state.json` 窗口尺寸/位置/最大化持久化。
-- 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/vela-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
-- 桥接层：`vela-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `vela://event`、`vela://connection`、`vela://resync` 转发给前端。
-- 桌面自更新：`vela-gui::update` 是桌面壳本地能力（不进入 daemon 数据库），默认关闭、无内置服务器；用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA 后，清单原始字节先验签再解析，资产下载到 `<data_dir>/updates/cache/<version>/` 并强制校验大小/SHA-256，安装必须显式确认且只启动白名单安装器（不走 shell）。
+- 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/skein-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
+- 桥接层：`skein-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `skein://event`、`skein://connection`、`skein://resync` 转发给前端。
+- 桌面自更新：`skein-gui::update` 是桌面壳本地能力（不进入 daemon 数据库），默认关闭、无内置服务器；用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA 后，清单原始字节先验签再解析，资产下载到 `<data_dir>/updates/cache/<version>/` 并强制校验大小/SHA-256，安装必须显式确认且只启动白名单安装器（不走 shell）。
 - 页面：一级导航固定为开始（SSH/虚拟局域网/P2P 转发三张任务卡、精简状态与最近主机一键连接）、SSH 连接（主机卡片、搜索、默认折叠的分组/标签/导入导出管理面板与三步新建向导；页内二级分区为主机/终端会话/文件传输）、虚拟局域网（网卡/路由/服务器/节点/对端路径与指标/中继/路径事件/连接与模式切换/节点部署入口与 `service_proxies` 白名单）、P2P 转发（服务/转发 CRUD、`target_binding`、启停、实时状态/路径/连接数/流量/事件）与设置（系统设置/凭据保险库/操作中心/软件更新/诊断与版本）；多标签终端与 xterm.js、SFTP 文件传输与远端目录浏览器从 SSH 连接页进入，凭据保险库与操作中心复用现有页面作为设置子页；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
 - 与 CLI 共享同一 daemon 与事件源；导出 JSON/NDJSON 由后端命令 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免覆盖同名文件并返回实际路径。
 
@@ -181,7 +181,7 @@ vela-types        （无运行时依赖：ID、错误、事件、RPC、操作、
 ### 5.1 主机创建（带幂等与事件）
 
 ```text
-vela CLI
+skein CLI
   └─ IPC Request(host.create, params, idempotency_key)
        └─ daemon connection task
             └─ Dispatcher
@@ -221,14 +221,14 @@ host.test_connection → OperationManager.start_test_connection
 ### 5.3 事件订阅
 
 ```text
-vela events --json --topic "host.*"
+skein events --json --topic "host.*"
   └─ IpcClient.subscribe_events()：先注册本地 broadcast 订阅，再发送 event.subscribe
        └─ daemon 更新该连接的 SubscriptionState 并返回 subscription_id
             └─ 事件泵按主题过滤 EventBus 事件，发送 FrameKind::Event
                  └─ CLI stdout 每行一个 EventEnvelope JSON（NDJSON）
 ```
 
-持久事件序号来源于 `event_log.seq`（SQLite AUTOINCREMENT），daemon 重启后继续递增。`event.replay { after_seq, topics?, limit? }` 按页回放持久事件，并在 `resync_required` 时通知客户端回退快照；`vela events --after-seq` 先订阅实时流、再回放并按 seq 去重，缺口/滞后时自动从保留窗口补齐，超出保留窗口以 `conflict` 结束。详见 `event-replay.md`。
+持久事件序号来源于 `event_log.seq`（SQLite AUTOINCREMENT），daemon 重启后继续递增。`event.replay { after_seq, topics?, limit? }` 按页回放持久事件，并在 `resync_required` 时通知客户端回退快照；`skein events --after-seq` 先订阅实时流、再回放并按 seq 去重，缺口/滞后时自动从保留窗口补齐，超出保留窗口以 `conflict` 结束。详见 `event-replay.md`。
 
 ### 5.4 SSH 会话与 exec（M2 阶段二）
 
@@ -269,7 +269,7 @@ sftp.put/get
   └─ Dispatcher 校验参数/目标/大小上限 → OperationManager.start_sftp_*
        ├─ host 目标：SshEngine.connect（可选 proxy/jump 链）→ open_sftp_channel
        ├─ session 目标：SessionManager.open_sftp_channel 复用连接
-       ├─ russh-sftp SftpSession 流式分块（4 KiB–4 MiB）→ staging/`.vela-part`
+       ├─ russh-sftp SftpSession 流式分块（4 KiB–4 MiB）→ staging/`.skein-part`
        ├─ 进度回调：更新 operations.progress + ephemeral sftp.progress 事件（约 100ms/1% 节流）
        ├─ 校验（size 或回读 SHA-256）→ 原子安装；取消/失败清理或保留续传 sidecar
        └─ 终态 result=SftpTransferResult + operation.* 事件
@@ -280,7 +280,7 @@ ProxyJump
        └─ 后续跳：上一跳 channel_open_direct_tcpip → connect_stream + 认证；route 记录 hop
 
 host.import
-  └─ 严格解析 vela.hosts 文档 → 凭据引用检查 → 分组/跳板 ID 与名称映射 → 合并图环检测
+  └─ 严格解析 skein.hosts 文档（兼容旧 vela.hosts） → 凭据引用检查 → 分组/跳板 ID 与名称映射 → 合并图环检测
        ├─ dry-run：返回 HostImportPreview（无写入）
        └─ 实际：BEGIN IMMEDIATE 内写分组/主机/标签/事件/审计/幂等结果，整体回滚或提交
 ```
@@ -299,7 +299,7 @@ host.import
 - 断线检测（通道关闭/keepalive）与指数退避重连；重连耗尽进入 `failed`；用户主动退出 shell 不重连。
 - 编码转换支持 `utf-8`、`gbk`、`gb18030`、`big5`、`shift_jis`、`euc-jp`、`latin1`、`windows-1252`，流式解码保持多字节边界。
 - 凭据保险库：OS Keychain 优先 + 加密文件后备；CLI 单向 stdin 注册，RPC 无秘密读取。
-- SFTP：`russh-sftp` 远端目录浏览（`sftp.list`/`vela sftp ls`/FilesPage 目录浏览器）与流式上传/下载、大小上限、SHA-256 校验、限速、可取消 operation、上传/下载断点续传与进度事件。
+- SFTP：`russh-sftp` 远端目录浏览（`sftp.list`/`skein sftp ls`/FilesPage 目录浏览器）与流式上传/下载、大小上限、SHA-256 校验、限速、可取消 operation、上传/下载断点续传与进度事件。
 - 跳板与代理：ProxyJump 多跳链（递归/环检测/删除引用保护）、认证 SOCKS5 与 HTTP CONNECT；代理密码只经 `proxy_credential_ref`（或敏感设置 `proxy.default_credential_ref`）引用保险库。
 - 运维面：主机导入/导出（无秘密、dry-run、冲突策略、原子事务）、设置管理、审计查询/NDJSON 脱敏导出、事件游标重放/保留策略、`system.diagnose` 脱敏诊断。
 
@@ -310,15 +310,15 @@ host.import
 
 ### 6.2 虚拟局域网（M3 已实现）
 
-- 共享 `vela-network` 提供节点身份/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP 池、限流与 `VirtualInterface`；`vela-agent`（目标机）与 daemon 内嵌节点（本机）运行同一状态机。
+- 共享 `skein-network` 提供节点身份/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP 池、限流与 `VirtualInterface`；`skein-agent`（目标机）与 daemon 内嵌节点（本机）运行同一状态机。
 - 节点主动出站连接用户自部署协调服务器；候选地址交换后尝试 UDP 打洞/QUIC 直连，失败自动回退中继；中继路径内再建立节点间 E2E TLS 1.3 mTLS，中继仅转发密文。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
-- 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`vela network`/`vela node`/`vela vip` 提供 AI CLI；`vela node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），2026-12-27 管理员验收通过单机 `Vela` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理（28 PASS / 0 FAIL）；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
+- 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`skein network`/`skein node`/`skein vip` 提供 AI CLI；`skein node deploy` 经 SSH/SFTP 部署正规 Agent。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），2026-12-27 管理员验收通过单机 `Skein` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理（28 PASS / 0 FAIL）；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
 
 ### 6.3 P2P 服务转发（M4 已实现）
 
-- `vela-core::forward` 实现本地 TCP/UDP 监听与统计；`ForwardManager` 负责 SQLite 持久化（`services`/`forwards` v5 + v8 `target_binding_json`）、目标策略/端口冲突/乐观锁/dry-run/幂等与状态机。
+- `skein-core::forward` 实现本地 TCP/UDP 监听与统计；`ForwardManager` 负责 SQLite 持久化（`services`/`forwards` v5 + v8 `target_binding_json`）、目标策略/端口冲突/乐观锁/dry-run/幂等与状态机。
 - 本机回环端口连接由 OS 虚拟网段路由送入 M3 的虚拟网卡与 peer 链路（直连 QUIC 或中继 E2E TLS），**不创建第二张虚拟网卡、不改默认路由、不重复打洞/中继**。对端路径切换时监听不重建；已建立 TCP 连接依赖内核重传与同一 peer 出站队列继续传输，UDP 会话映射保持不变。
 - 目标节点必须在线、声明 `tun` 能力且 VIP 与目标一致；`target_binding=loopback_proxy` 还要求目标声明 `service-proxy` 能力（否则 `degraded`/`target_service_proxy_unavailable`），由目标 Agent 的显式 `service_proxies` 白名单在 VIP 端口代理到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。离线/不可达时转发进入 `degraded` 并关闭监听，网络断开进入 `failed`，恢复后按 `enabled=true` 自动重启。目标策略拒绝返回 `permission_denied`，端口冲突返回 `conflict`，均写审计。
 - 事件：`service.*`、`forward.created/updated/deleted/state` 持久化，`forward.traffic` ephemeral；`forward.status` 提供带 `seq` 的快照与流量/路径。GUI 转发页与 CLI 共用同一 RPC/事件源，实时一致。详见 `network-boundaries.md` 与 `cli-contract.md`。
@@ -332,7 +332,7 @@ host.import
 
 ## 7. 错误处理与恢复策略
 
-- 客户端可见错误统一为 `VelaError`；`code` 稳定，`message` 可读，`retryable` 指导自动重试，`details` 提供结构化上下文（如当前 revision、operation 快照、配置错误列表）。
+- 客户端可见错误统一为 `SkeinError`；`code` 稳定，`message` 可读，`retryable` 指导自动重试，`details` 提供结构化上下文（如当前 revision、operation 快照、配置错误列表）。
 - 数据库内部错误映射为 `internal`，不泄露 SQL 参数或秘密；不把原始 SQLite 错误直接暴露给自动化调用者作为判断依据。
 - 写操作成功但事件广播失败不会导致请求失败：事件已持久化在 `event_log`，可通过 `event.replay` 与保留窗口恢复；实时订阅者滞后时收到 `Lagged`，按 `event-replay.md` 回放或快照回退。
 - 连接中断：`IpcClient` 将所有 pending 请求以 `unavailable`（retryable=true）失败，后续请求快速失败；CLI 退出码为 6，调用方可重新执行（写操作配合幂等键），事件流客户端携带最后 `seq` 重新连接并调用 `event.replay`。
@@ -353,7 +353,7 @@ host.import
 - **能力发现**：`system.version` 返回支持的方法列表与功能能力集；客户端按能力降级而不是硬编码版本号。
 - **事件扩展**：主题命名 `<domain>.<action>`，新增主题不破坏旧订阅者；支持精确匹配与尾部 `*` 前缀匹配。
 - **存储演进**：迁移按版本顺序执行并校验 SHA-256；只增不改历史迁移；破坏性迁移要求先备份并提升 schema 版本。
-- **传输扩展**：`vela-ipc` 把帧编解码、握手与平台传输分离（Unix Socket / Windows Named Pipe + 命名管道 DACL 与令牌 ACL）；未来加入 QUIC 本地传输不需要改 RPC 层。
+- **传输扩展**：`skein-ipc` 把帧编解码、握手与平台传输分离（Unix Socket / Windows Named Pipe + 命名管道 DACL 与令牌 ACL）；未来加入 QUIC 本地传输不需要改 RPC 层。
 - **网络扩展**：`ServerEndpoints` 完全由用户填写；未来如需内置官方服务器，应作为独立可选配置/能力加入，不改变现有“用户自填”默认行为与协议结构。
 
 ## 9. 关键架构决策

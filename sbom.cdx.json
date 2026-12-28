@@ -12559,182 +12559,182 @@
       "version": "4.2.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-agent@0.1.0",
+      "bom-ref": "pkg:cargo/skein-agent@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-agent",
+      "name": "skein-agent",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-agent@0.1.0",
+      "purl": "pkg:cargo/skein-agent@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-cli@0.1.0",
+      "bom-ref": "pkg:cargo/skein-cli@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-cli",
+      "name": "skein-cli",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-cli@0.1.0",
+      "purl": "pkg:cargo/skein-cli@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-core@0.1.0",
+      "bom-ref": "pkg:cargo/skein-core@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-core",
+      "name": "skein-core",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-core@0.1.0",
+      "purl": "pkg:cargo/skein-core@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-daemon@0.1.0",
+      "bom-ref": "pkg:cargo/skein-daemon@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-daemon",
+      "name": "skein-daemon",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-daemon@0.1.0",
+      "purl": "pkg:cargo/skein-daemon@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-gui@0.1.0",
+      "bom-ref": "pkg:cargo/skein-gui@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-gui",
+      "name": "skein-gui",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-gui@0.1.0",
+      "purl": "pkg:cargo/skein-gui@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-ipc@0.1.0",
+      "bom-ref": "pkg:cargo/skein-ipc@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-ipc",
+      "name": "skein-ipc",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-ipc@0.1.0",
+      "purl": "pkg:cargo/skein-ipc@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-network@0.1.0",
+      "bom-ref": "pkg:cargo/skein-network@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-network",
+      "name": "skein-network",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-network@0.1.0",
+      "purl": "pkg:cargo/skein-network@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-server@0.1.0",
+      "bom-ref": "pkg:cargo/skein-server@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-server",
+      "name": "skein-server",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-server@0.1.0",
+      "purl": "pkg:cargo/skein-server@0.1.0",
       "type": "application",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-store@0.1.0",
+      "bom-ref": "pkg:cargo/skein-store@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-store",
+      "name": "skein-store",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-store@0.1.0",
+      "purl": "pkg:cargo/skein-store@0.1.0",
       "type": "library",
       "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:cargo/vela-types@0.1.0",
+      "bom-ref": "pkg:cargo/skein-types@0.1.0",
       "licenses": [
         {
-          "expression": "LicenseRef-Vela"
+          "expression": "LicenseRef-Skein"
         }
       ],
-      "name": "vela-types",
+      "name": "skein-types",
       "properties": [
         {
-          "name": "vela:first_party",
+          "name": "skein:first_party",
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/vela-types@0.1.0",
+      "purl": "pkg:cargo/skein-types@0.1.0",
       "type": "library",
       "version": "0.1.0"
     }
@@ -16214,6 +16214,232 @@
       "ref": "pkg:cargo/siphasher@1.0.5"
     },
     {
+      "dependsOn": [
+        "pkg:cargo/async-trait@0.1.92",
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/clap@4.6.10",
+        "pkg:cargo/fs2@0.4.3",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/ipnet@2.12.3",
+        "pkg:cargo/libc@0.2.192",
+        "pkg:cargo/quinn@0.11.12",
+        "pkg:cargo/rand@0.8.8",
+        "pkg:cargo/rustls@0.23.49",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-daemon@0.1.0",
+        "pkg:cargo/skein-ipc@0.1.0",
+        "pkg:cargo/skein-network@0.1.0",
+        "pkg:cargo/skein-server@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio-rustls@0.26.6",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/tracing-subscriber@0.3.24",
+        "pkg:cargo/tracing@0.1.45"
+      ],
+      "ref": "pkg:cargo/skein-agent@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/clap@4.6.10",
+        "pkg:cargo/libc@0.2.192",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/skein-agent@0.1.0",
+        "pkg:cargo/skein-daemon@0.1.0",
+        "pkg:cargo/skein-ipc@0.1.0",
+        "pkg:cargo/skein-network@0.1.0",
+        "pkg:cargo/skein-server@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio@1.55.0"
+      ],
+      "ref": "pkg:cargo/skein-cli@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/encoding_rs@0.8.44",
+        "pkg:cargo/getrandom@0.4.4",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/hmac@0.13.0",
+        "pkg:cargo/russh-sftp@4.0.0",
+        "pkg:cargo/russh@0.66.2",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha1@0.11.0",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/tracing@0.1.45",
+        "pkg:cargo/url@2.5.9",
+        "pkg:cargo/zeroize@1.9.2"
+      ],
+      "ref": "pkg:cargo/skein-core@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/argon2@0.6.0",
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chacha20poly1305@0.10.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/clap@4.6.10",
+        "pkg:cargo/fs2@0.4.3",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/hmac@0.12.1",
+        "pkg:cargo/ipnet@2.12.3",
+        "pkg:cargo/keyring@4.2.0",
+        "pkg:cargo/portable-pty@0.9.0",
+        "pkg:cargo/rand@0.8.8",
+        "pkg:cargo/russh@0.66.2",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-agent@0.1.0",
+        "pkg:cargo/skein-core@0.1.0",
+        "pkg:cargo/skein-ipc@0.1.0",
+        "pkg:cargo/skein-network@0.1.0",
+        "pkg:cargo/skein-server@0.1.0",
+        "pkg:cargo/skein-store@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/tracing-subscriber@0.3.24",
+        "pkg:cargo/tracing@0.1.45",
+        "pkg:cargo/zeroize@1.9.2"
+      ],
+      "ref": "pkg:cargo/skein-daemon@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/fs2@0.4.3",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/libc@0.2.192",
+        "pkg:cargo/ring@0.17.14",
+        "pkg:cargo/rustls-pemfile@2.2.0",
+        "pkg:cargo/rustls@0.23.49",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-ipc@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tauri-build@2.8.1",
+        "pkg:cargo/tauri@2.13.1",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio-rustls@0.26.6",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/url@2.5.9"
+      ],
+      "ref": "pkg:cargo/skein-gui@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/directories@6.0.0",
+        "pkg:cargo/fs2@0.4.3",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/hmac@0.12.1",
+        "pkg:cargo/libc@0.2.192",
+        "pkg:cargo/rand@0.8.8",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio@1.55.0"
+      ],
+      "ref": "pkg:cargo/skein-ipc@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/async-trait@0.1.92",
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/bytes@1.12.2",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/encoding_rs@0.8.44",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/if-addrs@0.16.0",
+        "pkg:cargo/ipnet@2.12.3",
+        "pkg:cargo/libc@0.2.192",
+        "pkg:cargo/quinn@0.11.12",
+        "pkg:cargo/rand@0.8.8",
+        "pkg:cargo/rcgen@0.14.12",
+        "pkg:cargo/ring@0.17.14",
+        "pkg:cargo/rustls-pemfile@2.2.0",
+        "pkg:cargo/rustls@0.23.49",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/thiserror@2.0.21",
+        "pkg:cargo/time@0.3.45",
+        "pkg:cargo/tokio-rustls@0.26.6",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/tracing@0.1.45",
+        "pkg:cargo/x509-parser@0.18.1"
+      ],
+      "ref": "pkg:cargo/skein-network@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/base64@0.23.1",
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/clap@4.6.10",
+        "pkg:cargo/hex@0.4.3",
+        "pkg:cargo/ipnet@2.12.3",
+        "pkg:cargo/quinn@0.11.12",
+        "pkg:cargo/rand@0.8.8",
+        "pkg:cargo/rusqlite@0.44.0",
+        "pkg:cargo/rustls-pemfile@2.2.0",
+        "pkg:cargo/rustls@0.23.49",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-network@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0",
+        "pkg:cargo/tokio-rustls@0.26.6",
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/tracing-subscriber@0.3.24",
+        "pkg:cargo/tracing@0.1.45",
+        "pkg:cargo/url@2.5.9"
+      ],
+      "ref": "pkg:cargo/skein-server@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/rusqlite@0.44.0",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/sha2@0.10.9",
+        "pkg:cargo/skein-core@0.1.0",
+        "pkg:cargo/skein-types@0.1.0",
+        "pkg:cargo/tempfile@3.27.0"
+      ],
+      "ref": "pkg:cargo/skein-store@0.1.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:cargo/chrono@0.4.46",
+        "pkg:cargo/serde@1.0.230",
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/thiserror@2.0.21",
+        "pkg:cargo/uuid@1.29.3"
+      ],
+      "ref": "pkg:cargo/skein-types@0.1.0"
+    },
+    {
       "ref": "pkg:cargo/slab@0.4.12"
     },
     {
@@ -16990,229 +17216,6 @@
       "ref": "pkg:cargo/vcpkg@0.2.15"
     },
     {
-      "dependsOn": [
-        "pkg:cargo/async-trait@0.1.92",
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/clap@4.6.10",
-        "pkg:cargo/fs2@0.4.3",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/ipnet@2.12.3",
-        "pkg:cargo/libc@0.2.192",
-        "pkg:cargo/quinn@0.11.12",
-        "pkg:cargo/rand@0.8.8",
-        "pkg:cargo/rustls@0.23.49",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio-rustls@0.26.6",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/tracing-subscriber@0.3.24",
-        "pkg:cargo/tracing@0.1.45",
-        "pkg:cargo/vela-daemon@0.1.0",
-        "pkg:cargo/vela-ipc@0.1.0",
-        "pkg:cargo/vela-network@0.1.0",
-        "pkg:cargo/vela-server@0.1.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-agent@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/clap@4.6.10",
-        "pkg:cargo/libc@0.2.192",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/vela-agent@0.1.0",
-        "pkg:cargo/vela-daemon@0.1.0",
-        "pkg:cargo/vela-ipc@0.1.0",
-        "pkg:cargo/vela-network@0.1.0",
-        "pkg:cargo/vela-server@0.1.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-cli@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/encoding_rs@0.8.44",
-        "pkg:cargo/getrandom@0.4.4",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/hmac@0.13.0",
-        "pkg:cargo/russh-sftp@4.0.0",
-        "pkg:cargo/russh@0.66.2",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha1@0.11.0",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/tracing@0.1.45",
-        "pkg:cargo/url@2.5.9",
-        "pkg:cargo/vela-types@0.1.0",
-        "pkg:cargo/zeroize@1.9.2"
-      ],
-      "ref": "pkg:cargo/vela-core@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/argon2@0.6.0",
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chacha20poly1305@0.10.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/clap@4.6.10",
-        "pkg:cargo/fs2@0.4.3",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/hmac@0.12.1",
-        "pkg:cargo/ipnet@2.12.3",
-        "pkg:cargo/keyring@4.2.0",
-        "pkg:cargo/portable-pty@0.9.0",
-        "pkg:cargo/rand@0.8.8",
-        "pkg:cargo/russh@0.66.2",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/tracing-subscriber@0.3.24",
-        "pkg:cargo/tracing@0.1.45",
-        "pkg:cargo/vela-agent@0.1.0",
-        "pkg:cargo/vela-core@0.1.0",
-        "pkg:cargo/vela-ipc@0.1.0",
-        "pkg:cargo/vela-network@0.1.0",
-        "pkg:cargo/vela-server@0.1.0",
-        "pkg:cargo/vela-store@0.1.0",
-        "pkg:cargo/vela-types@0.1.0",
-        "pkg:cargo/zeroize@1.9.2"
-      ],
-      "ref": "pkg:cargo/vela-daemon@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/fs2@0.4.3",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/libc@0.2.192",
-        "pkg:cargo/ring@0.17.14",
-        "pkg:cargo/rustls-pemfile@2.2.0",
-        "pkg:cargo/rustls@0.23.49",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tauri-build@2.8.1",
-        "pkg:cargo/tauri@2.13.1",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio-rustls@0.26.6",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/url@2.5.9",
-        "pkg:cargo/vela-ipc@0.1.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-gui@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/directories@6.0.0",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/hmac@0.12.1",
-        "pkg:cargo/libc@0.2.192",
-        "pkg:cargo/rand@0.8.8",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-ipc@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/async-trait@0.1.92",
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/bytes@1.12.2",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/encoding_rs@0.8.44",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/if-addrs@0.16.0",
-        "pkg:cargo/ipnet@2.12.3",
-        "pkg:cargo/libc@0.2.192",
-        "pkg:cargo/quinn@0.11.12",
-        "pkg:cargo/rand@0.8.8",
-        "pkg:cargo/rcgen@0.14.12",
-        "pkg:cargo/ring@0.17.14",
-        "pkg:cargo/rustls-pemfile@2.2.0",
-        "pkg:cargo/rustls@0.23.49",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/thiserror@2.0.21",
-        "pkg:cargo/time@0.3.45",
-        "pkg:cargo/tokio-rustls@0.26.6",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/tracing@0.1.45",
-        "pkg:cargo/vela-types@0.1.0",
-        "pkg:cargo/x509-parser@0.18.1"
-      ],
-      "ref": "pkg:cargo/vela-network@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/base64@0.23.1",
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/clap@4.6.10",
-        "pkg:cargo/hex@0.4.3",
-        "pkg:cargo/ipnet@2.12.3",
-        "pkg:cargo/quinn@0.11.12",
-        "pkg:cargo/rand@0.8.8",
-        "pkg:cargo/rusqlite@0.44.0",
-        "pkg:cargo/rustls@0.23.49",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/tokio-rustls@0.26.6",
-        "pkg:cargo/tokio@1.55.0",
-        "pkg:cargo/tracing-subscriber@0.3.24",
-        "pkg:cargo/tracing@0.1.45",
-        "pkg:cargo/vela-network@0.1.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-server@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/rusqlite@0.44.0",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/vela-core@0.1.0",
-        "pkg:cargo/vela-types@0.1.0"
-      ],
-      "ref": "pkg:cargo/vela-store@0.1.0"
-    },
-    {
-      "dependsOn": [
-        "pkg:cargo/chrono@0.4.46",
-        "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/thiserror@2.0.21",
-        "pkg:cargo/uuid@1.29.3"
-      ],
-      "ref": "pkg:cargo/vela-types@0.1.0"
-    },
-    {
       "ref": "pkg:cargo/version-compare@0.2.2"
     },
     {
@@ -17951,15 +17954,15 @@
   ],
   "metadata": {
     "component": {
-      "bom-ref": "pkg:cargo/vela-workspace@0.1.0",
-      "name": "vela",
+      "bom-ref": "pkg:cargo/skein-workspace@0.1.0",
+      "name": "skein",
       "type": "application",
       "version": "0.1.0"
     },
     "tools": [
       {
-        "name": "vela-supply-chain-generator",
-        "vendor": "Vela",
+        "name": "skein-supply-chain-generator",
+        "vendor": "Skein",
         "version": "1.0.0"
       }
     ]

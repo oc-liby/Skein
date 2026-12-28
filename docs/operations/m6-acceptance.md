@@ -27,21 +27,21 @@
 
 测试分布（最终一次全量运行）：
 
-- `vela-agent` 16、`vela-cli` 22、`vela-core` 29、`vela-daemon` 5、`vela-gui` 12、`vela-ipc` 16、`vela-network` 10、`vela-server` 23、`vela-store` 6、`vela-types` 9。
+- `skein-agent` 16、`skein-cli` 22、`skein-core` 29、`skein-daemon` 5、`skein-gui` 12、`skein-ipc` 16、`skein-network` 10、`skein-server` 23、`skein-store` 6、`skein-types` 9。
 
 新增/关键覆盖：
 
-- `m6_recovery.rs`：真实启动 `vela-daemon` 子进程、真实 `sshd` 会话、`SIGKILL` daemon、重启后验证未完成操作 `interrupted`、会话按原 ID 重连并可继续输入、关闭会话不复活、锁/套接字清理；
+- `m6_recovery.rs`：真实启动 `skein-daemon` 子进程、真实 `sshd` 会话、`SIGKILL` daemon、重启后验证未完成操作 `interrupted`、会话按原 ID 重连并可继续输入、关闭会话不复活、锁/套接字清理；
 - `m4_forward.rs`：真实双 TUN + `ip netns` 转发、直连/中继切换、对端离线恢复、网络断开重连、无新增网卡/默认路由；
-- `vela-core::ssh`：3 项主机证书 CA/吊销/通配符/hashed/pin 并存测试；
-- `vela-store`：会话检查点持久化、resize 更新、主机删除级联清理；
-- `vela-gui`：`start_daemon` 真实拉起 daemon 与 IPC 探测、桌面/LaunchAgent 转义、单实例、窗口/导出安全。
+- `skein-core::ssh`：3 项主机证书 CA/吊销/通配符/hashed/pin 并存测试；
+- `skein-store`：会话检查点持久化、resize 更新、主机删除级联清理；
+- `skein-gui`：`start_daemon` 真实拉起 daemon 与 IPC 探测、桌面/LaunchAgent 转义、单实例、窗口/导出安全。
 
 ## 3. 崩溃恢复验收
 
-执行 `cargo test -p vela-cli --test m6_recovery`（并在全量测试中再次运行）：
+执行 `cargo test -p skein-cli --test m6_recovery`（并在全量测试中再次运行）：
 
-1. 启动 `vela-daemon` 子进程与真实 `sshd`，导入凭据并创建主机；
+1. 启动 `skein-daemon` 子进程与真实 `sshd`，导入凭据并创建主机；
 2. 打开远程 PTY 会话，发送 `before-crash` 并读取输出；
 3. 启动异步 `exec`（`sleep 30 --no-wait`），获得 `operation_id`；
 4. 直接 `SIGKILL` daemon 进程；CLI 立即返回 `unavailable`（退出码 6）；
@@ -57,20 +57,20 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 执行 `./scripts/package-linux.sh`（release LTO 构建）：
 
-- 产物：`dist/linux/vela_0.1.0_amd64.deb`（约 12 MiB）、`dist/linux/vela-0.1.0-linux-x86_64.tar.gz`（约 18 MiB）、`dist/linux/SHA256SUMS`；
+- 产物：`dist/linux/skein_0.1.0_amd64.deb`（约 12 MiB）、`dist/linux/skein-0.1.0-linux-x86_64.tar.gz`（约 18 MiB）、`dist/linux/SHA256SUMS`；
 - 包内包含五个 release 二进制、desktop 文件、32/128 图标、systemd user unit、`install-daemon.sh`、`backup-data.py`、`verify-update.py`、README/许可证/SBOM/docs；
 - `sha256sum -c SHA256SUMS`：通过；
-- `dpkg -i` 实际安装成功（依赖通过系统提供关系满足）；安装后 `vela-*` 版本均报告 `0.1.0`；
-- `systemd-analyze verify /usr/lib/systemd/user/vela-daemon.service`：通过（修正了 `ProtectHome=read-write` 非法值）；system unit 模板静态检查无报错；
+- `dpkg -i` 实际安装成功（依赖通过系统提供关系满足）；安装后 `skein-*` 版本均报告 `0.1.0`；
+- `systemd-analyze verify /usr/lib/systemd/user/skein-daemon.service`：通过（修正了 `ProtectHome=read-write` 非法值）；system unit 模板静态检查无报错；
 - tar.gz 解压后二进制可执行并输出正确版本；
 - 安装后 daemon + CLI：`health` 返回 `schema_version=7`、`status=ok`、新能力 `host.certificate_ca`/`session.recovery`；`version` 列出 69 个 RPC 方法；`diagnose` 返回脱敏数据。
-- `dpkg -r vela` 卸载成功，`/usr/bin/vela-daemon` 被移除；用户数据目录不由包管理器删除。
+- `dpkg -r skein` 卸载成功，`/usr/bin/skein-daemon` 被移除；用户数据目录不由包管理器删除。
 
 ## 5. GUI 与生命周期验收
 
-安装后的 `vela-gui` 在 `xvfb-run` + `dbus-run-session` + WebKit 无头环境变量下：
+安装后的 `skein-gui` 在 `xvfb-run` + `dbus-run-session` + WebKit 无头环境变量下：
 
-- 成功创建标题为 `Vela SSH Manager` 的窗口（窗口出现约 1007 ms）；
+- 成功创建标题为 `Skein SSH Manager` 的窗口（窗口出现约 1007 ms）；
 - `gui.lock` 存在；daemon `active_connections` 从 1 增至 3（GUI RPC + 事件连接），确认 GUI 实际连接 daemon；
 - 第二次启动 GUI 在 5 秒超时内退出（单实例激活），X 窗口数量仍为 1；
 - daemon stderr 未出现状态探测导致的 `IPC handshake failed`（探测使用完整 IPC 握手）；
@@ -81,7 +81,7 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 ## 6. 备份、更新与发布脚本验收
 
 - `backup-data.py`：合成数据目录（SQLite v9 + vault + network + `run/token` + `node.lock`）→ backup → inspect → restore：
-  - `vela.db` 内容与 `user_version=9` 保留；
+  - `skein.db` 内容与 `user_version=9` 保留；
   - `vault/` 文件哈希一致；
   - `run/ipc.token` 与 `node.lock` 未进入归档；
   - 恢复后无运行态文件污染；`inspect` 校验哈希与 SQLite integrity。
@@ -123,7 +123,7 @@ M4 集成测试同时覆盖 **daemon 优雅重启后的网络/转发恢复**：�
 
 ## 9. 未验证/未交付项（诚实声明）
 
-1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`vela-agent`/`vela-server`/daemon `--no-tun` 已实机验证（当前基线 161 项可运行 Rust + 14 个文件 / 45 项前端测试）；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 实际安装/卸载（28 PASS / 0 FAIL / 0 SKIP，见该文档第 15 节）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
+1. Windows 原生（见 `docs/operations/windows-acceptance.md`）：NSIS 安装/覆盖升级/卸载、便携 zip、GUI/托盘/关闭到托盘/单实例/`--minimized`/HKCU 自启、Named Pipe 运行时 ACL、令牌文件 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`skein-agent`/`skein-server`/daemon `--no-tun` 已实机验证（当前基线 161 项可运行 Rust + 14 个文件 / 45 项前端测试）；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期、MSI `perMachine` 实际安装/卸载（28 PASS / 0 FAIL / 0 SKIP，见该文档第 15 节）；仍未验证：Windows 真实 Wintun 跨机数据面/转发与跨机 loopback 代理、WebView2 引导器真实安装（本机已预装 WebView2）、Authenticode 签名；
 2. macOS 原生 dmg/pkg、LaunchAgent、utun、Developer ID 签名与 notarization 未实机（仅脚本/模板与 YAML 校验）；
 3. `cargo audit` 本机未完成真实扫描（CI 已配置；受镜像/网络限制）；
 4. Docker/K8s 部署资产未在真实运行时拉起；

@@ -10,13 +10,15 @@
 - **可回滚**：保留上一版本安装包与升级前数据目录备份；数据库 schema 向前迁移、拒绝静默降级；
 - **诚实边界**：GUI 已提供可选的更新配置/检查/下载/确认安装页面，但默认关闭、无内置官方服务器；所有动作由用户显式触发或仅做启动时检查。平台安装器由 UI 启动后走系统交互流程，真实 OS 级替换/回滚仍需在目标平台验收。
 
-## 2. 更新清单格式（`vela.update.v1`）
+## 2. 更新清单格式（`skein.update.v1`）
+
+> 兼容：新清单统一写 `skein.update.v1`；GUI 与 `scripts/verify-update.py` 读取时同时接受旧 `vela.update.v1`。
 
 `scripts/build-update-manifest.py` 生成：
 
 ```json
 {
-  "schema": "vela.update.v1",
+  "schema": "skein.update.v1",
   "version": "0.1.0",
   "min_version": "0.0.9",
   "channel": "stable",
@@ -25,13 +27,13 @@
   "notes_url": "",
   "assets": [
     {
-      "name": "vela-0.1.0-linux-x86_64.tar.gz",
+      "name": "skein-0.1.0-linux-x86_64.tar.gz",
       "platform": "linux",
       "arch": "x86_64",
       "kind": "tar.gz",
       "size": 12345678,
       "sha256": "…64 hex…",
-      "url": "vela-0.1.0-linux-x86_64.tar.gz"
+      "url": "skein-0.1.0-linux-x86_64.tar.gz"
     }
   ],
   "rollback": {
@@ -59,8 +61,8 @@
 openssl genpkey -algorithm ED25519 -out update-signing-key.pem
 openssl pkey -in update-signing-key.pem -pubout -out update-public-key.pem
 
-# release.sh 在 VELA_UPDATE_SIGNING_KEY 存在时签名
-VELA_UPDATE_SIGNING_KEY=/secure/update-signing-key.pem ./scripts/release.sh --skip-tests
+# release.sh 在 SKEIN_UPDATE_SIGNING_KEY 存在时签名
+SKEIN_UPDATE_SIGNING_KEY=/secure/update-signing-key.pem ./scripts/release.sh --skip-tests
 ```
 
 生成文件：
@@ -69,7 +71,7 @@ VELA_UPDATE_SIGNING_KEY=/secure/update-signing-key.pem ./scripts/release.sh --sk
 update-manifest.json
 update-manifest.json.sig   # Ed25519 over raw manifest bytes
 SHA256SUMS                 # 所有发布资产
-SHA256SUMS.asc             # 可选 GPG 签名（VELA_GPG_KEY）
+SHA256SUMS.asc             # 可选 GPG 签名（SKEIN_GPG_KEY）
 ```
 
 信任规则：
@@ -85,7 +87,7 @@ python3 scripts/verify-update.py \
   --manifest update-manifest.json \
   --signature update-manifest.json.sig \
   --public-key update-public-key.pem \
-  --asset vela-0.1.0-linux-x86_64.tar.gz \
+  --asset skein-0.1.0-linux-x86_64.tar.gz \
   --current-version 0.0.9 \
   --platform linux --arch x86_64
 ```
@@ -106,7 +108,7 @@ python3 scripts/verify-update.py \
 ## 5. 用户确认与安装流程
 
 1. 用户在 GUI“设置 → 软件更新”中显式启用并填写：清单来源（本地路径/`file://`/`https://`，拒绝明文 HTTP）、可选签名来源（默认 `<清单>.sig`）、Ed25519 公钥 PEM 文件路径、HTTPS CA 证书包路径；可勾选“启动时仅检查一次”，默认不勾选。开启后由 AppStore 初始化阶段的单次 guard 在应用启动时执行一次（不依赖打开设置页、不重复执行），设置页只展示结果。
-2. 点击“检查更新”后，Rust 桌面后端先取原始清单与 64 字节 Ed25519 签名，以用户公钥验证原始字节，再解析并校验 `schema=vela.update.v1`、`signature_required=true`、语义版本严格更新、`min_version`、平台/架构资产匹配与 `notes_url`；UI 展示版本、资产、签名状态、公钥指纹、大小与 SHA-256。
+2. 点击“检查更新”后，Rust 桌面后端先取原始清单与 64 字节 Ed25519 签名，以用户公钥验证原始字节，再解析并校验 `schema=skein.update.v1`、`signature_required=true`、语义版本严格更新、`min_version`、平台/架构资产匹配与 `notes_url`；UI 展示版本、资产、签名状态、公钥指纹、大小与 SHA-256。
 3. 点击“下载并校验”后，资产以临时 `.part` 文件写入 `<data_dir>/updates/cache/<version>/`，流式校验精确字节数与 SHA-256，成功后原子改名为资产文件并保存已签名清单/签名快照；再次下载会复用并重新校验已有缓存。
 4. 点击“安装更新…”会弹出明确确认对话框；确认后后端从缓存重新读取清单/签名并再次验签，重新校验资产哈希，确认 `version`/`asset_name` 与已签名清单一致后才启动安装器：
    - Windows：`.msi` 启动 `msiexec.exe /i <path>`；NSIS `.exe` 直接启动安装器；ZIP 标记为手动安装；
@@ -128,7 +130,7 @@ python3 scripts/verify-update.py \
 1. 保留上一版本安装包与签名清单（至少一个版本）；
 2. 升级前生成 `backup-data.py backup` 归档（含 SQLite 在线一致快照、vault、network 身份与 known_hosts）；
 3. 若新版本启动失败，停止新 daemon，重新安装上一版本；若数据库已迁移到更高 schema，先恢复升级前备份，再启动旧版本（旧版本拒绝打开更高 schema，避免静默破坏）；
-4. 回滚后验证：`vela --json health`、`vela --json version`、关键主机连通性测试、会话/转发状态；
+4. 回滚后验证：`skein --json health`、`skein --json version`、关键主机连通性测试、会话/转发状态；
 5. 保留故障现场（日志、审计、诊断）以便后续分析。
 
 回滚不是“自动降级”：
@@ -138,6 +140,6 @@ python3 scripts/verify-update.py \
 
 ## 7. 当前实现边界
 
-- 已实现：清单生成与 OpenSSL 验证脚本、`vela-gui::update` Rust 验证/下载/缓存/确认安装逻辑、设置页“软件更新”Tab（配置、检查、下载校验、确认安装、错误/结果展示）、本地/HTTPS 源、用户 CA、Ed25519 公钥指纹展示、大小/SHA-256 强制校验、安装器命令白名单、保留缓存与 `last-install.json`、`createUpdaterArtifacts=false`。
+- 已实现：清单生成与 OpenSSL 验证脚本、`skein-gui::update` Rust 验证/下载/缓存/确认安装逻辑、设置页“软件更新”Tab（配置、检查、下载校验、确认安装、错误/结果展示）、本地/HTTPS 源、用户 CA、Ed25519 公钥指纹展示、大小/SHA-256 强制校验、安装器命令白名单、保留缓存与 `last-install.json`、`createUpdaterArtifacts=false`。
 - 默认关闭且不内置官方服务器；没有后台自动下载或静默安装。启动检查也仅在用户显式启用并勾选后只读拉取清单，不下载资产。
 - 单元测试覆盖：默认关闭、HTTP 拒绝、版本比较/资产选择、签名/清单篡改拒绝、本地包下载缓存、确认门禁、缓存篡改拒绝、安装器命令不放 shell 与 ZIP 手动路径。HTTPS 真实证书链、真实 MSI/NSIS/DEB/RPM/PKG 安装器执行、OS 级回滚与代理/断点续传尚未在目标平台实机验收，不得宣称已验证。

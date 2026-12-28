@@ -12,11 +12,11 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/vela-gui`（Tauri 2 + React/xterm.js）、`crates/vela-daemon`、`crates/vela-cli`、`crates/vela-core`；真实 OpenSSH 集成测试 `crates/vela-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
-| 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/vela-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；`show_main_window()` 先 `unminimize()` 再 `show()`/`set_focus()`；`window_state.rs` 最小化时不覆盖几何，启动时校验保存位置在任一显示器工作区内，否则居中回退；Windows 控制台子进程（`reg.exe`/`sc.exe`）统一使用 `CREATE_NO_WINDOW`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；2026-12-28 窗口恢复/几何回退/无闪窗改为单测与代码审计验证，打包后 GUI 实机复验待做；托盘菜单点击与 macOS 待原生验收 |
+| 本地原生 SSH 连接管理器 + 终端工具 | 已实现并验证 | `crates/skein-gui`（Tauri 2 + React/xterm.js）、`crates/skein-daemon`、`crates/skein-cli`、`crates/skein-core`；真实 OpenSSH 集成测试 `crates/skein-cli/tests/m2_ssh.rs`、`m2_sftp.rs`；本机 PTY 测试 `m2_local_pty.rs`（Windows 原生） | 远程 PTY 与 `portable-pty` 本机 PTY 均已实现；本机 PTY 在 Linux/macOS 共享 Unix `openpty` 代码路径但未原生实测 |
+| 常驻系统托盘、原生窗口 | 已实现并验证（Linux 无头；Windows 原生） | `crates/skein-gui/src/main.rs`：TrayIcon、托盘菜单（显示窗口、连接状态、启动守护进程、重连、开机自启、重置窗口、退出）、关闭到托盘、`--minimized`；单实例激活 `gui.lock`/`gui.activate`；`show_main_window()` 先 `unminimize()` 再 `show()`/`set_focus()`；`window_state.rs` 最小化时不覆盖几何，启动时校验保存位置在任一显示器工作区内，否则居中回退；Windows 控制台子进程（`reg.exe`/`sc.exe`）统一使用 `CREATE_NO_WINDOW`；Windows 修复 `fs2::try_lock_exclusive` 争用错误码识别 | Linux Xvfb 冒烟已验证启动/IPC/单实例；Windows 原生已验证窗口/`tray_icon_app`/关闭到托盘/单实例激活/`--minimized`/HKCU 自启；2026-12-28 窗口恢复/几何回退/无闪窗改为单测与代码审计验证，打包后 GUI 实机复验待做；托盘菜单点击与 macOS 待原生验收 |
 | 跨平台（Windows/macOS/Linux） | 已实现，平台验证受限 | 三平台 CI 矩阵 `.github/workflows/ci.yml`；Linux 全量实测；Windows 原生构建/测试（历史基线 201 项可运行 Rust + 16 个文件 / 53 项前端；2026-12-29 批次 1 后当前前端 22 个文件 / 78 项）/NSIS 生命周期/GUI/命名管道 ACL/本机 PTY/SFTP 目录列表契约/目标侧代理引擎与服务绑定契约/凭据轮换与迁移/CA 自动双信任切换/更新器逻辑/agent-server 运行已实测；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS/0 FAIL）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；平台差异见 `docs/platform-compatibility.md` | Windows 真实 Wintun 跨机数据面/代理路径仍未实机验证；Authenticode 签名（需证书）未验证；macOS 原生安装、签名、公证未验证 |
 | 虚拟局域网/P2P 为加分项，不压过 SSH 主叙事 | 已实现 | 主导航顺序：开始/SSH 连接/虚拟局域网/P2P 转发/设置（SSH 连接内二级主机/终端会话/文件传输；凭据保险库与操作中心并入设置子页）；SSH 主链路独立于网络模块；资源命名边界见 `docs/network-boundaries.md` | 无 |
-| 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/vela-server` 独立部署；`vela-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
+| 不内置官方服务器 | 已实现并验证 | 客户端无默认服务器地址；`crates/skein-server` 独立部署；`skein-server init` 支持 `signaling_only` / `signaling_and_relay`；测试断言 `example_config_is_valid_and_has_no_builtin_server_defaults` | 后续如需官方服务器需作为独立能力加入 |
 
 ## 2. 核心功能
 
@@ -24,35 +24,35 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 增删改查 | 已实现并验证 | `vela-core::services`（`HostService`）、`vela-daemon::dispatcher`、`vela-store::hosts`、CLI `vela host *`、GUI `HostsPage`/`HostEditor`；集成测试 `crates/vela-cli/tests/vertical_slice.rs`、`crates/vela-store/tests/store_flow.rs` | 删除被跳板机引用的主机会返回 `conflict` |
-| 分组 | 已实现并验证 | `groups` 表与 `GroupService`；CLI `vela group *`；GUI 分组侧栏与 `GroupDialog`；唯一性/排序/引用保护 | 删除分组时主机 `group_id` 置空 |
+| 增删改查 | 已实现并验证 | `skein-core::services`（`HostService`）、`skein-daemon::dispatcher`、`skein-store::hosts`、CLI `skein host *`、GUI `HostsPage`/`HostEditor`；集成测试 `crates/skein-cli/tests/vertical_slice.rs`、`crates/skein-store/tests/store_flow.rs` | 删除被跳板机引用的主机会返回 `conflict` |
+| 分组 | 已实现并验证 | `groups` 表与 `GroupService`；CLI `skein group *`；GUI 分组侧栏与 `GroupDialog`；唯一性/排序/引用保护 | 删除分组时主机 `group_id` 置空 |
 | 标签 | 已实现并验证 | `host_tags` 表、`HostDraft.tags`、搜索过滤、GUI 标签输入与展示 | 标签仅用于组织与过滤，不承载权限 |
-| 搜索 | 已实现并验证 | `HostListQuery` 支持 search/group/tag；SQL `LIKE` 转义；`vela host list --search`；测试见 `vertical_slice.rs`、`store_flow.rs` | 搜索大小写不敏感；不做全文检索 |
-| 导入导出 | 已实现并验证 | `HostExportDocument`（`vela.hosts` v1）覆盖分组、标签、凭据引用、`network_node_id`、代理、跳板、超时/keepalive/编码/主机密钥策略/算法/重连参数；`host.export`/`host.import` 支持 dry-run、冲突策略、干跑预览、坐标/跳板环校验；测试 `m2_control_plane.rs::host_export_import_*` | 不导出任何秘密，只导出 `credential_ref` |
-| 连通性测试 | 已实现并验证 | `host.test_connection` 异步 operation，走真实 SSH 认证与代理/跳板路径，返回 `route`/`authenticated`/`error_code`；CLI `vela host test`；测试 `vertical_slice.rs`、`m2_proxy_jump.rs` | 不执行远程命令，只建立会话并断开 |
-| SSH 主机证书 CA 信任 | 已实现并验证 | `crates/vela-core/src/ssh.rs` 自实现 known_hosts 解析：支持 `@cert-authority`、`@revoked`、通配符/hashed 主机模式、证书主体验证、有效期与签名校验；`host_key_policy=strict/accept_new/insecure` 与 pin 仍生效；单测 `validates_host_certificates_against_known_hosts_ca_entries`、`plain_key_verification_coexists_with_ca_entries`、`matches_wildcard_and_hashed_known_hosts_patterns` | 需在主机 `known_hosts_path` 或 `~/.ssh/known_hosts`/Vela known_hosts 写入 `@cert-authority` 行；`accept_new` 不会自动信任未配置 CA 的证书（安全默认） |
+| 搜索 | 已实现并验证 | `HostListQuery` 支持 search/group/tag；SQL `LIKE` 转义；`skein host list --search`；测试见 `vertical_slice.rs`、`store_flow.rs` | 搜索大小写不敏感；不做全文检索 |
+| 导入导出 | 已实现并验证 | `HostExportDocument`（`skein.hosts` v1）覆盖分组、标签、凭据引用、`network_node_id`、代理、跳板、超时/keepalive/编码/主机密钥策略/算法/重连参数；`host.export`/`host.import` 支持 dry-run、冲突策略、干跑预览、坐标/跳板环校验；测试 `m2_control_plane.rs::host_export_import_*` | 不导出任何秘密，只导出 `credential_ref` |
+| 连通性测试 | 已实现并验证 | `host.test_connection` 异步 operation，走真实 SSH 认证与代理/跳板路径，返回 `route`/`authenticated`/`error_code`；CLI `skein host test`；测试 `vertical_slice.rs`、`m2_proxy_jump.rs` | 不执行远程命令，只建立会话并断开 |
+| SSH 主机证书 CA 信任 | 已实现并验证 | `crates/skein-core/src/ssh.rs` 自实现 known_hosts 解析：支持 `@cert-authority`、`@revoked`、通配符/hashed 主机模式、证书主体验证、有效期与签名校验；`host_key_policy=strict/accept_new/insecure` 与 pin 仍生效；单测 `validates_host_certificates_against_known_hosts_ca_entries`、`plain_key_verification_coexists_with_ca_entries`、`matches_wildcard_and_hashed_known_hosts_patterns` | 需在主机 `known_hosts_path` 或 `~/.ssh/known_hosts`/Skein known_hosts 写入 `@cert-authority` 行；`accept_new` 不会自动信任未配置 CA 的证书（安全默认） |
 | 主机密钥策略与算法偏好 | 已实现并验证 | `strict`/`accept_new`/`insecure`、SHA-256/512 pin、KEX/cipher/MAC/host-key 算法偏好；测试 `m2_ssh.rs::disconnect_reconnect_and_host_key_policy_verification` | `insecure` 仅用于明确调试场景并在日志告警 |
 
 ### 2.2 会话、终端与命令
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 已打开 SSH 会话列表 | 已实现并验证 | `session.list`/`session.get`，CLI `vela session list`，GUI 会话页与 `SessionsPage`；`m2_ssh.rs` 验证多会话与关闭 | 会话记录持久化为检查点（SQLite v7），daemon 重启后自动重连同一 ID |
+| 已打开 SSH 会话列表 | 已实现并验证 | `session.list`/`session.get`，CLI `skein session list`，GUI 会话页与 `SessionsPage`；`m2_ssh.rs` 验证多会话与关闭 | 会话记录持久化为检查点（SQLite v7），daemon 重启后自动重连同一 ID |
 | 多标签、多主机、多会话 | 已实现并验证 | GUI `SessionsPage` 使用 `role=tablist/tab`、每会话独立 xterm.js 视图与输出 hub；CLI 支持并发多会话；测试 `m2_ssh.rs` 打开多个会话并分别读输出 | xterm.js 的可访问性/屏幕阅读器体验未做真实辅助技术验收 |
 | 交互式终端 PTY | 已实现并验证 | `russh` 远程 PTY（`open_pty_channel`）与 `portable-pty` 本机 PTY（`SessionKind::Local`）；xterm.js、resize、编码、环形缓冲、`session.*` 事件、审计/幂等；测试 `pty_sessions_events_resize_encoding_ring_and_exec_on_session` 与 `m2_local_pty.rs` | 本机 PTY 会话不写 `sessions` 崩溃恢复检查点；本机 shell 继承 daemon OS 权限；Windows 原生实测，Linux/macOS 共享 Unix `openpty` 路径未原生实测 |
-| 非交互执行命令 | 已实现并验证 | `exec.start` operation，`ExecResult`（退出码/信号/stdout/stderr/耗时/截断），支持 host 或 session 目标、超时、取消、2 MiB 输出上限；CLI `vela exec`；测试 `m2_ssh.rs` | 不从 stdin 流式喂入远程命令；命令参数按 CLI 规则拼接 |
+| 非交互执行命令 | 已实现并验证 | `exec.start` operation，`ExecResult`（退出码/信号/stdout/stderr/耗时/截断），支持 host 或 session 目标、超时、取消、2 MiB 输出上限；CLI `skein exec`；测试 `m2_ssh.rs` | 不从 stdin 流式喂入远程命令；命令参数按 CLI 规则拼接 |
 | 读取会话输出 | 已实现并验证 | `session.read` 绝对字节 offset、`next_offset`/`oldest_offset`/`latest_offset`/`truncated`；环形缓冲与多编码边界；CLI/GUI | 输出不落盘；daemon 崩溃后历史输出不恢复，仅恢复会话连接 |
 | 向会话发送输入 | 已实现并验证 | `session.send`，`MAX_SESSION_INPUT_BYTES` 限制、编码转换、actor 队列背压；CLI/GUI | 非连接状态返回明确错误 |
 | 调整终端尺寸 | 已实现并验证 | `session.resize`，列/行/像素尺寸校验、PTY window-change、事件 `session.resized`、检查点更新；CLI/GUI fit | 非连接状态拒绝 |
-| 会话状态、断线检测、重连 | 已实现并验证 | `SessionStatus` 状态机、keepalive、指数退避重连、耗尽后 `failed` 可关闭、事件 `session.status`；测试 `disconnect_reconnect_*`、`reconnect_exhaustion_*`；daemon 重启恢复见 `crates/vela-cli/tests/m6_recovery.rs` | 无法恢复崩溃前的远端 shell 进程；恢复的是同一会话 ID/参数的重新连接，历史输出不恢复 |
+| 会话状态、断线检测、重连 | 已实现并验证 | `SessionStatus` 状态机、keepalive、指数退避重连、耗尽后 `failed` 可关闭、事件 `session.status`；测试 `disconnect_reconnect_*`、`reconnect_exhaustion_*`；daemon 重启恢复见 `crates/skein-cli/tests/m6_recovery.rs` | 无法恢复崩溃前的远端 shell 进程；恢复的是同一会话 ID/参数的重新连接，历史输出不恢复 |
 | 超时与编码设置 | 已实现并验证 | 主机 `connect_timeout_ms`、keepalive、exec/SFTP 超时；会话编码 UTF-8/GBK/GB18030/Big5/Shift_JIS/EUC-JP/Latin-1/Windows-1252；测试 `m2_ssh.rs`/`encoding.rs` | 编码为流式解码，不保留不可解码字节 |
 
 ### 2.3 文件传输
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 远端 SFTP 目录浏览 | 已实现并验证（Linux 真实 OpenSSH + Windows 契约/前端） | `sftp.list` 同步 RPC（返回规范化路径、结构化 `SftpEntry[]`、权限文本、mtime、总数/截断、上限与总超时）、CLI `vela sftp ls`、GUI `FilesPage` 远端目录浏览器（导航/面包屑/上级/刷新/选文件下载/上传到当前目录/加载/空/错误态）；测试 `m2_sftp_list.rs`（Windows 通过，覆盖 dry-run/上限/超时/本机会话拒绝/方法能力与审计）、`m2_sftp.rs` 目录列表用例（WSL Kali Linux 真实 OpenSSH 通过，含排序/截断/会话目标/错误映射）、`vela-core/src/sftp.rs` 排序/权限单测、前端 `fileBrowser.test.ts` | 目录条目一次性加载后排序截断（依赖 `russh-sftp` `read_dir`）；不含目录递归/通配符传输 |
-| 文件上传 | 已实现并验证 | `sftp.put` operation，分块流、进度事件、取消、大小上限、SHA-256 校验、限速、断点续传（`.vela-part`）；CLI/GUI `FilesPage`；测试 `m2_sftp.rs` | 无 |
+| 远端 SFTP 目录浏览 | 已实现并验证（Linux 真实 OpenSSH + Windows 契约/前端） | `sftp.list` 同步 RPC（返回规范化路径、结构化 `SftpEntry[]`、权限文本、mtime、总数/截断、上限与总超时）、CLI `skein sftp ls`、GUI `FilesPage` 远端目录浏览器（导航/面包屑/上级/刷新/选文件下载/上传到当前目录/加载/空/错误态）；测试 `m2_sftp_list.rs`（Windows 通过，覆盖 dry-run/上限/超时/本机会话拒绝/方法能力与审计）、`m2_sftp.rs` 目录列表用例（WSL Kali Linux 真实 OpenSSH 通过，含排序/截断/会话目标/错误映射）、`skein-core/src/sftp.rs` 排序/权限单测、前端 `fileBrowser.test.ts` | 目录条目一次性加载后排序截断（依赖 `russh-sftp` `read_dir`）；不含目录递归/通配符传输 |
+| 文件上传 | 已实现并验证 | `sftp.put` operation，分块流、进度事件、取消、大小上限、SHA-256 校验、限速、断点续传（`.skein-part`）；CLI/GUI `FilesPage`；测试 `m2_sftp.rs` | 无 |
 | 文件下载 | 已实现并验证 | `sftp.get` operation，staging 文件、完整性校验、前缀校验续传、取消；测试 `m2_sftp.rs` | 无 |
 | 会话目标 SFTP | 已实现并验证 | 复用已有会话的 SSH 连接打开 SFTP channel；测试 `m2_sftp.rs` | 需要会话处于 `connected` |
 
@@ -62,14 +62,14 @@
 | --- | --- | --- | --- |
 | 跳板机 | 已实现并验证 | `jump_host_ids` 递归展开、环检测、引用保护；多跳真实 SSH 集成测试 `m2_proxy_jump.rs`（两跳 + SFTP） | 跳板主机必须有可认证凭据 |
 | 代理 | 已实现并验证 | SOCKS5（含用户名/密码）、HTTP CONNECT（Basic）、`proxy_credential_ref`、代理明文密码禁止出现在 URL；本地 mock 代理测试 `m2_proxy_jump.rs` | 仅支持 `socks5://` 与 `http://`；不支持 proxy auto-config/PAC |
-| 通过虚拟局域网 IP 连接 | 已实现并验证（Linux） | 主机 `network_node_id` 在连接时解析为节点当前虚拟 IP；`vela-core::ssh::apply_network_resolution` + `NetworkManager::resolve_node_ip`；测试 `resolves_network_node_target_to_current_virtual_ip`、`rejects_network_target_without_running_virtual_lan`；M3 真实 TUN/节点测试 | 节点离线/无 VIP 返回明确错误；Windows/macOS TUN 代码路径未实机 |
+| 通过虚拟局域网 IP 连接 | 已实现并验证（Linux） | 主机 `network_node_id` 在连接时解析为节点当前虚拟 IP；`skein-core::ssh::apply_network_resolution` + `NetworkManager::resolve_node_ip`；测试 `resolves_network_node_target_to_current_virtual_ip`、`rejects_network_target_without_running_virtual_lan`；M3 真实 TUN/节点测试 | 节点离线/无 VIP 返回明确错误；Windows/macOS TUN 代码路径未实机 |
 
 ### 2.5 设置、日志、状态、审计
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 设置管理 | 已实现并验证 | `settings.get/set/list` 强 schema/范围/默认值/敏感引用校验；`settings.updated` 事件与审计；CLI `vela settings`、GUI 设置页；测试 `m2_control_plane.rs` | 目前设置键见 `docs/cli-contract.md`；无 GUI 主题/语言写入 daemon（属于前端本地偏好） |
-| 日志 | 已实现并验证 | `tracing` 结构化日志、内存环形捕获、`diagnose` 脱敏日志摘要、launchd/systemd/服务日志接入；`vela diagnose --json` | 桌面直接启动 daemon 时写入 `data_dir/run/daemon-launch.log`（5 MiB 轮转）；不提供全局日志上传 |
+| 设置管理 | 已实现并验证 | `settings.get/set/list` 强 schema/范围/默认值/敏感引用校验；`settings.updated` 事件与审计；CLI `skein settings`、GUI 设置页；测试 `m2_control_plane.rs` | 目前设置键见 `docs/cli-contract.md`；无 GUI 主题/语言写入 daemon（属于前端本地偏好） |
+| 日志 | 已实现并验证 | `tracing` 结构化日志、内存环形捕获、`diagnose` 脱敏日志摘要、launchd/systemd/服务日志接入；`skein diagnose --json` | 桌面直接启动 daemon 时写入 `data_dir/run/daemon-launch.log`（5 MiB 轮转）；不提供全局日志上传 |
 | 状态 | 已实现并验证 | `system.health`、`system.version`、`forward.status`、`network.status`、`forward.traffic.history`、daemon 本地只读 `/metrics`、GUI 开始/诊断页 | 状态读取与业务能力均为本地 IPC，不开放业务 TCP/Web API；daemon 仅提供仅回环只读 Prometheus `/metrics`（默认 `127.0.0.1:9187`） |
 | 审计 | 已实现并验证 | `audit.list`/`audit.export`（NDJSON、过滤、存储层递归脱敏）、写操作与失败请求记录；测试 `m2_control_plane.rs`、`store_flow.rs` | 审计保留行数可配置；不记录秘密 |
 
@@ -77,20 +77,20 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 产品提供本地 CLI | 已实现并验证 | `crates/vela-cli`（`vela`），独立 bin，共享 `vela-core`/`vela-types`；`clap` + `serde_json` | CLI 不直接打开数据库 |
+| 产品提供本地 CLI | 已实现并验证 | `crates/skein-cli`（`skein`），独立 bin，共享 `skein-core`/`skein-types`；`clap` + `serde_json` | CLI 不直接打开数据库 |
 | CLI 调用时 daemon 必须在运行 | 已实现并验证 | 所有 RPC 必须通过 `IpcClient` 连接正在运行的 daemon；缺失 daemon 返回 `unavailable`（退出码 6）；测试 `vertical_slice.rs::health_version_missing_daemon_*` | CLI 本身不会隐式启动 daemon；GUI 提供一键启动 |
-| CLI 连接运行实例，不直接操作数据库 | 已实现并验证 | `crates/vela-ipc` 本地 IPC（Unix Socket / Windows Named Pipe）与 HMAC-SHA256 握手；CLI 无 SQLite 依赖 | 无 |
-| CLI 与 GUI 同一套能力 | 已实现并验证 | GUI `DaemonBridge` 与 CLI 使用同一 `vela-daemon` dispatcher/RPC；M3/M4/M5/M6 测试与 Xvfb 冒烟验证 CLI 写入触发 GUI 实时同步；Windows 原生验证 CLI 创建主机后 GUI 读取与事件同步 | 桌面生命周期控制（自启、启动 daemon）是 GUI 本机能力，不属于 daemon RPC |
-| AI 操作后 GUI 实时同步 | 已实现并验证 | 事件总线 + `vela-gui` 事件长连接（订阅 + `event.replay` + 缺口 resync）；测试/冒烟见 `m4_forward.rs` 与平台兼容文档阶段四记录 | GUI 只读/写经 daemon；不模拟点击 |
-| 结构化 JSON 输出 | 已实现并验证 | `vela --json` 统一 `{ok,result,error,operation_id,meta}`；所有资源有前缀 ID（`host_`/`ses_`/`op_`/`cred_`/`node_`/`svc_`/`fwd_` 等） | 人类模式为文本渲染，AI 应使用 `--json` |
-| 统一错误码 | 已实现并验证 | `vela-types::error::ErrorCode`（含 `validation_failed`、`not_found`、`conflict`、`idempotency_conflict`、`unauthorized`、`auth_failed`、`permission_denied`、`timeout`、`cancelled`、`rate_limited`、`unavailable`、`host_key_unknown`、`host_key_mismatch`、`integrity_mismatch` 等）与稳定退出码；测试 `error.rs` | 错误结构见 `docs/cli-contract.md` |
+| CLI 连接运行实例，不直接操作数据库 | 已实现并验证 | `crates/skein-ipc` 本地 IPC（Unix Socket / Windows Named Pipe）与 HMAC-SHA256 握手；CLI 无 SQLite 依赖 | 无 |
+| CLI 与 GUI 同一套能力 | 已实现并验证 | GUI `DaemonBridge` 与 CLI 使用同一 `skein-daemon` dispatcher/RPC；M3/M4/M5/M6 测试与 Xvfb 冒烟验证 CLI 写入触发 GUI 实时同步；Windows 原生验证 CLI 创建主机后 GUI 读取与事件同步 | 桌面生命周期控制（自启、启动 daemon）是 GUI 本机能力，不属于 daemon RPC |
+| AI 操作后 GUI 实时同步 | 已实现并验证 | 事件总线 + `skein-gui` 事件长连接（订阅 + `event.replay` + 缺口 resync）；测试/冒烟见 `m4_forward.rs` 与平台兼容文档阶段四记录 | GUI 只读/写经 daemon；不模拟点击 |
+| 结构化 JSON 输出 | 已实现并验证 | `skein --json` 统一 `{ok,result,error,operation_id,meta}`；所有资源有前缀 ID（`host_`/`ses_`/`op_`/`cred_`/`node_`/`svc_`/`fwd_` 等） | 人类模式为文本渲染，AI 应使用 `--json` |
+| 统一错误码 | 已实现并验证 | `skein-types::error::ErrorCode`（含 `validation_failed`、`not_found`、`conflict`、`idempotency_conflict`、`unauthorized`、`auth_failed`、`permission_denied`、`timeout`、`cancelled`、`rate_limited`、`unavailable`、`host_key_unknown`、`host_key_mismatch`、`integrity_mismatch` 等）与稳定退出码；测试 `error.rs` | 错误结构见 `docs/cli-contract.md` |
 | 异步 operation_id | 已实现并验证 | `exec.start`、`host.test_connection`、`sftp.put/get`、`network.connect`、`node.deploy` 返回 `operation_id`；持久化 `operations` 表；daemon 重启后未完成操作标记 `interrupted`；测试 `vertical_slice.rs`、`m6_recovery.rs` | 中断操作不可恢复执行；需重新提交 |
-| 查询、等待、取消 | 已实现并验证 | `operation.get/list/wait/cancel`，CLI `vela operation *`；取消传播到 exec/SFTP/网络/部署；测试 `vertical_slice.rs`、`m2_sftp.rs`、`m6_recovery.rs` | 只对声明可取消的未终态操作有效；终态取消返回 `operation_not_cancellable` |
-| 事件订阅 | 已实现并验证 | `event.subscribe/unsubscribe/replay`；`vela events` 长连接 NDJSON、`--after-seq`、topic 过滤、缺口 `resync_required`；事件清单见 `docs/event-replay.md`；转发流量历史由独立 `forward.traffic.history` 查询落库样本 | 输出/进度/实时流量事件（`forward.traffic`）仍为 ephemeral、不落盘、不可重放；历史样本不通过事件重放提供 |
+| 查询、等待、取消 | 已实现并验证 | `operation.get/list/wait/cancel`，CLI `skein operation *`；取消传播到 exec/SFTP/网络/部署；测试 `vertical_slice.rs`、`m2_sftp.rs`、`m6_recovery.rs` | 只对声明可取消的未终态操作有效；终态取消返回 `operation_not_cancellable` |
+| 事件订阅 | 已实现并验证 | `event.subscribe/unsubscribe/replay`；`skein events` 长连接 NDJSON、`--after-seq`、topic 过滤、缺口 `resync_required`；事件清单见 `docs/event-replay.md`；转发流量历史由独立 `forward.traffic.history` 查询落库样本 | 输出/进度/实时流量事件（`forward.traffic`）仍为 ephemeral、不落盘、不可重放；历史样本不通过事件重放提供 |
 | dry-run | 已实现并验证 | 全局 `--dry-run` 与请求级 `dry_run`；主机/分组/凭据/导入/网络/转发/部署/exec/SFTP 等预览；测试覆盖 | dry-run 不写库、不触发真实网络/SSH |
 | 幂等键 | 已实现并验证 | 全局 `--idempotency-key`；写操作持久化幂等结果与请求哈希，冲突返回 `idempotency_conflict`；测试 `vertical_slice.rs`、`m2_control_plane.rs` | 幂等记录保留 24 小时；不同请求复用同键返回冲突 |
-| 批量操作 | 已实现并验证 | `batch.execute` / `vela batch`，支持 `stop_on_error`、逐项 `dry_run`/幂等键、部分失败结果；测试 `vertical_slice.rs` | 敏感操作（如 `network.token.create`）禁止进入 batch |
-| 长连接会话 | 已实现并验证 | `vela events` 长连接；PTY/exec/SFTP 操作复用长连接 SSH 会话；IPC 长连接多路复用 | CLI 单次命令默认短连接，事件订阅为长连接；无 WebSocket/HTTP |
+| 批量操作 | 已实现并验证 | `batch.execute` / `skein batch`，支持 `stop_on_error`、逐项 `dry_run`/幂等键、部分失败结果；测试 `vertical_slice.rs` | 敏感操作（如 `network.token.create`）禁止进入 batch |
+| 长连接会话 | 已实现并验证 | `skein events` 长连接；PTY/exec/SFTP 操作复用长连接 SSH 会话；IPC 长连接多路复用 | CLI 单次命令默认短连接，事件订阅为长连接；无 WebSocket/HTTP |
 | 覆盖全部产品能力 | 已实现并验证 | Host/Group/Credential/Session/Exec/SFTP/Settings/Audit/Diagnose/Network/Node/Service/Forward 均有 RPC 与 CLI；`system.version` 动态列出所有方法 | 桌面自启/托盘属于本机桌面壳，不在 daemon RPC；其状态由 GUI 读取 |
 | 凭据不暴露，只传 credential_ref | 已实现并验证 | `credential.import` 只从 stdin 单向写保险库，响应仅元数据；主机/代理只存 `credential_ref`；内存/磁盘/日志无明文测试 `m2_credentials.rs`、`vault.rs`、`m2_ssh.rs` | AI 不应也无法读取秘密；不可用凭据返回 `credential_not_found` |
 
@@ -98,17 +98,17 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 目标机运行节点程序，主动连接协调/中继 | 已实现并验证（Linux；Windows 原生 `--no-tun`） | `crates/vela-agent`（Ed25519 身份、CSR/PoP、入网/续期/吊销、QUIC/TCP 回退、心跳、自动重连）；测试 `m3_identity.rs`、`m3_runtime.rs`、`m5_failover.rs`；Windows 原生验证 server init/run、agent 入网与 daemon 双节点 `--no-tun` 直连 QUIC | Windows 原生 `--no-tun` 已验证；2026-12-27 管理员验收已验证单机 Wintun 适配器/IP/路由/清理，Windows 跨机 TUN 数据面仍未实机；macOS Agent 未原生验证 |
-| 本地节点加入同一服务器，组成虚拟局域网 | 已实现并验证 | daemon 内嵌 `vela-network` 节点；`vela network connect/status/disconnect`；M3 双节点真实 TUN/ICMP 测试 | 需要用户部署协调/中继服务器 |
-| 自动组成虚拟局域网与虚拟 IP | 已实现并验证 | `network` 配置、协调服务器 VIP 分配、`network.node.state`、`vela vip list`；测试 `m3_runtime.rs`、`m3_network.rs` | 节点离线时 VIP 不可用；VIP 分配由协调服务器权威决定 |
-| 本地虚拟网卡和虚拟网段路由 | 已实现并验证（Linux；Windows 单机 Wintun 2026-12-27 管理员验收通过） | Linux `/dev/net/tun`（`IFF_TUN|IFF_NO_PI`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理、不改默认路由）；Windows Wintun 0.14.1 官方哈希打包与动态加载、路由冲突检查修复 + Windows 单测；2026-12-27 管理员实测 `Vela` 适配器/`/32` VIP/网段路由/`Set-NetIPInterface -NlMtuBytes`/metric/默认路由不变/断开清理；macOS utun 代码路径；测试 `m3_tun.rs` | Windows 单机适配器/IP/路由/MTU/metric/清理已实测；Windows 跨机 Wintun 数据面、macOS utun 未实机 |
+| 目标机运行节点程序，主动连接协调/中继 | 已实现并验证（Linux；Windows 原生 `--no-tun`） | `crates/skein-agent`（Ed25519 身份、CSR/PoP、入网/续期/吊销、QUIC/TCP 回退、心跳、自动重连）；测试 `m3_identity.rs`、`m3_runtime.rs`、`m5_failover.rs`；Windows 原生验证 server init/run、agent 入网与 daemon 双节点 `--no-tun` 直连 QUIC | Windows 原生 `--no-tun` 已验证；2026-12-27 管理员验收已验证单机 Wintun 适配器/IP/路由/清理，Windows 跨机 TUN 数据面仍未实机；macOS Agent 未原生验证 |
+| 本地节点加入同一服务器，组成虚拟局域网 | 已实现并验证 | daemon 内嵌 `skein-network` 节点；`skein network connect/status/disconnect`；M3 双节点真实 TUN/ICMP 测试 | 需要用户部署协调/中继服务器 |
+| 自动组成虚拟局域网与虚拟 IP | 已实现并验证 | `network` 配置、协调服务器 VIP 分配、`network.node.state`、`skein vip list`；测试 `m3_runtime.rs`、`m3_network.rs` | 节点离线时 VIP 不可用；VIP 分配由协调服务器权威决定 |
+| 本地虚拟网卡和虚拟网段路由 | 已实现并验证（Linux；Windows 单机 Wintun 2026-12-27 管理员验收通过） | Linux `/dev/net/tun`（`IFF_TUN|IFF_NO_PI`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理、不改默认路由）；Windows Wintun 0.14.1 官方哈希打包与动态加载、路由冲突检查修复 + Windows 单测；2026-12-27 管理员实测 `Skein` 适配器/`/32` VIP/网段路由/`Set-NetIPInterface -NlMtuBytes`/metric/默认路由不变/断开清理；macOS utun 代码路径；测试 `m3_tun.rs` | Windows 单机适配器/IP/路由/MTU/metric/清理已实测；Windows 跨机 Wintun 数据面、macOS utun 未实机 |
 | 浏览器等本地程序访问虚拟局域网服务 | 已实现（Linux） | TUN 模式安装主机路由；M3 真实内核 ICMP 与 TCP/UDP 转发测试 | 实际浏览器访问未自动化；依赖本机路由与目标服务监听 |
 | SSH 管理器通过虚拟 IP 访问目标机 | 已实现并验证 | 主机 `network_node_id` → 节点当前 VIP 解析（见 2.4） | 同上 |
 | 目标机无需开放入站端口 | 已实现并验证 | 节点主动出站连接协调/中继；NAT 出站打洞/中继；测试 `m3_runtime.rs` | 仍需允许出站 UDP/TCP；严格防火墙可能只允许中继 |
 | 部署节点程序 / 安装 Agent / 注册令牌或安装命令 / 从已知 SSH 主机部署 | 已实现并验证（Linux） | `node.install-command` 生成 Linux systemd user/system、macOS LaunchAgent、Windows 服务命令；`network.token.create` 生成一次性短期注册令牌；`node.deploy` 通过已知 SSH 主机上传 Agent、校验 SHA-256、0600 临时令牌、enroll 后删除、支持 `systemd_user|systemd_system|user_process|files_only`；测试 `m3_deploy.rs` | 远程 Windows SSH 部署未实现（仅安装命令模板）；安装命令中一次性 token 需由用户当作秘密处理 |
-| AI 可通过 CLI 完成注册、部署、状态 | 已实现并验证 | `vela network token create`、`vela node list/enroll/deploy/install-command/revoke`、`vela network status`；dry-run/幂等/operation wait/cancel | token 输出只返回一次，不写入数据库/审计 |
+| AI 可通过 CLI 完成注册、部署、状态 | 已实现并验证 | `skein network token create`、`skein node list/enroll/deploy/install-command/revoke`、`skein network status`；dry-run/幂等/operation wait/cancel | token 输出只返回一次，不写入数据库/审计 |
 | 客户端不内置服务器，用户填写服务器地址 | 已实现并验证 | `NetworkConnectParams` 无默认 URL；`server` 配置由用户填写；`node install-command` 使用用户提供地址；测试 `example_config_is_valid_and_has_no_builtin_server_defaults` | 无 |
-| 客户端/服务端程序分离 | 已实现并验证 | 客户端 `vela-gui`/`vela-daemon`/`vela`/`vela-agent`；服务端 `vela-server` 独立 bin 与部署资产 | 无 |
+| 客户端/服务端程序分离 | 已实现并验证 | 客户端 `skein-gui`/`skein-daemon`/`skein`/`skein-agent`；服务端 `skein-server` 独立 bin 与部署资产 | 无 |
 
 ## 5. P2P 内网穿透
 
@@ -116,9 +116,9 @@
 | --- | --- | --- | --- |
 | 虚拟局域网负责机器互通/P2P/中继，端口转发负责服务级 | 已实现并验证 | `docs/network-boundaries.md`；`network/node/virtual_ip` 与 `service/forward/local_port` 资源分离；M4 双节点转发测试 | 无 |
 | 复用虚拟局域网连通性，不重复打洞/中继/网卡/路由 | 已实现并验证 | `ForwardManager` 直接绑定本机回环端口并通过 `NetworkManager` 的虚拟网段/已有路径连接；M4 测试断言启停前后宿主/netns 网卡与默认路由不变 | `loopback_proxy` 模式同样只经 VIP/TUN/既有直连或中继，不创建额外网卡/路由 |
-| 目标节点侧 `127.0.0.1` 服务代理 | 已实现并验证（Linux 真实 TUN/netns + Windows 引擎/契约） | 目标 Agent `AgentConfig.service_proxies` 显式白名单（仅 `127.0.0.1`，最多 32 项、重复端口拒绝），在 `<VIP>:<virtual_port>` 对 TCP/UDP 做字节转发并统计/记录错误；`vela-agent`/`network connect`/`node deploy`/`node install-command`/GUI 网络页可配置 `--service-proxy tcp:8080=8080`；内嵌节点白名单经 schema v9 持久化并随 `auto_connect` 恢复，`NetworkStatus.service_proxies` 与 `vela network status` 返回实时快照；`service.target_binding=loopback_proxy` 在服务/转发持久化与 GUI/CLI 展示并写审计；目标声明 `service-proxy` 能力，`forward start` 缺失时 `degraded`（`target_service_proxy_unavailable`）；内嵌节点监听/错误/停止状态转成 `service.proxy.state` 事件，GUI 以快照初始化并结合事件更新；测试：`service_proxy.rs` 真实 TCP/UDP 回环转发与清理/状态事件单测（Windows 通过）、`m4_service_proxy_contract.rs`、`vela-agent/tests/cli.rs`、`service_target_binding.rs`、store v8→v9 迁移与往返、daemon 参数/能力单测、前端快照合并 vitest；`m4_forward.rs` 真实 TUN/netns 双节点场景在 WSL Kali 通过（直连/中继经 loopback 代理转发、能力/绑定/审计、无新增网卡路由） | Windows 真实 Wintun 跨机路径仍未实机验证；远程独立 Agent 的状态经日志/`run --json` 暴露，无反向状态通道（配置随部署/安装命令落地） |
-| AI CLI 资源命名分开 | 已实现并验证 | `vela network/node/vip` 与 `vela service/forward` 独立子命令与 RPC；`ServiceId`/`ForwardId` 独立前缀；`system.version` 列出全部方法 | 无 |
-| 打洞成功数据面不走服务器；失败回退中继 | 已实现并验证 | `vela-network` QUIC 直连优先、失败回退中继、中继→直连升级；M3/M4 真实双节点测试验证抓包密文与路径切换 | 真实对称 NAT/物理网卡切换未验证；NAT 类型为 `cone|unknown` 启发式 |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现并验证（Linux 真实 TUN/netns + Windows 引擎/契约） | 目标 Agent `AgentConfig.service_proxies` 显式白名单（仅 `127.0.0.1`，最多 32 项、重复端口拒绝），在 `<VIP>:<virtual_port>` 对 TCP/UDP 做字节转发并统计/记录错误；`skein-agent`/`network connect`/`node deploy`/`node install-command`/GUI 网络页可配置 `--service-proxy tcp:8080=8080`；内嵌节点白名单经 schema v9 持久化并随 `auto_connect` 恢复，`NetworkStatus.service_proxies` 与 `skein network status` 返回实时快照；`service.target_binding=loopback_proxy` 在服务/转发持久化与 GUI/CLI 展示并写审计；目标声明 `service-proxy` 能力，`forward start` 缺失时 `degraded`（`target_service_proxy_unavailable`）；内嵌节点监听/错误/停止状态转成 `service.proxy.state` 事件，GUI 以快照初始化并结合事件更新；测试：`service_proxy.rs` 真实 TCP/UDP 回环转发与清理/状态事件单测（Windows 通过）、`m4_service_proxy_contract.rs`、`skein-agent/tests/cli.rs`、`service_target_binding.rs`、store v8→v9 迁移与往返、daemon 参数/能力单测、前端快照合并 vitest；`m4_forward.rs` 真实 TUN/netns 双节点场景在 WSL Kali 通过（直连/中继经 loopback 代理转发、能力/绑定/审计、无新增网卡路由） | Windows 真实 Wintun 跨机路径仍未实机验证；远程独立 Agent 的状态经日志/`run --json` 暴露，无反向状态通道（配置随部署/安装命令落地） |
+| AI CLI 资源命名分开 | 已实现并验证 | `skein network/node/vip` 与 `skein service/forward` 独立子命令与 RPC；`ServiceId`/`ForwardId` 独立前缀；`system.version` 列出全部方法 | 无 |
+| 打洞成功数据面不走服务器；失败回退中继 | 已实现并验证 | `skein-network` QUIC 直连优先、失败回退中继、中继→直连升级；M3/M4 真实双节点测试验证抓包密文与路径切换 | 真实对称 NAT/物理网卡切换未验证；NAT 类型为 `cone|unknown` 启发式 |
 | 信令协调仍需要 | 已实现并验证 | 协调服务器负责地址交换、票据签发、在线状态；数据面路径事件/状态 | 无 |
 | 与虚拟局域网不冲突 | 已实现并验证 | 同一 `NetworkManager`/TUN 单一实例；`forward` 不创建接口/默认路由；M4 断言无新增网卡/路由 | 无 |
 
@@ -126,9 +126,9 @@
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| GUI 和 CLI 实时显示虚拟局域网状态 | 已实现并验证 | `network.status` 快照 + `network.node.state` / `network.path.changed` 事件；GUI `NetworkPage`；CLI `vela network status`；M4 事件序列测试 | 状态是快照+事件；GUI 使用事件驱动刷新 |
-| 虚拟网卡状态、接口名、本地 VIP、虚拟网段、路由状态 | 已实现并验证 | `NetworkStatus.interface`/`virtual_cidr`/`local_node`/`route` 字段；Linux TUN 实测 | 具体字段见 `docs/cli-contract.md` / `vela-types/src/network.rs` |
-| 节点在线状态、虚拟 IP | 已实现并验证 | `nodes[]`/`local_node`；`network.node.list`、`vela vip list` | 在线状态依赖协调服务器心跳/TTL |
+| GUI 和 CLI 实时显示虚拟局域网状态 | 已实现并验证 | `network.status` 快照 + `network.node.state` / `network.path.changed` 事件；GUI `NetworkPage`；CLI `skein network status`；M4 事件序列测试 | 状态是快照+事件；GUI 使用事件驱动刷新 |
+| 虚拟网卡状态、接口名、本地 VIP、虚拟网段、路由状态 | 已实现并验证 | `NetworkStatus.interface`/`virtual_cidr`/`local_node`/`route` 字段；Linux TUN 实测 | 具体字段见 `docs/cli-contract.md` / `skein-types/src/network.rs` |
+| 节点在线状态、虚拟 IP | 已实现并验证 | `nodes[]`/`local_node`；`network.node.list`、`skein vip list` | 在线状态依赖协调服务器心跳/TTL |
 | 每对端路径：P2P 直连/中继/不可达 | 已实现并验证 | `PeerPathState.path`（`direct`/`relayed`/`unreachable` 等）、`reason`、`updated_at`；M3/M4 测试 | 无 |
 | 当前服务器地址、服务器角色 | 已实现并验证 | `NetworkStatus.server`、`server_role`（`signaling_only`/`signaling_and_relay`） | 无 |
 | 直连地址、候选地址、NAT 类型（可选） | 已实现（真实公网 NAT 未实机） | `direct_addr`/`candidate_addrs`/`nat_type`（`open|cone|symmetric|unknown`）；协调 UDP 端口 STUN 风格 Binding 端点；节点多观测点 `nat_observations` 上报；`classify_nat` 单测、`NodeNet::probe_binding` 单测与 `m3_runtime` 双节点测试（回环环境判定 `open`） | 真实公网对称 NAT/多物理网卡未实机；单观测点仍为端口保持/host 命中启发式 |
@@ -136,34 +136,34 @@
 | 路径变化事件 | 已实现并验证 | `network.path.changed` 持久事件（直连建立、回退中继、升级直连、断开等），可订阅/重放；M3/M4 测试 | episodic 路径更新频繁时受事件限流影响 |
 | 中继服务器信息、中继会话 ID、配额 | 已实现并验证 | `RelayInfo`、`relay_session_id`、`relay_quota`/`node_usage`；中继票据不出现在状态中；`m3_limits.rs` | 配额按节点/UTC 月周期；跨主机共享依赖 WeakState 后端 |
 | MTU、接口 metric | 已实现 | `NetworkStatus.mtu`/`interface_metric`；Linux TUN 配置与测试；Windows `Set-NetIPInterface -NlMtuBytes` 与 `Get-NetIPInterface.NlMtu` 验收 | Linux 实测；Windows Wintun `NlMtu=1380`/metric=5300 已由 2026-12-27 管理员验收；macOS 未实机 |
-| 路径状态动态更新、GUI/CLI 可订阅 | 已实现并验证 | `events.subscribe`/`vela events --topic network.*`；GUI 事件桥接；M3/M4 测试 | 无 |
+| 路径状态动态更新、GUI/CLI 可订阅 | 已实现并验证 | `events.subscribe`/`skein events --topic network.*`；GUI 事件桥接；M3/M4 测试 | 无 |
 
 ## 7. 中继与协调服务器
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| 信令协调与数据中继分离 | 已实现并验证 | `vela-server` 的 `signaling_only` 与 `signaling_and_relay` 角色；独立监听器/进程/Compose/K8s 清单；配置校验 | 单进程合并模式仅便利开发/小规模 |
+| 信令协调与数据中继分离 | 已实现并验证 | `skein-server` 的 `signaling_only` 与 `signaling_and_relay` 角色；独立监听器/进程/Compose/K8s 清单；配置校验 | 单进程合并模式仅便利开发/小规模 |
 | 协调：注册、鉴权、地址交换、NAT 辅助、中继分配 | 已实现并验证 | `node.hello`/`peer.sync`/`peer.address_update`/`relay.allocate`/`relay.release`/`cert.renew`/`heartbeat`/`goodbye`/`events.subscribe`；测试 `m3_identity.rs`、`m3_runtime.rs`、`m5_operations.rs` | 无 |
-| 中继透明字节流，不解析 SSH/应用协议 | 已实现并验证 | `crates/vela-server/src/relay.rs` 只转发 bytes；内层 TLS 1.3 mTLS 节点间加密；测试抓取密文断言 | 无法防流量分析（长度/时序）；中继不解析明文 |
+| 中继透明字节流，不解析 SSH/应用协议 | 已实现并验证 | `crates/skein-server/src/relay.rs` 只转发 bytes；内层 TLS 1.3 mTLS 节点间加密；测试抓取密文断言 | 无法防流量分析（长度/时序）；中继不解析明文 |
 | 节点主动出站连接中继 | 已实现并验证 | `relay_client` 主动连接；节点无需入站端口；测试 `m3_runtime.rs` | 仍需出站网络可达 |
 | 端到端加密，中继不可见明文 | 已实现并验证 | `vela-node-e2e/1` 内层 TLS 1.3 mTLS，证书绑定 `node_id`；测试断言中继抓包不含明文 | 密钥/证书轮换需重连，未实现无中断数据面热轮换 |
 | 节点身份证书/密钥/mTLS，非简单共享令牌 | 已实现并验证 | Ed25519 节点身份、Node CA/Admin CA 分离、CSR/PoP、证书签发/续期/吊销；匿名注册后认证 RPC 强制 mTLS；`cert ca-cutover` 自动双信任、节点 ACK 门禁、提升/清理及 TLS 热加载（`coordination.rs`、`ca_cutover.rs`、`admin.rs`、`runtime.rs`）；服务器 2 项 CA 切换测试与 agent 双信任重连测试通过 | 多实例不共享数据目录时需分发同一 rollover CA 文件并预生产演练 |
-| 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现（真实外部实例待验证） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享/内存/Redis/etcd 实现；共享 `server_instances`/`node_presence`/`pending_relays`/`relay_load` 与月度用量（SQLite `node_usage_periods`、Redis `HINCRBY`/`HMGET`、etcd `/v3/kv/txn` VERSION CAS），relay 配额全部经 `WeakState`；Redis/etcd 由 `vela-server` 10 项单测与进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、认证、熔断、`fail`/`memory` 回退、共享配额并发累加与 `request_timeout_ms` 全往返/队列超时 | 跨主机共享 SQLite 仅限同机/共享卷；Redis/etcd 尚未连接真实实例（本机/WSL 无对应服务，Docker/K8s 未实机），未在高延迟多区域验证 |
+| 短期令牌鉴权、会话配对、弱状态/可水平扩展 | 已实现（真实外部实例待验证） | 一次性短期注册令牌（哈希存储、原子消费、恒定时间比较）；短期 Ed25519 中继票据；`WeakState` 抽象 + SQLite 共享/内存/Redis/etcd 实现；共享 `server_instances`/`node_presence`/`pending_relays`/`relay_load` 与月度用量（SQLite `node_usage_periods`、Redis `HINCRBY`/`HMGET`、etcd `/v3/kv/txn` VERSION CAS），relay 配额全部经 `WeakState`；Redis/etcd 由 `skein-server` 10 项单测与进程内 RESP2/HTTP JSON 假服务覆盖共享读写、TTL 过滤、prune、认证、熔断、`fail`/`memory` 回退、共享配额并发累加与 `request_timeout_ms` 全往返/队列超时 | 跨主机共享 SQLite 仅限同机/共享卷；Redis/etcd 尚未连接真实实例（本机/WSL 无对应服务，Docker/K8s 未实机），未在高延迟多区域验证 |
 | 每节点/每租户带宽、并发、时长、流量配额 | 已实现并验证（真实外部实例待验证） | 带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、租户维度；月度用量经 `WeakState` 共享（SQLite/内存/Redis/etcd），`on_unavailable=memory` 时回退本地 `server.db`；测试 `m3_limits.rs`、`m5_operations.rs`、`shared_state` 配额并发与回退单测 | 租户配额边界需按部署配置；真实 Redis/etcd 与跨主机高延迟未实机，降级窗口内跨实例配额一致性暂停 |
 | 限流、防滥用、黑白名单、异常连接检测 | 已实现并验证 | 连接速率限制、认证失败封禁、allow/deny 名单、待配对会话上限、异常拒绝指标；测试 `m3_limits.rs` | 无 GeoIP/威胁情报；异常检测基于速率/失败/配额 |
 | 完整可观测性：指标、日志、追踪、审计 | 已实现并验证（除实机外部栈） | 服务器 Prometheus `/metrics`（延迟直方图/错误/配额/路径/共享状态）与 `/livez`/`/readyz`/`/status`；daemon 本地只读 `/metrics`（RPC 方法计数/错误/延迟直方图、幂等重放、IPC/事件/操作/转发聚合/历史样本数，仅回环，默认 `127.0.0.1:9187`）；JSON/文本日志、OTLP/HTTP JSON 追踪（默认关闭、采样、脱敏）、审计与配置热加载记录；测试 `m5_operations.rs`、`m6_observability.rs` | Docker/K8s 实际拉起未验证；OTLP 本机测试通过 mock collector，未验证真实后端；daemon `/metrics` 未接入完整 Prometheus 实机抓取栈，但真实 HTTP 响应/404/405/非回环拒绝已集成测试 |
 | 配置热加载、健康检查、灰度、优雅下线 | 已实现并验证 | 文件哈希+SIGHUP+mTLS admin `reload`；先绑新监听再停旧；`/readyz` 503 排水；`server.draining` 迁移；`rollout set-canary`；`drain`/`resume`；证书/票据轮换；测试 `m5_operations.rs` | 生产真实负载均衡/K8s 长时间稳定性未验证 |
 | 多区域、多实例、水平扩展 | 已实现（架构与资产），验证受限 | `relay` 目录、区域/优先级/负载/权重调度、实例心跳与节点在线同步、故障切换；`WeakState` 支持 Redis/etcd 外部共享弱状态与月度配额/不可用回退；Compose/K8s 多副本清单与 `--profile shared-state` 示例；M5 与适配器单测 | 真实 Redis/etcd 与 K8s 未实机；跨主机持久状态（`server.db`：节点/VIP/令牌/审计）仍需共享数据层方案，月度配额不再要求共享 `server.db` |
-| 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/vela-server` 独立 bin、`vela-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
+| 服务器程序与客户端分离，用户自行部署 | 已实现并验证 | `crates/skein-server` 独立 bin、`skein-server init/run/status/reload/drain/...`；`docs/deployment.md`；客户端无默认地址 | 无 |
 | 协议版本化/能力协商/QUIC 优先 TCP 回退/连接恢复/地址重协商/断线重连/优雅关闭/幂等/异步 operation/统一错误/事件流 | 已实现并验证 | Agent/Server `[1,1]` 版本/能力协商，QUIC 优先 + TCP/TLS 回退，QUIC 同端口 UDP mux，心跳/重连/故障端点，优雅排水，幂等分配/操作状态与统一错误；新增本端或对端任一侧候选变化触发的 make-before-break 直连重协商、服务端 active QUIC migration（`transport.rs` socket 重绑定迁移单测）；测试 `m3_*`/`m5_*` 与 WSL `m3_tun` 单侧候选注入用例（运行时候选提供者测试钩子仅替换较小 `node_id` 侧候选，对端保持宿主枚举基线） | 真实 Wi-Fi/蜂窝/多物理网卡切换与公网 NAT 未实机验证 |
 
 ## 8. 三个开源项目组合关系
 
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
-| SSH 连接管理器为核心 | 已实现并验证 | `vela-core` + `vela-daemon` + `vela-gui` + `vela`；SSH/PTY/SFTP/跳板/代理为稳定主链路 | 无 |
-| P2P 内网穿透复用虚拟局域网直连 | 已实现并验证 | `vela-core::forward` + `vela-daemon::forward`；M4 真实双节点测试 | 不重复实现底层打洞/中继 |
-| 目标机节点 Agent 为正规程序 | 已实现并验证 | `vela-agent` 身份、出站连接、enroll/run/install-command/deploy；无隐蔽持久化/C2 语义；Windows 原生 `--no-tun` 运行已验证 | 远程 Windows SSH 部署未实现（仅安装命令模板）；Windows 单机 Wintun 需管理员权限且已通过验收，跨机 TUN 数据面仍未实机 |
+| SSH 连接管理器为核心 | 已实现并验证 | `skein-core` + `skein-daemon` + `skein-gui` + `skein`；SSH/PTY/SFTP/跳板/代理为稳定主链路 | 无 |
+| P2P 内网穿透复用虚拟局域网直连 | 已实现并验证 | `skein-core::forward` + `skein-daemon::forward`；M4 真实双节点测试 | 不重复实现底层打洞/中继 |
+| 目标机节点 Agent 为正规程序 | 已实现并验证 | `skein-agent` 身份、出站连接、enroll/run/install-command/deploy；无隐蔽持久化/C2 语义；Windows 原生 `--no-tun` 运行已验证 | 远程 Windows SSH 部署未实现（仅安装命令模板）；Windows 单机 Wintun 需管理员权限且已通过验收，跨机 TUN 数据面仍未实机 |
 | 统一 GUI、统一 CLI、统一状态 | 已实现并验证 | 单一 daemon/事件总线；GUI/CLI 共享 IPC 与状态；Xvfb 冒烟与端到端测试 | 桌面壳生命周期控制为本地补充能力，不在 daemon RPC |
 
 ## 9. 技术选型
@@ -171,17 +171,17 @@
 | 要求 | 状态 | 实现与证据 | 限制/说明 |
 | --- | --- | --- | --- |
 | Rust | 已实现 | workspace edition 2024，Rust 1.92+（当前 1.100.1） | 无 |
-| GUI：Tauri + Rust，前端 React/Vue/Svelte | 已实现并验证（Linux；Windows 原生） | Tauri 2.13 + React 19 + TypeScript + Vite 8；`crates/vela-gui`；Windows WebView2 原生实测窗口/托盘/单实例/自启 | Windows 原生 WebView2 已验证；macOS 原生桌面验收待做 |
-| 核心逻辑共享 crate | 已实现 | `vela-types`/`vela-core`/`vela-network`/`vela-store`/`vela-ipc` 被 daemon/CLI/GUI/agent/server 共享 | 无 |
-| 本地 CLI 独立 bin，共享 core | 已实现 | `crates/vela-cli` 产出 `vela`；无 SQLite 直连 | 无 |
-| 目标机 Agent Rust 编译各平台 | 已实现并验证（Linux；Windows 原生 `--no-tun`） | `crates/vela-agent`；`.github/workflows/ci.yml` Windows/macOS 编译与单测；Windows 原生运行 `--no-tun` 已实测 | Windows Wintun 模式需管理员；单机网卡/IP/路由/清理已通过 2026-12-27 管理员验收，跨机数据面未实机；macOS 原生运行未验证 |
+| GUI：Tauri + Rust，前端 React/Vue/Svelte | 已实现并验证（Linux；Windows 原生） | Tauri 2.13 + React 19 + TypeScript + Vite 8；`crates/skein-gui`；Windows WebView2 原生实测窗口/托盘/单实例/自启 | Windows 原生 WebView2 已验证；macOS 原生桌面验收待做 |
+| 核心逻辑共享 crate | 已实现 | `skein-types`/`skein-core`/`skein-network`/`skein-store`/`skein-ipc` 被 daemon/CLI/GUI/agent/server 共享 | 无 |
+| 本地 CLI 独立 bin，共享 core | 已实现 | `crates/skein-cli` 产出 `skein`；无 SQLite 直连 | 无 |
+| 目标机 Agent Rust 编译各平台 | 已实现并验证（Linux；Windows 原生 `--no-tun`） | `crates/skein-agent`；`.github/workflows/ci.yml` Windows/macOS 编译与单测；Windows 原生运行 `--no-tun` 已实测 | Windows Wintun 模式需管理员；单机网卡/IP/路由/清理已通过 2026-12-27 管理员验收，跨机数据面未实机；macOS 原生运行未验证 |
 | SSH：优先 russh | 已实现并验证 | `russh 0.66.2` + `russh-sftp 4.0`；真实 OpenSSH 集成测试 | 无 |
-| 终端：portable-pty | **已实现并验证（Windows 原生；Linux/macOS 共享 Unix 代码路径未原生实测）** | 依赖 `portable-pty 0.9.0`（`Cargo.toml`/`Cargo.lock`）；`crates/vela-types/src/session.rs` 新增 `SessionKind::{Ssh,Local}`、`host_id: Option<HostId>`、`shell/args/cwd`；`crates/vela-daemon/src/sessions.rs` 实现 `open_local`/本机 actor（ConPTY `ESC[6n` 应答、输出环形缓冲、20ms/16KiB 事件、输入/resize/关闭/自然退出）；CLI `--local [--shell] [--cwd] [-- args...]` 与 GUI 打开会话对话框/会话页；测试 `crates/vela-cli/tests/m2_local_pty.rs` 3 项（Windows 原生通过：显式 `cmd.exe`、默认 PowerShell、输入/resize/退出、审计/幂等/事件、参数校验与 `exec/sftp` 拒绝）、`vela-types` 3 项与 `vela-daemon` 3 项单测 | 本机 shell 以 daemon 运行账户权限执行，不经过 SSH、不读取主机凭据；不写 `sessions` 检查点，不跨 daemon 重启恢复；`exec --session`/`sftp --session` 对本地 shell 返回 `invalid_request`；Linux/macOS 尚未在原生环境运行本轮改动 |
+| 终端：portable-pty | **已实现并验证（Windows 原生；Linux/macOS 共享 Unix 代码路径未原生实测）** | 依赖 `portable-pty 0.9.0`（`Cargo.toml`/`Cargo.lock`）；`crates/skein-types/src/session.rs` 新增 `SessionKind::{Ssh,Local}`、`host_id: Option<HostId>`、`shell/args/cwd`；`crates/skein-daemon/src/sessions.rs` 实现 `open_local`/本机 actor（ConPTY `ESC[6n` 应答、输出环形缓冲、20ms/16KiB 事件、输入/resize/关闭/自然退出）；CLI `--local [--shell] [--cwd] [-- args...]` 与 GUI 打开会话对话框/会话页；测试 `crates/skein-cli/tests/m2_local_pty.rs` 3 项（Windows 原生通过：显式 `cmd.exe`、默认 PowerShell、输入/resize/退出、审计/幂等/事件、参数校验与 `exec/sftp` 拒绝）、`skein-types` 3 项与 `skein-daemon` 3 项单测 | 本机 shell 以 daemon 运行账户权限执行，不经过 SSH、不读取主机凭据；不写 `sessions` 检查点，不跨 daemon 重启恢复；`exec --session`/`sftp --session` 对本地 shell 返回 `invalid_request`；Linux/macOS 尚未在原生环境运行本轮改动 |
 | CLI：clap + serde_json | 已实现 | `clap 4.6`、`serde_json 1.0` | 无 |
-| 存储：SQLite/rusqlite + serde | 已实现 | `rusqlite 0.44` bundled、WAL、校验和迁移 v1–v9、serde JSON 字段；`vela-store` | 无 |
-| 本地 IPC：Unix Socket / Windows Named Pipe | 已实现并验证 | `vela-ipc`；Unix socket 路径长度/权限/陈旧清理；Windows Named Pipe 当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；Windows 原生运行时验证 daemon 管道仅当前用户 DACL（SDDL `D:(A;;0x12019f;;;S-1-5-21-...-1001)`）与令牌文件受保护 ACL | 数据库文件 ACL 仍依赖用户数据目录 ACL，未额外校验 |
-| 虚拟网卡：Wintun / Linux/macOS TUN/TAP | 已实现（Linux 实测；Windows Wintun 打包/加载、单机适配器/IP/路由/清理已通过 2026-12-27 管理员验收） | `vela-network/src/tun/{linux,windows,macos}.rs`；Linux `/dev/net/tun` 真实测试；Windows 动态加载 Wintun 0.14.1、官方哈希与包内路径修正、`Set-NetIPInterface -NlMtuBytes`、路由冲突检查修复与单测；2026-12-27 管理员验收实测适配器/`/32` VIP/虚拟网段路由/MTU/metric/默认路由不变/断开清理；macOS utun；不修改默认路由 | Windows 跨机 Wintun 数据面/转发仍未实机；macOS utun 未实机 |
-| P2P/中继优先复用成熟实现，core 统一管理 | 设计取舍已落地，验证受限 | 研究参考 `Gullix` 与 `ligolo-ng`（`docs/reference-projects.md`）；为避免协议/虚拟网卡/配额/中继边界不匹配，在 `vela-network` 中实现统一协议与数据面，由 `vela-core`/daemon 管理 | 未直接嵌入 Gullix/ligolo-ng；不是“从零重复造轮子”的细节原因见参考项目文档；若要求强制复用第三方运行时，需要重新评估协议与许可证 |
+| 存储：SQLite/rusqlite + serde | 已实现 | `rusqlite 0.44` bundled、WAL、校验和迁移 v1–v9、serde JSON 字段；`skein-store` | 无 |
+| 本地 IPC：Unix Socket / Windows Named Pipe | 已实现并验证 | `skein-ipc`；Unix socket 路径长度/权限/陈旧清理；Windows Named Pipe 当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；Windows 原生运行时验证 daemon 管道仅当前用户 DACL（SDDL `D:(A;;0x12019f;;;S-1-5-21-...-1001)`）与令牌文件受保护 ACL | 数据库文件 ACL 仍依赖用户数据目录 ACL，未额外校验 |
+| 虚拟网卡：Wintun / Linux/macOS TUN/TAP | 已实现（Linux 实测；Windows Wintun 打包/加载、单机适配器/IP/路由/清理已通过 2026-12-27 管理员验收） | `skein-network/src/tun/{linux,windows,macos}.rs`；Linux `/dev/net/tun` 真实测试；Windows 动态加载 Wintun 0.14.1、官方哈希与包内路径修正、`Set-NetIPInterface -NlMtuBytes`、路由冲突检查修复与单测；2026-12-27 管理员验收实测适配器/`/32` VIP/虚拟网段路由/MTU/metric/默认路由不变/断开清理；macOS utun；不修改默认路由 | Windows 跨机 Wintun 数据面/转发仍未实机；macOS utun 未实机 |
+| P2P/中继优先复用成熟实现，core 统一管理 | 设计取舍已落地，验证受限 | 研究参考 `Gullix` 与 `ligolo-ng`（`docs/reference-projects.md`）；为避免协议/虚拟网卡/配额/中继边界不匹配，在 `skein-network` 中实现统一协议与数据面，由 `skein-core`/daemon 管理 | 未直接嵌入 Gullix/ligolo-ng；不是“从零重复造轮子”的细节原因见参考项目文档；若要求强制复用第三方运行时，需要重新评估协议与许可证 |
 
 ## 10. 输出要求
 
@@ -189,9 +189,9 @@
 | --- | --- | --- |
 | 按成熟产品标准设计，不按最小可用版本 | 已实现 | 完整架构、统一错误模型、幂等/审计/脱敏、证书/mTLS、配额/限流、可观测性、部署资产、崩溃恢复、跨平台打包/签名模板与需求追踪表 |
 | 不设计成 Web 服务器产品 | 已实现并验证 | 控制面仅本地 IPC，无监听 TCP HTTP API；所有 CLI/GUI 经 Unix Socket/Named Pipe；`health` 证明 daemon 不开放网络端口 |
-| AI 接口是本地 CLI，不模拟点击 GUI | 已实现并验证 | `vela` 直接调用 daemon RPC；无 UI 自动化；GUI/CLI 同源能力 |
-| 节点部署不是 C2 载荷 | 已实现并验证 | `vela-agent` 是正规节点/服务程序，安装命令与 systemd/launchd/WinSW 模板公开透明；无隐藏嵌套/回连 C2 行为 |
-| 不重复设计两套打洞/中继/虚拟网卡 | 已实现并验证 | 只有 `vela-network`/`NetworkManager` 一套数据面；`forward` 复用其路径；M4 断言无第二张网卡/路由 |
+| AI 接口是本地 CLI，不模拟点击 GUI | 已实现并验证 | `skein` 直接调用 daemon RPC；无 UI 自动化；GUI/CLI 同源能力 |
+| 节点部署不是 C2 载荷 | 已实现并验证 | `skein-agent` 是正规节点/服务程序，安装命令与 systemd/launchd/WinSW 模板公开透明；无隐藏嵌套/回连 C2 行为 |
+| 不重复设计两套打洞/中继/虚拟网卡 | 已实现并验证 | 只有 `skein-network`/`NetworkManager` 一套数据面；`forward` 复用其路径；M4 断言无第二张网卡/路由 |
 | 明确区分机器互通与端口/服务互通 | 已实现并验证 | `docs/network-boundaries.md`、资源命名分离、GUI 独立页面、CLI 独立子命令 |
 | 跨平台、安全、审计、可观测性、实时状态、AI 可操作性 | 已实现（平台验证范围见上） | 见第 2–9 节；安全审查见 `docs/security-review.md`；可观测性见 `docs/security-observability.md` |
 
@@ -203,19 +203,19 @@
 2. **daemon 崩溃/重启恢复**：新增 SQLite v7 `sessions` 检查点（不含输出和秘密）；daemon 启动时对启动时存在的检查点按原 `SessionId` 重连，正常关闭/失败/关闭会话时清理检查点；`m6_recovery.rs` 真实 kill 进程验证；修复优雅关闭误清除 `auto_connect`，M4 真实双节点测试验证 daemon 重启后网络/路由与活动转发自动恢复。
 3. **桌面生命周期**：GUI 检测 daemon/系统服务并提供一键启动；开机自启（Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run）与托盘状态/菜单同步；`--minimized` 托盘启动；Windows 原生实测窗口/托盘窗口/关闭到托盘/单实例/`--minimized`/HKCU 自启。
 4. **系统服务与打包**：systemd user/system、launchd、WinSW 模板；daemon 安装/卸载/状态脚本；Tauri bundle 配置；Linux deb/tar.gz 实际构建；Windows NSIS/便携 zip 实际构建并验证 currentUser 安装/覆盖升级/卸载；2026-12-27 管理员验收通过 MSI `perMachine` 安装/卸载、WinSW 服务生命周期与 Wintun 单机实网卡（28 PASS/0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows/macOS 打包与签名/公证模板；发布/校验和/SBOM 流水线。
-5. **更新与发布安全**：默认关闭、无官方服务器；`vela.update.v1` 清单、Ed25519 签名校验、SHA-256、用户确认/回滚策略；`bundle.createUpdaterArtifacts=false`。
+5. **更新与发布安全**：默认关闭、无官方服务器；`skein.update.v1` 清单、Ed25519 签名校验、SHA-256、用户确认/回滚策略；`bundle.createUpdaterArtifacts=false`。
 6. **文档与验收**：安装/CLI-AI/备份恢复/故障排查/安全审查/更新/发布/M6 验收文档与逐条追踪表。
 7. **本机 PTY shell（portable-pty）**：已补齐 `SessionKind::Local`、CLI/GUI/daemon 全链路与 Windows 原生实测；详见第 9 节 `终端：portable-pty` 行。
 8. **浅色主题配色**：2026-12-28 重做浅色方案：`tokens.css` 使用浅灰蓝画布（`#f4f6fa`）、白色圆角卡片、蓝色主强调（`#3f5fe0`）、深灰正文（`#1f2329`）与柔和次级灰（`#646a73`）、浅色 pill 徽标；`app.css` 补齐侧栏/顶栏/卡片/按钮/输入/表格/徽标/弹窗/终端细节；终端浅色调色板在 `terminalTheme.ts` 中改为浅色底 `#f9fbff` 与高对比 ANSI 色；深色主题保持不变。`themeTokens.test.ts`/`terminalTheme.test.ts` 覆盖画布亮度、蓝色强调、徽标叠加对比度与全部 ANSI 色对比度（≥ 4.5:1）；本次仅自动化验证，打包后 GUI 视觉实机复验待做。
 9. **远端 SFTP 目录浏览**：补齐 `sftp.list` RPC、核心规范化/排序/截断/超时、CLI `sftp ls`、FilesPage 真实目录导航（加载/空/错误态、面包屑、上传到当前目录、选文件下载），以及跨平台契约测试与前端导航单测；Linux 真实 OpenSSH 目录列表集成用例在 WSL Kali 通过。
 10. **目标节点侧 `127.0.0.1` 服务代理**：补齐 Agent 显式 `service_proxies` 白名单与 TCP/UDP VIP 监听代理、`service-proxy` 能力声明、`service.target_binding`（schema v8）、Forward 快照/就绪校验、`service.proxy.state`（监听/错误/停止，高频事件 100ms 合并）、CLI/GUI 配置与状态展示、审计及跨平台单测/契约测试；schema v9 补齐内嵌节点白名单持久化、`auto_connect` 恢复与 `NetworkStatus.service_proxies` 快照，GUI 以快照初始化并合并实时事件；Linux 真实 TUN/netns 双节点场景在 WSL Kali 通过；Windows 真实 Wintun 跨机路径仍未实机验证。
-11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`vela.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`vela-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
-12. **CA 自动双信任切换**：新增 `vela-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待所有已注册未吊销节点（含离线节点）ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；离线未确认节点阻塞自动推进并保留旧 CA，直到上线确认、吊销或人工强制；管理面 TLS 支持热替换。`m5_operations` 3 项（自动提升/清理、双信任回滚、离线节点门禁）、`ca_cutover` 外部 CA 包单测及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
-13. **自动更新下载/安装 UI**：新增 `vela-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
-14. **外部共享状态适配器（Redis/etcd）**：`SharedStateConfig` 扩展 `url`/`key_prefix`/`username`/`password_file`/`ca_file`/连接与请求超时/`on_unavailable`；新增 Redis RESP2 与 etcd v3 HTTP/JSON 最小客户端，`WeakState` 共享实例目录、节点在场、待配对中继、中继负载与月度流量配额（Redis `{key_prefix}node_usage` Hash `HINCRBY`/`HMGET`、etcd `{key_prefix}node_usage/{node_id}/{period}` 经 `/v3/kv/txn` VERSION CAS，relay 的 `node_usage_counter`/`SessionMeter::flush`/`sync_shared_usage` 全部经 `WeakState`）；`request_timeout_ms` 覆盖有界通道排队、连接与读写全往返，超时丢弃连接；`on_unavailable=fail` 返回 `unavailable` + `details.reason=shared_state_unavailable` 并熔断，`memory` 降级到实例内存（月度用量回退本地 `server.db` 的 `node_usage_periods`）并在 2 秒后重试外部后端；新增 `/metrics` 共享状态指标与 `/status.shared_state`，配置变更按重启项处理。`vela-server` 10 项定向单测以进程内假服务覆盖共享读写、TTL/prune、AUTH/Basic 认证、熔断与回退、共享配额并发原子累加、全往返/队列超时；真实 Redis/etcd 实例、Docker/K8s 未实机验证。
-15. **STUN 风格 NAT 探测与网卡切换/QUIC 迁移**：协调服务器 UDP 端口复用 `UdpMuxSocket` 处理 `VELA-BIND/1`/`VELA-BOUND/1` 绑定探测；节点从共享数据端口向多协调端点并发探测并上报带 observer 标签的 `nat_observations`；`classify_nat` 升级为 `open`/`cone`/`symmetric`/`unknown`（多观测点映射一致/不一致，单观测点保留启发式，旧客户端兼容）；Agent 本机候选变化时通知 peer 任务、重探测 NAT 并上报 `peer.address_update`；`PeerMachine` 对本端或对端任一侧候选变化执行 make-before-break 直连重协商（字典序较小 `node_id` 发起，较大侧在 Auto 模式接受入站新连接，新链路成功后才关闭旧链路），绑定探测超时/失败清理 binding；QUIC 服务端显式开启 active migration。测试：`vela-network` binding/socket 重绑定迁移单测、`vela-agent` NodeNet 绑定探测/超时清理/过期裁剪单测、`vela-server` `classify_nat` 5 项单测、`m3_runtime` 双节点直连/中继/升级与 NAT 判定断言、WSL `m3_tun` 真实 TUN 单侧候选注入重协商（通过 `#[doc(hidden)]` 候选提供者测试钩子仅替换发起侧候选、不修改宿主接口；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选；双侧 `AddressUpdated`、不回落中继、ICMP 数据继续；断言已执行、非跳过）。**真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。**
-16. **转发流量历史持久化与 daemon 本地 Prometheus `/metrics`**：schema v10 新增 `forward_traffic_samples`；daemon 对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s，1–3600）在统计变化时写入累计 `ForwardStats` 快照，停止/降级/删除/shutdown 前补写末笔；新增 `forward.traffic.history` RPC（`ForwardTrafficHistoryParams`/`ForwardTrafficHistory`，默认最近 200、最大 5000，`truncated`、`retention`）、`vela forward history` CLI、GUI 转发页“流量历史”面板（筛选/刷新/保留策略/截断提示）与 3 项设置键；`forward.traffic_retention_max_rows`（默认 50000）/`max_age_hours`（默认 168）在 daemon 启动、设置变更与 60 秒维护任务清理。daemon 新增仅回环只读 `/metrics`（默认 `127.0.0.1:9187`，`--metrics-listen`/`VELA_DAEMON_METRICS_LISTEN`，`off`/`none` 禁用；非回环配置 `validation_failed`，端口占用 warning 降级），指标含 RPC 方法计数/错误/延迟直方图、幂等重放、IPC/事件/操作/转发聚合/历史样本数；实际监听地址写入 `Health.metrics_listen`；仅响应 `GET /metrics`，不提供业务 Web API。测试：`vela-store` forward_traffic 2 项、`vela-daemon` 指标渲染单测、`vela-cli` `m6_observability` 2 项（真实 daemon `/metrics`、404/405、非回环拒绝、RPC/CLI 历史契约）、前端设置单测；`m4_forward` 追加 WSL 真实转发流量历史落库断言（本批 WSL 收尾批次执行）。
-17. **GUI 批次 1 界面重构（2026-12-29）**：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 转发/设置，设置置底）；原 sessions/files 改为 SSH 连接页二级分区（主机/终端会话/文件传输），操作中心与凭据保险库并入设置页子页并复用现有组件；开始页重做为 3 张任务卡（连接 SSH/组虚拟局域网/P2P 转发）、精简状态（daemon/虚拟网卡/本机虚拟 IP/运行中转发）与最近主机一键连接/空状态引导；SSH 连接页改为主机卡片（名称/`user@host:port`/状态/连接主按钮/编辑、复制地址、测试、文件传输、删除更多菜单），分组、标签、导入导出与分组管理收进默认折叠的“管理”面板；“新建 SSH 连接”三步向导支持粘贴 `user@host:port` 自动拆分、已有凭据/密码/私钥（含私钥口令 envelope）与测试连接（测试前保存主机）、保存并打开终端，高级选项（分组标签、跳板机、代理、经虚拟 IP、编码、超时保活、主机密钥策略）默认折叠；旧 `vela.view` 存储值自动映射到新视图。新增 `navigation`/`hostWizard`/`hostStatus` 单测与开始页/主机页/向导组件测试；前端 22 个文件 / 78 项通过。本次仅自动化验证，未重新打包实机复验，浅色/暗色视觉实机待做。
+11. **凭据/DEK 轮换与跨机加密迁移**：补齐 `credential.rotate`（单条/全部 DEK 与 KEK 重封装）、`vault.dek_rotate_interval_days`/`vault.kek_rotate_interval_days` 设置与 daemon 后台到期轮换、版本化 KEK 文件/Keychain 账号、`skein.credentials.v1` Argon2id + XChaCha20-Poly1305 加密迁移包、`credential.export`/`credential.import_bundle`（口令/文件输入、引用保留或重映射、演练预览、冲突保护）、CLI/GUI 交互、审计与秘密卫生测试；`skein-daemon` 4 项保险库单测及 `m2_credentials` CLI 跨数据目录端到端测试通过。
+12. **CA 自动双信任切换**：新增 `skein-server::ca_cutover` 状态机与 `cert ca-cutover begin|status|promote|complete|rollback`；注册/续期下发规范化双 CA 包，心跳携带信任包与客户端证书哈希并触发自动续期；服务器等待所有已注册未吊销节点（含离线节点）ACK 后自动提升 Node CA/Admin CA、重签协调/中继/管理证书并热加载，二次宽限后自动清理 previous CA；离线未确认节点阻塞自动推进并保留旧 CA，直到上线确认、吊销或人工强制；管理面 TLS 支持热替换。`m5_operations` 3 项（自动提升/清理、双信任回滚、离线节点门禁）、`ca_cutover` 外部 CA 包单测及 `m3_runtime` 真实 agent 双信任续签/重连测试通过。
+13. **自动更新下载/安装 UI**：新增 `skein-gui::update` 与“设置 → 软件更新”页；默认关闭、无官方服务器，用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA；清单原始字节先验签再解析，资产流式下载为 `.part` 后校验大小/SHA-256 并缓存，安装前从缓存重新验签/验哈希并要求显式确认；平台安装器白名单启动且不经过 shell。Rust 4 项单测与前端配置校验单测覆盖默认关闭、HTTP 拒绝、篡改拒绝、确认门禁与手动 ZIP 路径；真实 HTTPS/安装器实机未验收。
+14. **外部共享状态适配器（Redis/etcd）**：`SharedStateConfig` 扩展 `url`/`key_prefix`/`username`/`password_file`/`ca_file`/连接与请求超时/`on_unavailable`；新增 Redis RESP2 与 etcd v3 HTTP/JSON 最小客户端，`WeakState` 共享实例目录、节点在场、待配对中继、中继负载与月度流量配额（Redis `{key_prefix}node_usage` Hash `HINCRBY`/`HMGET`、etcd `{key_prefix}node_usage/{node_id}/{period}` 经 `/v3/kv/txn` VERSION CAS，relay 的 `node_usage_counter`/`SessionMeter::flush`/`sync_shared_usage` 全部经 `WeakState`）；`request_timeout_ms` 覆盖有界通道排队、连接与读写全往返，超时丢弃连接；`on_unavailable=fail` 返回 `unavailable` + `details.reason=shared_state_unavailable` 并熔断，`memory` 降级到实例内存（月度用量回退本地 `server.db` 的 `node_usage_periods`）并在 2 秒后重试外部后端；新增 `/metrics` 共享状态指标与 `/status.shared_state`，配置变更按重启项处理。`skein-server` 10 项定向单测以进程内假服务覆盖共享读写、TTL/prune、AUTH/Basic 认证、熔断与回退、共享配额并发原子累加、全往返/队列超时；真实 Redis/etcd 实例、Docker/K8s 未实机验证。
+15. **STUN 风格 NAT 探测与网卡切换/QUIC 迁移**：协调服务器 UDP 端口复用 `UdpMuxSocket` 处理 `VELA-BIND/1`/`VELA-BOUND/1` 绑定探测；节点从共享数据端口向多协调端点并发探测并上报带 observer 标签的 `nat_observations`；`classify_nat` 升级为 `open`/`cone`/`symmetric`/`unknown`（多观测点映射一致/不一致，单观测点保留启发式，旧客户端兼容）；Agent 本机候选变化时通知 peer 任务、重探测 NAT 并上报 `peer.address_update`；`PeerMachine` 对本端或对端任一侧候选变化执行 make-before-break 直连重协商（字典序较小 `node_id` 发起，较大侧在 Auto 模式接受入站新连接，新链路成功后才关闭旧链路），绑定探测超时/失败清理 binding；QUIC 服务端显式开启 active migration。测试：`skein-network` binding/socket 重绑定迁移单测、`skein-agent` NodeNet 绑定探测/超时清理/过期裁剪单测、`skein-server` `classify_nat` 5 项单测、`m3_runtime` 双节点直连/中继/升级与 NAT 判定断言、WSL `m3_tun` 真实 TUN 单侧候选注入重协商（通过 `#[doc(hidden)]` 候选提供者测试钩子仅替换发起侧候选、不修改宿主接口；对端保持 OS 接口枚举基线并断言本端候选未变、仅经信令收到新候选；双侧 `AddressUpdated`、不回落中继、ICMP 数据继续；断言已执行、非跳过）。**真实 Wi-Fi/蜂窝/多物理网卡切换与公网对称 NAT 未实机验证。**
+16. **转发流量历史持久化与 daemon 本地 Prometheus `/metrics`**：schema v10 新增 `forward_traffic_samples`；daemon 对运行中转发按 `forward.traffic_sample_interval_s`（默认 10s，1–3600）在统计变化时写入累计 `ForwardStats` 快照，停止/降级/删除/shutdown 前补写末笔；新增 `forward.traffic.history` RPC（`ForwardTrafficHistoryParams`/`ForwardTrafficHistory`，默认最近 200、最大 5000，`truncated`、`retention`）、`skein forward history` CLI、GUI 转发页“流量历史”面板（筛选/刷新/保留策略/截断提示）与 3 项设置键；`forward.traffic_retention_max_rows`（默认 50000）/`max_age_hours`（默认 168）在 daemon 启动、设置变更与 60 秒维护任务清理。daemon 新增仅回环只读 `/metrics`（默认 `127.0.0.1:9187`，`--metrics-listen`/`SKEIN_DAEMON_METRICS_LISTEN`，`off`/`none` 禁用；非回环配置 `validation_failed`，端口占用 warning 降级），指标含 RPC 方法计数/错误/延迟直方图、幂等重放、IPC/事件/操作/转发聚合/历史样本数；实际监听地址写入 `Health.metrics_listen`；仅响应 `GET /metrics`，不提供业务 Web API。测试：`skein-store` forward_traffic 2 项、`skein-daemon` 指标渲染单测、`skein-cli` `m6_observability` 2 项（真实 daemon `/metrics`、404/405、非回环拒绝、RPC/CLI 历史契约）、前端设置单测；`m4_forward` 追加 WSL 真实转发流量历史落库断言（本批 WSL 收尾批次执行）。
+17. **GUI 批次 1 界面重构（2026-12-29）**：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 转发/设置，设置置底）；原 sessions/files 改为 SSH 连接页二级分区（主机/终端会话/文件传输），操作中心与凭据保险库并入设置页子页并复用现有组件；开始页重做为 3 张任务卡（连接 SSH/组虚拟局域网/P2P 转发）、精简状态（daemon/虚拟网卡/本机虚拟 IP/运行中转发）与最近主机一键连接/空状态引导；SSH 连接页改为主机卡片（名称/`user@host:port`/状态/连接主按钮/编辑、复制地址、测试、文件传输、删除更多菜单），分组、标签、导入导出与分组管理收进默认折叠的“管理”面板；“新建 SSH 连接”三步向导支持粘贴 `user@host:port` 自动拆分、已有凭据/密码/私钥（含私钥口令 envelope）与测试连接（测试前保存主机）、保存并打开终端，高级选项（分组标签、跳板机、代理、经虚拟 IP、编码、超时保活、主机密钥策略）默认折叠；旧 `skein.view` 存储值自动映射到新视图。新增 `navigation`/`hostWizard`/`hostStatus` 单测与开始页/主机页/向导组件测试；前端 22 个文件 / 78 项通过。本次仅自动化验证，未重新打包实机复验，浅色/暗色视觉实机待做。
 
 仍未补齐或明确受限：
 
