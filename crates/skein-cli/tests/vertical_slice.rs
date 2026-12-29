@@ -83,7 +83,7 @@ async fn health_version_missing_daemon_and_socket_cleanup() {
     let health_value = health.expect_ok();
     assert_eq!(health_value["result"]["status"], "ok");
     assert_eq!(health_value["result"]["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(health_value["result"]["storage"]["schema_version"], 11);
+    assert_eq!(health_value["result"]["storage"]["schema_version"], 12);
     assert_eq!(health_value["result"]["storage"]["ok"], true);
     assert_eq!(health_value["result"]["protocol_version"], 1);
     assert_eq!(health_value["meta"]["protocol_version"], 1);

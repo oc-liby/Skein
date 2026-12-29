@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use skein_types::{SkeinError, SkeinResult};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 11;
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 
 struct Migration {
     version: u32,
@@ -72,6 +72,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "network_mesh_groups",
         sql: include_str!("../migrations/0011_network_mesh_groups.sql"),
     },
+    Migration {
+        version: 12,
+        name: "network_servers",
+        sql: include_str!("../migrations/0012_network_servers.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -119,10 +124,16 @@ const PUBLISHED_VELA_MIGRATION_CHECKSUMS: [(&str, &str); 10] = [
 ];
 
 #[cfg(test)]
-const PUBLISHED_SKEIN_MIGRATION_CHECKSUMS: [(&str, &str); 1] = [(
-    "network_mesh_groups",
-    "753d546a93773ac7b5643e629b35a4955bf8685b7cf8107e1f5460af426daf23",
-)];
+const PUBLISHED_SKEIN_MIGRATION_CHECKSUMS: [(&str, &str); 2] = [
+    (
+        "network_mesh_groups",
+        "753d546a93773ac7b5643e629b35a4955bf8685b7cf8107e1f5460af426daf23",
+    ),
+    (
+        "network_servers",
+        "cf5132c32ab5156415f7f0850d0d8625947f32db484f19d1515bebf059f391be",
+    ),
+];
 
 pub fn configure_connection(connection: &Connection) -> SkeinResult<()> {
     connection
@@ -369,7 +380,85 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(mesh_table, 1);
+            let servers_table: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                     WHERE type = 'table' AND name = 'network_servers'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(servers_table, 1);
         }
+    }
+
+    #[test]
+    fn migrates_v11_database_to_v12_without_touching_network_mesh_state() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        configure_connection(&connection).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    checksum TEXT NOT NULL,
+                    applied_at TEXT NOT NULL
+                );",
+            )
+            .unwrap();
+        for migration in &MIGRATIONS[..11] {
+            connection.execute_batch(migration.sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations (version, name, checksum, applied_at)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        migration.version,
+                        migration.name,
+                        sha256_hex(migration.sql),
+                        "2026-12-29T00:00:00Z"
+                    ],
+                )
+                .unwrap();
+            connection
+                .pragma_update(None, "user_version", migration.version)
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO network_mesh_groups
+                    (id, network_id, group_id, group_name, node_ids_json, all_nodes, updated_at)
+                 VALUES (1, 'net_00000000000000000000000000000001',
+                         'ngrp_00000000000000000000000000000001', 'mesh-office',
+                         '[\"node_00000000000000000000000000000001\"]', 0,
+                         '2026-12-29T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        let version: u32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        let group_name: String = connection
+            .query_row(
+                "SELECT group_name FROM network_mesh_groups WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(group_name, "mesh-office");
+        let servers_table: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name = 'network_servers'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(servers_table, 1);
     }
 
     #[test]

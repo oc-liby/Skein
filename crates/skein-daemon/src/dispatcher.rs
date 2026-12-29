@@ -44,7 +44,8 @@ use skein_types::{
     ForwardCreate, ForwardDeleteParams, ForwardIdParams, ForwardList, ForwardStatusParams,
     ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams,
     NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupListParams,
-    NetworkGroupUpdateParams, NetworkNodeList, NetworkServerNodesParams, NetworkTestParams,
+    NetworkGroupUpdateParams, NetworkNodeList, NetworkServerCreateParams, NetworkServerIdParams,
+    NetworkServerNodesParams, NetworkServerUpdateParams, NetworkTestParams,
     NetworkTokenCreateParams, NodeAgentExportParams, NodeDeployParams, NodeEnrollParams,
     NodeInstallCommandParams, NodeListQuery, NodeRevokeParams, ServiceCreate, ServiceDeleteParams,
     ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
@@ -101,6 +102,8 @@ pub const CAPABILITIES: &[&str] = &[
     "network.disconnect",
     "network.status",
     "network.node.list",
+    "network.server",
+    "network.server.crud",
     "network.server.nodes",
     "network.group",
     "network.token.create",
@@ -652,6 +655,10 @@ impl Dispatcher {
                         replayed: false,
                     })
                 }
+                methods::NETWORK_SERVER_LIST => self.network_server_list(request),
+                methods::NETWORK_SERVER_CREATE => self.network_server_create(request, ctx),
+                methods::NETWORK_SERVER_UPDATE => self.network_server_update(request, ctx),
+                methods::NETWORK_SERVER_DELETE => self.network_server_delete(request, ctx),
                 methods::NETWORK_SERVER_NODES => self.network_server_nodes(request, ctx).await,
                 methods::NETWORK_GROUP_CREATE => self.network_group_create(request, ctx).await,
                 methods::NETWORK_GROUP_LIST => self.network_group_list(request, ctx).await,
@@ -2203,6 +2210,178 @@ impl Dispatcher {
         })
     }
 
+    fn network_server_list(&self, request: &Request) -> SkeinResult<DispatchOutcome> {
+        ensure_empty_params(&request.method, &request.params)?;
+        let result = self.network.list_network_servers()?;
+        Ok(DispatchOutcome {
+            result: to_value("network server list", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn network_server_create(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkServerCreateParams = parse_params(&request.method, &request.params)?;
+        self.network.validate_network_server_create(&params)?;
+        let preview = json!({
+            "dry_run": true,
+            "action": "network.server.create",
+            "name": params.name.trim(),
+            "coordination_url": params.coordination_url.trim(),
+            "relay_url": params.relay_url.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+            "network_id": params.network_id,
+            "admin_configured": params.admin_url.as_deref().is_some_and(|value| !value.trim().is_empty()),
+        });
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_server"),
+                None,
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "name": params.name.trim(),
+                    "network_id": params.network_id,
+                    "admin_configured": params.admin_url.as_deref().is_some_and(|value| !value.trim().is_empty()),
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: preview,
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let server = self.network.create_network_server(params)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_server"),
+            Some(server.id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "name": server.name,
+                "coordination_url": server.coordination_url,
+                "relay_url": server.relay_url,
+                "network_id": server.network_id,
+                "admin_configured": server.admin_url.is_some(),
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network server", &server)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn network_server_update(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkServerUpdateParams = parse_params(&request.method, &request.params)?;
+        self.network.validate_network_server_update(&params)?;
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_server"),
+                Some(params.id.as_str()),
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "name": params.name.trim(),
+                    "network_id": params.network_id,
+                    "admin_configured": params.admin_url.as_deref().is_some_and(|value| !value.trim().is_empty()),
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.server.update",
+                    "id": params.id,
+                    "name": params.name.trim(),
+                    "coordination_url": params.coordination_url.trim(),
+                    "relay_url": params.relay_url.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                    "network_id": params.network_id,
+                    "admin_configured": params.admin_url.as_deref().is_some_and(|value| !value.trim().is_empty()),
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let server = self.network.update_network_server(params)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_server"),
+            Some(server.id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "name": server.name,
+                "coordination_url": server.coordination_url,
+                "relay_url": server.relay_url,
+                "network_id": server.network_id,
+                "admin_configured": server.admin_url.is_some(),
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network server", &server)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    fn network_server_delete(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkServerIdParams = parse_params(&request.method, &request.params)?;
+        let existing = self
+            .network
+            .get_network_server(&params.id)?
+            .ok_or_else(|| {
+                SkeinError::not_found(format!("network server {} not found", params.id))
+            })?;
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_server"),
+                Some(existing.id.as_str()),
+                AuditOutcome::DryRun,
+                Some(json!({ "name": existing.name })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.server.delete",
+                    "id": existing.id,
+                    "name": existing.name,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.delete_network_server(&params.id)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_server"),
+            Some(result.id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({ "name": existing.name, "deleted": result.deleted })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network server delete", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
     async fn network_group_create(
         &self,
         request: &Request,
@@ -2868,6 +3047,10 @@ impl Dispatcher {
                     | methods::CREDENTIAL_EXPORT
                     | methods::CREDENTIAL_IMPORT_BUNDLE
                     | methods::NETWORK_TOKEN_CREATE
+                    | methods::NETWORK_SERVER_LIST
+                    | methods::NETWORK_SERVER_CREATE
+                    | methods::NETWORK_SERVER_UPDATE
+                    | methods::NETWORK_SERVER_DELETE
                     | methods::NETWORK_SERVER_NODES
                     | methods::NETWORK_GROUP_CREATE
                     | methods::NETWORK_GROUP_LIST
@@ -3171,6 +3354,9 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::BATCH_EXECUTE
             | methods::NETWORK_CONNECT
             | methods::NETWORK_DISCONNECT
+            | methods::NETWORK_SERVER_CREATE
+            | methods::NETWORK_SERVER_UPDATE
+            | methods::NETWORK_SERVER_DELETE
             | methods::NETWORK_TOKEN_CREATE
             | methods::NETWORK_GROUP_CREATE
             | methods::NETWORK_GROUP_UPDATE

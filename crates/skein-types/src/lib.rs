@@ -38,8 +38,9 @@ pub use events::{
     EventEnvelope, EventReplayParams, EventReplayResult, EventSubscribe, EventSubscribeResult,
 };
 pub use ids::{
-    AuditId, CredentialRef, EventId, ForwardId, GroupId, HostId, NetworkGroupId, NetworkId, NodeId,
-    OperationId, RequestId, ServiceId, SessionId, SubscriptionId, VirtualIpId,
+    AuditId, CredentialRef, EventId, ForwardId, GroupId, HostId, NetworkGroupId, NetworkId,
+    NetworkServerId, NodeId, OperationId, RequestId, ServiceId, SessionId, SubscriptionId,
+    VirtualIpId,
 };
 pub use import_export::{
     ExportedGroup, ExportedHost, HOST_EXPORT_FORMAT, HOST_EXPORT_VERSION, HostExportDocument,
@@ -61,17 +62,19 @@ pub use network::{
     LoopbackProxyStatus, LoopbackServiceProxy, NetworkConfig, NetworkConnectParams,
     NetworkDirectModeParams, NetworkGroup, NetworkGroupCreateParams, NetworkGroupDeleteParams,
     NetworkGroupDeleteResult, NetworkGroupList, NetworkGroupListParams, NetworkGroupUpdateParams,
-    NetworkMeshGroup, NetworkNodeList, NetworkRuntimeState, NetworkServerNode,
-    NetworkServerNodeList, NetworkServerNodesParams, NetworkStatus, NetworkSummary,
-    NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams, NetworkTokenCreateResult,
-    NodeAgentExportParams, NodeAgentExportResult, NodeDeployParams, NodeDeployResult,
-    NodeEnrollParams, NodeEnrollResult, NodeInstallCommandParams, NodeInstallCommandResult,
-    NodeListQuery, NodeRevokeParams, NodeRevokeResult, NodeServiceMode, NodeState, NodeStateChange,
-    NodeStateEvent, PathChangeEvent, PathChangeKind, PathKind, PathMetrics, PeerPathState,
-    RelayAllocation, RelayInfo, RelayTicketClaims, ServerEndpoints, ServerRole, ServiceCreate,
-    ServiceDeleteParams, ServiceIdParams, ServiceList, ServicePatch, ServiceSpec,
-    ServiceTargetBinding, ServiceUpdate, TargetPolicy, TransportProtocol, VirtualInterfaceState,
-    VirtualIpAllocation, VirtualIpList, VirtualIpView, VirtualLanNetwork, validate_service_proxies,
+    NetworkMeshGroup, NetworkNodeList, NetworkRuntimeState, NetworkServer,
+    NetworkServerCreateParams, NetworkServerDeleteResult, NetworkServerIdParams, NetworkServerList,
+    NetworkServerNode, NetworkServerNodeList, NetworkServerNodesParams, NetworkServerUpdateParams,
+    NetworkStatus, NetworkSummary, NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams,
+    NetworkTokenCreateResult, NodeAgentExportParams, NodeAgentExportResult, NodeDeployParams,
+    NodeDeployResult, NodeEnrollParams, NodeEnrollResult, NodeInstallCommandParams,
+    NodeInstallCommandResult, NodeListQuery, NodeRevokeParams, NodeRevokeResult, NodeServiceMode,
+    NodeState, NodeStateChange, NodeStateEvent, PathChangeEvent, PathChangeKind, PathKind,
+    PathMetrics, PeerPathState, RelayAllocation, RelayInfo, RelayTicketClaims, ServerEndpoints,
+    ServerRole, ServiceCreate, ServiceDeleteParams, ServiceIdParams, ServiceList, ServicePatch,
+    ServiceSpec, ServiceTargetBinding, ServiceUpdate, TargetPolicy, TransportProtocol,
+    VirtualInterfaceState, VirtualIpAllocation, VirtualIpList, VirtualIpView, VirtualLanNetwork,
+    validate_service_proxies,
 };
 pub use operations::{Operation, OperationList, OperationListQuery, OperationStatus};
 pub use rpc::{

@@ -12,7 +12,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::SkeinError;
-use crate::ids::{ForwardId, HostId, NetworkGroupId, NetworkId, NodeId, ServiceId, VirtualIpId};
+use crate::ids::{
+    ForwardId, HostId, NetworkGroupId, NetworkId, NetworkServerId, NodeId, ServiceId, VirtualIpId,
+};
 use crate::version::{
     DEFAULT_FORWARD_BIND_ADDRESS, DEFAULT_FORWARD_IDLE_TIMEOUT_MS, DEFAULT_FORWARD_MAX_CONNECTIONS,
     MAX_LOOPBACK_SERVICE_PROXIES,
@@ -1226,6 +1228,111 @@ pub struct NetworkServerNode {
 pub struct NetworkServerNodeList {
     pub network_id: NetworkId,
     pub items: Vec<NetworkServerNode>,
+}
+
+/// Saved coordination server configuration. Credential fields hold local
+/// filesystem paths only; certificate/key contents are never accepted by or
+/// serialized in this model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkServerCreateParams {
+    pub name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_cert_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_key_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_ca_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkServerUpdateParams {
+    pub id: NetworkServerId,
+    pub name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover_relay_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_cert_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_key_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_ca_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkServerIdParams {
+    pub id: NetworkServerId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkServerDeleteResult {
+    pub id: NetworkServerId,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkServer {
+    pub id: NetworkServerId,
+    pub name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    #[serde(default)]
+    pub failover_coordination_urls: Vec<String>,
+    #[serde(default)]
+    pub failover_relay_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_cert_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_key_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_ca_file: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkServerList {
+    pub items: Vec<NetworkServer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

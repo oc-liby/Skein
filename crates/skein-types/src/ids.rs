@@ -156,6 +156,11 @@ prefixed_id!(
     "Stable identifier for a network-scoped mesh group."
 );
 prefixed_id!(
+    NetworkServerId,
+    "nsrv",
+    "Stable identifier for a saved coordination server configuration."
+);
+prefixed_id!(
     VirtualIpId,
     "vip",
     "Identifier for an allocated virtual IP."

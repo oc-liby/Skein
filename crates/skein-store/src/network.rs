@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use skein_types::{
-    DirectMode, LoopbackServiceProxy, NetworkGroupId, NetworkId, NodeId, SkeinError, SkeinResult,
+    DirectMode, LoopbackServiceProxy, NetworkGroupId, NetworkId, NetworkServer, NetworkServerId,
+    NodeId, SkeinError, SkeinResult,
 };
 
 use crate::sqlite::{SqliteStore, format_timestamp, parse_timestamp};
@@ -47,6 +48,134 @@ pub struct StoredMeshGroup {
 }
 
 impl SqliteStore {
+    pub fn list_network_servers(&self) -> SkeinResult<Vec<NetworkServer>> {
+        let connection = self.lock_connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, name, coordination_url, relay_url,
+                        failover_coordination_urls_json, failover_relay_urls_json, ca_file,
+                        network_id, network_name, admin_url, admin_cert_file, admin_key_file,
+                        admin_ca_file, created_at, updated_at
+                 FROM network_servers
+                 ORDER BY name COLLATE NOCASE, id",
+            )
+            .map_err(|error| {
+                SkeinError::internal(format!("prepare network servers list: {error}"))
+            })?;
+        let rows = statement
+            .query_map([], NetworkServerRow::from_row)
+            .map_err(|error| SkeinError::internal(format!("query network servers: {error}")))?;
+        let mut servers = Vec::new();
+        for row in rows {
+            let row = row.map_err(|error| {
+                SkeinError::internal(format!("read network server row: {error}"))
+            })?;
+            servers.push(NetworkServerRow::into_server(row)?);
+        }
+        Ok(servers)
+    }
+
+    pub fn get_network_server(&self, id: &NetworkServerId) -> SkeinResult<Option<NetworkServer>> {
+        let connection = self.lock_connection()?;
+        let row = connection
+            .query_row(
+                "SELECT id, name, coordination_url, relay_url,
+                        failover_coordination_urls_json, failover_relay_urls_json, ca_file,
+                        network_id, network_name, admin_url, admin_cert_file, admin_key_file,
+                        admin_ca_file, created_at, updated_at
+                 FROM network_servers WHERE id = ?1",
+                params![id.as_str()],
+                NetworkServerRow::from_row,
+            )
+            .optional()
+            .map_err(|error| SkeinError::internal(format!("load network server: {error}")))?;
+        row.map(NetworkServerRow::into_server).transpose()
+    }
+
+    pub fn insert_network_server(&self, server: &NetworkServer) -> SkeinResult<()> {
+        let encoded = encode_network_server(server)?;
+        let connection = self.lock_connection()?;
+        connection
+            .execute(
+                "INSERT INTO network_servers
+                    (id, name, coordination_url, relay_url, failover_coordination_urls_json,
+                     failover_relay_urls_json, ca_file, network_id, network_name, admin_url,
+                     admin_cert_file, admin_key_file, admin_ca_file, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    server.id.as_str(),
+                    encoded.name,
+                    encoded.coordination_url,
+                    encoded.relay_url,
+                    encoded.failover_coordination_urls_json,
+                    encoded.failover_relay_urls_json,
+                    encoded.ca_file,
+                    encoded.network_id,
+                    encoded.network_name,
+                    encoded.admin_url,
+                    encoded.admin_cert_file,
+                    encoded.admin_key_file,
+                    encoded.admin_ca_file,
+                    encoded.created_at,
+                    encoded.updated_at,
+                ],
+            )
+            .map_err(|error| SkeinError::internal(format!("insert network server: {error}")))?;
+        Ok(())
+    }
+
+    pub fn update_network_server(&self, server: &NetworkServer) -> SkeinResult<bool> {
+        let encoded = encode_network_server(server)?;
+        let connection = self.lock_connection()?;
+        let changed = connection
+            .execute(
+                "UPDATE network_servers SET
+                    name = ?2,
+                    coordination_url = ?3,
+                    relay_url = ?4,
+                    failover_coordination_urls_json = ?5,
+                    failover_relay_urls_json = ?6,
+                    ca_file = ?7,
+                    network_id = ?8,
+                    network_name = ?9,
+                    admin_url = ?10,
+                    admin_cert_file = ?11,
+                    admin_key_file = ?12,
+                    admin_ca_file = ?13,
+                    updated_at = ?14
+                 WHERE id = ?1",
+                params![
+                    server.id.as_str(),
+                    encoded.name,
+                    encoded.coordination_url,
+                    encoded.relay_url,
+                    encoded.failover_coordination_urls_json,
+                    encoded.failover_relay_urls_json,
+                    encoded.ca_file,
+                    encoded.network_id,
+                    encoded.network_name,
+                    encoded.admin_url,
+                    encoded.admin_cert_file,
+                    encoded.admin_key_file,
+                    encoded.admin_ca_file,
+                    encoded.updated_at,
+                ],
+            )
+            .map_err(|error| SkeinError::internal(format!("update network server: {error}")))?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_network_server(&self, id: &NetworkServerId) -> SkeinResult<bool> {
+        let connection = self.lock_connection()?;
+        let changed = connection
+            .execute(
+                "DELETE FROM network_servers WHERE id = ?1",
+                params![id.as_str()],
+            )
+            .map_err(|error| SkeinError::internal(format!("delete network server: {error}")))?;
+        Ok(changed > 0)
+    }
+
     pub fn save_network_config(&self, config: &StoredNetworkConfig) -> SkeinResult<()> {
         let failover_coordination_json = serde_json::to_string(&config.failover_coordination_urls)
             .map_err(|error| {
@@ -275,6 +404,127 @@ impl SqliteStore {
     }
 }
 
+struct NetworkServerRow {
+    id: String,
+    name: String,
+    coordination_url: String,
+    relay_url: Option<String>,
+    failover_coordination_urls_json: String,
+    failover_relay_urls_json: String,
+    ca_file: Option<String>,
+    network_id: Option<String>,
+    network_name: Option<String>,
+    admin_url: Option<String>,
+    admin_cert_file: Option<String>,
+    admin_key_file: Option<String>,
+    admin_ca_file: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl NetworkServerRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            coordination_url: row.get(2)?,
+            relay_url: row.get(3)?,
+            failover_coordination_urls_json: row.get(4)?,
+            failover_relay_urls_json: row.get(5)?,
+            ca_file: row.get(6)?,
+            network_id: row.get(7)?,
+            network_name: row.get(8)?,
+            admin_url: row.get(9)?,
+            admin_cert_file: row.get(10)?,
+            admin_key_file: row.get(11)?,
+            admin_ca_file: row.get(12)?,
+            created_at: row.get(13)?,
+            updated_at: row.get(14)?,
+        })
+    }
+
+    fn into_server(self) -> SkeinResult<NetworkServer> {
+        let failover_coordination_urls =
+            serde_json::from_str(&self.failover_coordination_urls_json).map_err(|error| {
+                SkeinError::internal(format!("invalid stored server failover URLs: {error}"))
+            })?;
+        let failover_relay_urls =
+            serde_json::from_str(&self.failover_relay_urls_json).map_err(|error| {
+                SkeinError::internal(format!(
+                    "invalid stored server failover relay URLs: {error}"
+                ))
+            })?;
+        let network_id = self
+            .network_id
+            .as_deref()
+            .map(NetworkId::parse)
+            .transpose()
+            .map_err(|error| SkeinError::internal(error.to_string()))?;
+        Ok(NetworkServer {
+            id: NetworkServerId::parse(&self.id)
+                .map_err(|error| SkeinError::internal(error.to_string()))?,
+            name: self.name,
+            coordination_url: self.coordination_url,
+            relay_url: self.relay_url,
+            failover_coordination_urls,
+            failover_relay_urls,
+            ca_file: self.ca_file,
+            network_id,
+            network_name: self.network_name,
+            admin_url: self.admin_url,
+            admin_cert_file: self.admin_cert_file,
+            admin_key_file: self.admin_key_file,
+            admin_ca_file: self.admin_ca_file,
+            created_at: parse_timestamp("network server created_at", &self.created_at)?,
+            updated_at: parse_timestamp("network server updated_at", &self.updated_at)?,
+        })
+    }
+}
+
+struct EncodedNetworkServer {
+    name: String,
+    coordination_url: String,
+    relay_url: Option<String>,
+    failover_coordination_urls_json: String,
+    failover_relay_urls_json: String,
+    ca_file: Option<String>,
+    network_id: Option<String>,
+    network_name: Option<String>,
+    admin_url: Option<String>,
+    admin_cert_file: Option<String>,
+    admin_key_file: Option<String>,
+    admin_ca_file: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+fn encode_network_server(server: &NetworkServer) -> SkeinResult<EncodedNetworkServer> {
+    let failover_coordination_urls_json = serde_json::to_string(&server.failover_coordination_urls)
+        .map_err(|error| {
+            SkeinError::internal(format!("serialize server failover URLs: {error}"))
+        })?;
+    let failover_relay_urls_json =
+        serde_json::to_string(&server.failover_relay_urls).map_err(|error| {
+            SkeinError::internal(format!("serialize server failover relay URLs: {error}"))
+        })?;
+    Ok(EncodedNetworkServer {
+        name: server.name.clone(),
+        coordination_url: server.coordination_url.clone(),
+        relay_url: server.relay_url.clone(),
+        failover_coordination_urls_json,
+        failover_relay_urls_json,
+        ca_file: server.ca_file.clone(),
+        network_id: server.network_id.as_ref().map(|id| id.as_str().to_owned()),
+        network_name: server.network_name.clone(),
+        admin_url: server.admin_url.clone(),
+        admin_cert_file: server.admin_cert_file.clone(),
+        admin_key_file: server.admin_key_file.clone(),
+        admin_ca_file: server.admin_ca_file.clone(),
+        created_at: format_timestamp(server.created_at),
+        updated_at: format_timestamp(server.updated_at),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,5 +578,87 @@ mod tests {
 
         store.clear_mesh_group().unwrap();
         assert!(store.load_mesh_group().unwrap().is_none());
+    }
+
+    #[test]
+    fn network_server_profiles_round_trip_paths_without_secret_columns() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let network_id = NetworkId::parse("net_00000000000000000000000000000001").unwrap();
+        let now = Utc::now();
+        let server = NetworkServer {
+            id: NetworkServerId::new(),
+            name: "office".to_owned(),
+            coordination_url: "quic://coord.example:7443".to_owned(),
+            relay_url: Some("quic://relay.example:7444".to_owned()),
+            failover_coordination_urls: vec!["quic://coord-b.example:7443".to_owned()],
+            failover_relay_urls: vec!["quic://relay-b.example:7444".to_owned()],
+            ca_file: Some("/keys/ca.crt".to_owned()),
+            network_id: Some(network_id.clone()),
+            network_name: Some("Office".to_owned()),
+            admin_url: Some("https://127.0.0.1:7445".to_owned()),
+            admin_cert_file: Some("/keys/admin.crt".to_owned()),
+            admin_key_file: Some("/keys/admin.key".to_owned()),
+            admin_ca_file: Some("/keys/admin-ca.crt".to_owned()),
+            created_at: now,
+            updated_at: now,
+        };
+        store.insert_network_server(&server).unwrap();
+
+        let listed = store.list_network_servers().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, server.id);
+        assert_eq!(listed[0].name, server.name);
+        assert_eq!(
+            listed[0].failover_coordination_urls,
+            server.failover_coordination_urls
+        );
+        assert_eq!(listed[0].admin_key_file, server.admin_key_file);
+        assert_eq!(
+            listed[0].created_at.timestamp_millis(),
+            server.created_at.timestamp_millis()
+        );
+        let loaded = store.get_network_server(&server.id).unwrap().unwrap();
+        assert_eq!(loaded.id, server.id);
+        assert_eq!(loaded.network_id, server.network_id);
+
+        let mut updated = server.clone();
+        updated.name = "office-2".to_owned();
+        updated.admin_key_file = Some("/keys/admin-2.key".to_owned());
+        updated.updated_at = Utc::now();
+        assert!(store.update_network_server(&updated).unwrap());
+        assert_eq!(
+            store.get_network_server(&server.id).unwrap().unwrap().name,
+            "office-2"
+        );
+        assert_eq!(
+            store
+                .get_network_server(&server.id)
+                .unwrap()
+                .unwrap()
+                .admin_key_file
+                .as_deref(),
+            Some("/keys/admin-2.key")
+        );
+
+        let schema: String = store
+            .lock_connection()
+            .unwrap()
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'network_servers'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for forbidden in ["private_key_pem", "password", "token"] {
+            assert!(
+                !schema.contains(forbidden),
+                "network server table must not contain secret column `{forbidden}`"
+            );
+        }
+        assert!(schema.contains("admin_key_file"));
+
+        assert!(store.delete_network_server(&server.id).unwrap());
+        assert!(!store.delete_network_server(&server.id).unwrap());
+        assert!(store.get_network_server(&server.id).unwrap().is_none());
     }
 }

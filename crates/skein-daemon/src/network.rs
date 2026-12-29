@@ -26,13 +26,14 @@ use skein_types::{
     AgentConfig, DirectMode, ErrorCode, EventEnvelope, NetworkConfig, NetworkConnectParams,
     NetworkGroup, NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupDeleteResult,
     NetworkGroupList, NetworkGroupListParams, NetworkGroupUpdateParams, NetworkMeshGroup,
-    NetworkNodeList, NetworkRuntimeState, NetworkServerNode, NetworkServerNodeList,
-    NetworkServerNodesParams, NetworkStatus, NetworkSummary, NetworkTestParams, NetworkTestResult,
-    NetworkTokenCreateParams, NetworkTokenCreateResult, NodeAgentExportParams,
-    NodeAgentExportResult, NodeEnrollParams, NodeEnrollResult, NodeId, NodeInstallCommandParams,
-    NodeInstallCommandResult, NodeRevokeParams, NodeRevokeResult, NodeState, PathKind,
-    PeerPathState, ServerEndpoints, SkeinError, SkeinResult, VirtualIpAllocation, VirtualIpList,
-    VirtualIpView,
+    NetworkNodeList, NetworkRuntimeState, NetworkServer, NetworkServerCreateParams,
+    NetworkServerDeleteResult, NetworkServerId, NetworkServerList, NetworkServerNode,
+    NetworkServerNodeList, NetworkServerNodesParams, NetworkServerUpdateParams, NetworkStatus,
+    NetworkSummary, NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams,
+    NetworkTokenCreateResult, NodeAgentExportParams, NodeAgentExportResult, NodeEnrollParams,
+    NodeEnrollResult, NodeId, NodeInstallCommandParams, NodeInstallCommandResult, NodeRevokeParams,
+    NodeRevokeResult, NodeState, PathKind, PeerPathState, ServerEndpoints, SkeinError, SkeinResult,
+    VirtualIpAllocation, VirtualIpList, VirtualIpView,
     events::topics,
     network::{MAX_NETWORK_GROUP_NAME_CHARS, MAX_NETWORK_GROUP_NODES},
     version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN},
@@ -170,6 +171,78 @@ impl NetworkManager {
             })
             .collect();
         VirtualIpList { items }
+    }
+
+    pub fn list_network_servers(&self) -> SkeinResult<NetworkServerList> {
+        Ok(NetworkServerList {
+            items: self.store.list_network_servers()?,
+        })
+    }
+
+    pub fn get_network_server(&self, id: &NetworkServerId) -> SkeinResult<Option<NetworkServer>> {
+        self.store.get_network_server(id)
+    }
+
+    pub fn validate_network_server_create(
+        &self,
+        params: &NetworkServerCreateParams,
+    ) -> SkeinResult<()> {
+        normalize_network_server_config(params).map(|_| ())
+    }
+
+    pub fn validate_network_server_update(
+        &self,
+        params: &NetworkServerUpdateParams,
+    ) -> SkeinResult<()> {
+        self.store.get_network_server(&params.id)?.ok_or_else(|| {
+            SkeinError::not_found(format!("network server {} not found", params.id))
+        })?;
+        normalize_network_server_config(&network_server_input_from_update(params)).map(|_| ())
+    }
+
+    pub fn create_network_server(
+        &self,
+        params: NetworkServerCreateParams,
+    ) -> SkeinResult<NetworkServer> {
+        let normalized = normalize_network_server_config(&params)?;
+        let now = Utc::now();
+        let server = normalized.into_server(NetworkServerId::new(), now, now);
+        self.store.insert_network_server(&server)?;
+        Ok(server)
+    }
+
+    pub fn update_network_server(
+        &self,
+        params: NetworkServerUpdateParams,
+    ) -> SkeinResult<NetworkServer> {
+        let normalized =
+            normalize_network_server_config(&network_server_input_from_update(&params))?;
+        let existing = self.store.get_network_server(&params.id)?.ok_or_else(|| {
+            SkeinError::not_found(format!("network server {} not found", params.id))
+        })?;
+        let server = normalized.into_server(existing.id, existing.created_at, Utc::now());
+        if !self.store.update_network_server(&server)? {
+            return Err(SkeinError::not_found(format!(
+                "network server {} not found",
+                server.id
+            )));
+        }
+        Ok(server)
+    }
+
+    pub fn delete_network_server(
+        &self,
+        id: &NetworkServerId,
+    ) -> SkeinResult<NetworkServerDeleteResult> {
+        if !self.store.delete_network_server(id)? {
+            return Err(SkeinError::not_found(format!(
+                "network server {id} not found"
+            )));
+        }
+        Ok(NetworkServerDeleteResult {
+            id: id.clone(),
+            deleted: true,
+        })
     }
 
     pub fn validate_connect(
@@ -1329,6 +1402,236 @@ fn connect_params_to_agent(
     }
 }
 
+const MAX_NETWORK_SERVER_NAME_CHARS: usize = 128;
+const MAX_NETWORK_SERVER_NETWORK_NAME_CHARS: usize = 200;
+
+#[derive(Debug)]
+struct NormalizedNetworkServer {
+    name: String,
+    coordination_url: String,
+    relay_url: Option<String>,
+    failover_coordination_urls: Vec<String>,
+    failover_relay_urls: Vec<String>,
+    ca_file: Option<String>,
+    network_id: Option<skein_types::NetworkId>,
+    network_name: Option<String>,
+    admin_url: Option<String>,
+    admin_cert_file: Option<String>,
+    admin_key_file: Option<String>,
+    admin_ca_file: Option<String>,
+}
+
+impl NormalizedNetworkServer {
+    fn into_server(
+        self,
+        id: NetworkServerId,
+        created_at: chrono::DateTime<Utc>,
+        updated_at: chrono::DateTime<Utc>,
+    ) -> NetworkServer {
+        NetworkServer {
+            id,
+            name: self.name,
+            coordination_url: self.coordination_url,
+            relay_url: self.relay_url,
+            failover_coordination_urls: self.failover_coordination_urls,
+            failover_relay_urls: self.failover_relay_urls,
+            ca_file: self.ca_file,
+            network_id: self.network_id,
+            network_name: self.network_name,
+            admin_url: self.admin_url,
+            admin_cert_file: self.admin_cert_file,
+            admin_key_file: self.admin_key_file,
+            admin_ca_file: self.admin_ca_file,
+            created_at,
+            updated_at,
+        }
+    }
+}
+
+fn network_server_input_from_update(
+    params: &NetworkServerUpdateParams,
+) -> NetworkServerCreateParams {
+    NetworkServerCreateParams {
+        name: params.name.clone(),
+        coordination_url: params.coordination_url.clone(),
+        relay_url: params.relay_url.clone(),
+        failover_coordination_urls: params.failover_coordination_urls.clone(),
+        failover_relay_urls: params.failover_relay_urls.clone(),
+        ca_file: params.ca_file.clone(),
+        network_id: params.network_id.clone(),
+        network_name: params.network_name.clone(),
+        admin_url: params.admin_url.clone(),
+        admin_cert_file: params.admin_cert_file.clone(),
+        admin_key_file: params.admin_key_file.clone(),
+        admin_ca_file: params.admin_ca_file.clone(),
+    }
+}
+
+fn normalize_network_server_config(
+    params: &NetworkServerCreateParams,
+) -> SkeinResult<NormalizedNetworkServer> {
+    let name = normalize_required_text("name", &params.name, MAX_NETWORK_SERVER_NAME_CHARS)?;
+    let coordination_url = normalize_endpoint_url("coordination_url", &params.coordination_url)?
+        .ok_or_else(|| SkeinError::validation("coordination_url is required"))?;
+    let relay_url = normalize_endpoint_url("relay_url", params.relay_url.as_deref().unwrap_or(""))?;
+    let failover_coordination_urls = normalize_endpoint_list(
+        "failover_coordination_urls",
+        &params.failover_coordination_urls,
+    )?;
+    let failover_relay_urls =
+        normalize_endpoint_list("failover_relay_urls", &params.failover_relay_urls)?;
+    let ca_file = normalize_optional_path("ca_file", params.ca_file.as_deref())?;
+    let network_name = normalize_optional_text(
+        "network_name",
+        params.network_name.as_deref(),
+        MAX_NETWORK_SERVER_NETWORK_NAME_CHARS,
+    )?;
+    let admin_url = normalize_optional_admin_url(params.admin_url.as_deref())?;
+    let admin_cert_file =
+        normalize_optional_path("admin_cert_file", params.admin_cert_file.as_deref())?;
+    let admin_key_file =
+        normalize_optional_path("admin_key_file", params.admin_key_file.as_deref())?;
+    let admin_ca_file = normalize_optional_path("admin_ca_file", params.admin_ca_file.as_deref())?;
+    let admin_fields = [
+        admin_url.is_some(),
+        admin_cert_file.is_some(),
+        admin_key_file.is_some(),
+        admin_ca_file.is_some(),
+    ];
+    if admin_fields.iter().any(|present| *present) && !admin_fields.iter().all(|present| *present) {
+        return Err(SkeinError::validation(
+            "admin_url, admin_cert_file, admin_key_file, and admin_ca_file must be configured together",
+        ));
+    }
+    Ok(NormalizedNetworkServer {
+        name,
+        coordination_url,
+        relay_url,
+        failover_coordination_urls,
+        failover_relay_urls,
+        ca_file,
+        network_id: params.network_id.clone(),
+        network_name,
+        admin_url,
+        admin_cert_file,
+        admin_key_file,
+        admin_ca_file,
+    })
+}
+
+fn normalize_required_text(field: &str, value: &str, max_chars: usize) -> SkeinResult<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(SkeinError::validation(format!("{field} is required")));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(SkeinError::validation(format!(
+            "{field} must be at most {max_chars} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(SkeinError::validation(format!(
+            "{field} must not contain control characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn normalize_optional_text(
+    field: &str,
+    value: Option<&str>,
+    max_chars: usize,
+) -> SkeinResult<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(SkeinError::validation(format!(
+            "{field} must be at most {max_chars} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(SkeinError::validation(format!(
+            "{field} must not contain control characters"
+        )));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn normalize_optional_path(field: &str, value: Option<&str>) -> SkeinResult<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().any(|ch| ch == '\0' || ch.is_control()) {
+        return Err(SkeinError::validation(format!(
+            "{field} must be a single-line filesystem path"
+        )));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn normalize_endpoint_url(field: &str, value: &str) -> SkeinResult<Option<String>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    skein_agent::validate_endpoint_url(field, trimmed)?;
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn normalize_endpoint_list(field: &str, values: &[String]) -> SkeinResult<Vec<String>> {
+    let mut output = Vec::new();
+    for value in values {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || output.iter().any(|existing| existing == trimmed) {
+            continue;
+        }
+        skein_agent::validate_endpoint_url(field, trimmed)?;
+        output.push(trimmed.to_owned());
+    }
+    Ok(output)
+}
+
+fn normalize_optional_admin_url(value: Option<&str>) -> SkeinResult<Option<String>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !trimmed.starts_with("https://") {
+        return Err(SkeinError::validation(
+            "admin_url must use the https:// scheme",
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(SkeinError::validation(
+            "admin_url must not contain whitespace or control characters",
+        ));
+    }
+    let authority = trimmed
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if authority.is_empty() {
+        return Err(SkeinError::validation("admin_url must include a host"));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 fn normalize_selected_node_ids(node_ids: &[NodeId]) -> Vec<NodeId> {
     let mut unique = BTreeSet::new();
     for node_id in node_ids {
@@ -1703,5 +2006,100 @@ mod tests {
             resolve_export_target(&absolute, "skein-agent", &sha, &source).unwrap();
         assert_eq!(name, "skein-agent-2");
         assert_eq!(reused, absolute.join("skein-agent-2"));
+    }
+
+    fn server_params() -> NetworkServerCreateParams {
+        NetworkServerCreateParams {
+            name: "  office  ".to_owned(),
+            coordination_url: " quic://coord.example:7443 ".to_owned(),
+            relay_url: Some("quic://relay.example:7444".to_owned()),
+            failover_coordination_urls: vec![
+                "quic://coord-b.example:7443".to_owned(),
+                "quic://coord-b.example:7443".to_owned(),
+            ],
+            failover_relay_urls: vec!["quic://relay-b.example:7444".to_owned()],
+            ca_file: Some("  /keys/ca.crt  ".to_owned()),
+            network_id: Some(NetworkId::parse("net_00000000000000000000000000000001").unwrap()),
+            network_name: Some("Office".to_owned()),
+            admin_url: Some("https://127.0.0.1:7445".to_owned()),
+            admin_cert_file: Some("/keys/admin.crt".to_owned()),
+            admin_key_file: Some("/keys/admin.key".to_owned()),
+            admin_ca_file: Some("/keys/admin-ca.crt".to_owned()),
+        }
+    }
+
+    #[test]
+    fn saved_network_servers_crud_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open(&directory.path().join("skein.db")).unwrap());
+        let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
+
+        let created = manager.create_network_server(server_params()).unwrap();
+        assert_eq!(created.name, "office");
+        assert_eq!(created.coordination_url, "quic://coord.example:7443");
+        assert_eq!(created.ca_file.as_deref(), Some("/keys/ca.crt"));
+        assert_eq!(created.failover_coordination_urls.len(), 1);
+        assert_eq!(created.admin_key_file.as_deref(), Some("/keys/admin.key"));
+
+        let listed = manager.list_network_servers().unwrap().items;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, created.id);
+        assert_eq!(listed[0].name, created.name);
+        assert_eq!(listed[0].admin_key_file, created.admin_key_file);
+
+        let updated = manager
+            .update_network_server(NetworkServerUpdateParams {
+                id: created.id.clone(),
+                name: "office-renamed".to_owned(),
+                coordination_url: "quic://coord-2.example:7443".to_owned(),
+                relay_url: None,
+                failover_coordination_urls: Vec::new(),
+                failover_relay_urls: Vec::new(),
+                ca_file: None,
+                network_id: None,
+                network_name: None,
+                admin_url: None,
+                admin_cert_file: None,
+                admin_key_file: None,
+                admin_ca_file: None,
+            })
+            .unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(
+            updated.created_at.timestamp_millis(),
+            created.created_at.timestamp_millis()
+        );
+        assert_eq!(updated.name, "office-renamed");
+        assert_eq!(updated.coordination_url, "quic://coord-2.example:7443");
+        assert!(updated.admin_key_file.is_none());
+        assert!(updated.updated_at >= created.updated_at);
+
+        let deleted = manager.delete_network_server(&created.id).unwrap();
+        assert!(deleted.deleted);
+        assert_eq!(deleted.id, created.id);
+        assert!(manager.list_network_servers().unwrap().items.is_empty());
+        let error = manager.delete_network_server(&created.id).unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn saved_network_server_validation_rejects_partial_admin_and_non_https_url() {
+        let mut params = server_params();
+        params.admin_ca_file = None;
+        let error = normalize_network_server_config(&params).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+        assert!(error.message.contains("configured together"));
+
+        let mut params = server_params();
+        params.admin_url = Some("http://127.0.0.1:7445".to_owned());
+        let error = normalize_network_server_config(&params).unwrap_err();
+        assert!(error.message.contains("https://"));
+
+        let mut params = server_params();
+        params.coordination_url = "not-a-url".to_owned();
+        assert_eq!(
+            normalize_network_server_config(&params).unwrap_err().code,
+            ErrorCode::ValidationFailed
+        );
     }
 }
