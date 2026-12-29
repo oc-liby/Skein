@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use skein_core::sftp::{SftpTransferOptions, sftp_get};
 use skein_core::ssh::{SshConnection, SshEngine};
+use skein_server::AdminClient;
 use skein_types::{
     ErrorCode, Host, NetworkId, NetworkServerDeployParams, SkeinError, SkeinResult,
     TransferVerifyMode,
@@ -288,10 +289,20 @@ async fn deploy_server_connected(
             "skein-server quickstart did not detach into background mode",
         ));
     }
-    if report.ready == Some(false) {
-        return Err(SkeinError::unavailable(
-            "skein-server quickstart started but never became ready",
-        ));
+    let pid = validate_quickstart_process(&report)?;
+    let alive =
+        crate::deploy::remote_exec(connection, &format!("kill -0 {pid}"), Some(cancel_rx)).await?;
+    if alive.exit_status != Some(0) {
+        let log_file = report.log_file.as_deref().unwrap_or("(not reported)");
+        let detail = alive.stderr.trim();
+        let detail = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {detail}")
+        };
+        return Err(SkeinError::unavailable(format!(
+            "skein-server background process (pid {pid}) is not running after quickstart; check remote log {log_file}{detail}"
+        )));
     }
     let network_id = NetworkId::parse(report.network_id.trim()).map_err(|error| {
         SkeinError::validation(format!("invalid quickstart network id: {error}"))
@@ -376,6 +387,54 @@ pub(crate) fn admin_endpoint_from_report(
         )));
     }
     Ok((host.to_owned(), port))
+}
+
+fn validate_quickstart_process(report: &ServerQuickstartReport) -> SkeinResult<u32> {
+    let log_file = report.log_file.as_deref().unwrap_or("(not reported)");
+    match report.ready {
+        Some(true) => {}
+        Some(false) => {
+            return Err(SkeinError::unavailable(format!(
+                "skein-server quickstart started but never became ready; check remote log {log_file}"
+            )));
+        }
+        None => {
+            return Err(SkeinError::unavailable(format!(
+                "skein-server quickstart did not report readiness; check remote log {log_file}"
+            )));
+        }
+    }
+    let pid = report.pid.ok_or_else(|| {
+        SkeinError::unavailable("skein-server quickstart did not report a background process id")
+    })?;
+    if pid == 0 {
+        return Err(SkeinError::unavailable(
+            "skein-server quickstart reported invalid background process id 0",
+        ));
+    }
+    Ok(pid)
+}
+
+pub(crate) async fn verify_deployed_admin_access(
+    admin_url: &str,
+    admin_cert_file: &str,
+    admin_key_file: &str,
+    admin_ca_file: &str,
+) -> SkeinResult<()> {
+    AdminClient::list_nodes(
+        admin_url,
+        admin_cert_file,
+        admin_key_file,
+        admin_ca_file,
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| {
+        SkeinError::unavailable(format!(
+            "deployed server admin verification failed (the new instance may not be running or another server answered): {}",
+            error.message
+        ))
+    })
 }
 
 pub(crate) async fn start_local_admin_tunnel(
@@ -770,6 +829,55 @@ mod tests {
         bytes[6] = 1;
         bytes[18..20].copy_from_slice(&machine.to_le_bytes());
         std::fs::write(path, bytes).unwrap();
+    }
+
+    fn quickstart_report(ready: Option<bool>, pid: Option<u32>) -> ServerQuickstartReport {
+        ServerQuickstartReport {
+            data_dir: "/var/lib/skein-server".to_owned(),
+            network_name: Some("office".to_owned()),
+            coordination_url: "quic://vpn.example.com:7443".to_owned(),
+            relay_url: Some("quic://vpn.example.com:7444".to_owned()),
+            admin_listen: Some("127.0.0.1:7445".to_owned()),
+            ca_cert_file: "/var/lib/skein-server/ca.crt".to_owned(),
+            admin_cert_file: "/var/lib/skein-server/admin.crt".to_owned(),
+            admin_key_file: "/var/lib/skein-server/admin.key".to_owned(),
+            admin_ca_file: "/var/lib/skein-server/admin-ca.crt".to_owned(),
+            network_id: "net_00000000000000000000000000000001".to_owned(),
+            background: true,
+            pid,
+            log_file: Some("/var/lib/skein-server/skein-server.log".to_owned()),
+            ready,
+        }
+    }
+
+    #[test]
+    fn quickstart_process_validation_requires_ready_live_pid() {
+        assert_eq!(
+            validate_quickstart_process(&quickstart_report(Some(true), Some(4321))).unwrap(),
+            4321
+        );
+        let error =
+            validate_quickstart_process(&quickstart_report(Some(false), Some(4321))).unwrap_err();
+        assert!(
+            error.message.contains("never became ready"),
+            "{}",
+            error.message
+        );
+        let error = validate_quickstart_process(&quickstart_report(None, Some(4321))).unwrap_err();
+        assert!(
+            error.message.contains("did not report readiness"),
+            "{}",
+            error.message
+        );
+        let error = validate_quickstart_process(&quickstart_report(Some(true), None)).unwrap_err();
+        assert!(error.message.contains("process id"), "{}", error.message);
+        let error =
+            validate_quickstart_process(&quickstart_report(Some(true), Some(0))).unwrap_err();
+        assert!(
+            error.message.contains("invalid background process id 0"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]

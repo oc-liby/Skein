@@ -21,12 +21,12 @@ use skein_core::{
 };
 use skein_types::{
     ErrorCode, EventEnvelope, EventId, ExecResult, ExecStartParams, Host, HostId,
-    NetworkConnectParams, NetworkServerDeployParams, NetworkServerDeployResult, NetworkServerId,
-    NodeDeployParams, NodeDeployResult, Operation, OperationId, OperationList, OperationListQuery,
-    OperationStatus, RequestId, SessionId, SessionKind, SessionStatus, SftpGetParams,
-    SftpListParams, SftpListPreview, SftpListResult, SftpProgress, SftpPutParams,
-    SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult, TransferDirection,
-    TransferVerifyMode,
+    NetworkConnectParams, NetworkId, NetworkServer, NetworkServerDeployParams,
+    NetworkServerDeployResult, NetworkServerId, NodeDeployParams, NodeDeployResult, Operation,
+    OperationId, OperationList, OperationListQuery, OperationStatus, RequestId, SessionId,
+    SessionKind, SessionStatus, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult,
+    SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult,
+    TransferDirection, TransferVerifyMode,
     events::topics,
     operations::kinds,
     version::{
@@ -825,7 +825,8 @@ impl OperationManager {
                 }
             };
             let admin_url = format!("https://127.0.0.1:{local_port}");
-            let server = match network.register_deployed_server(
+            let server = Self::finalize_deployed_server(
+                network.as_ref(),
                 server_id.clone(),
                 host.id.clone(),
                 &params,
@@ -834,15 +835,16 @@ impl OperationManager {
                 admin_remote_host,
                 admin_remote_port,
                 local_port,
-            ) {
-                Ok(server) => server,
-                Err(error) => {
-                    task.abort();
-                    let _ = std::fs::remove_dir_all(&local_dir);
-                    return Err(error);
-                }
-            };
-            network.keep_server_tunnel(server_id, task);
+                &local_dir,
+                task,
+                crate::server_deploy::verify_deployed_admin_access(
+                    &admin_url,
+                    &files.local_admin_cert_file,
+                    &files.local_admin_key_file,
+                    &files.local_admin_ca_file,
+                ),
+            )
+            .await?;
             Ok(NetworkServerDeployResult {
                 host_id: host.id.clone(),
                 server,
@@ -870,6 +872,46 @@ impl OperationManager {
             })
         });
         self.finish_generic_operation(operation, &request_id, started, value, "server deployed");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finalize_deployed_server(
+        network: &NetworkManager,
+        server_id: NetworkServerId,
+        host_id: HostId,
+        params: &NetworkServerDeployParams,
+        files: &crate::server_deploy::DeployedServerFiles,
+        admin_url: String,
+        admin_remote_host: String,
+        admin_remote_port: u16,
+        local_port: u16,
+        local_dir: &std::path::Path,
+        tunnel_task: tokio::task::JoinHandle<()>,
+        admin_check: impl std::future::Future<Output = SkeinResult<()>> + Send,
+    ) -> SkeinResult<NetworkServer> {
+        if let Err(error) = admin_check.await {
+            abort_tunnel_and_cleanup(tunnel_task, local_dir).await;
+            return Err(error);
+        }
+        match network.register_deployed_server(
+            server_id.clone(),
+            host_id,
+            params,
+            files,
+            admin_url,
+            admin_remote_host,
+            admin_remote_port,
+            local_port,
+        ) {
+            Ok(server) => {
+                network.keep_server_tunnel(server_id, tunnel_task);
+                Ok(server)
+            }
+            Err(error) => {
+                abort_tunnel_and_cleanup(tunnel_task, local_dir).await;
+                Err(error)
+            }
+        }
     }
 
     fn finish_generic_operation(
@@ -2043,6 +2085,15 @@ fn exec_interrupt_error(interrupt: ExecInterrupt) -> SkeinError {
     }
 }
 
+async fn abort_tunnel_and_cleanup(
+    tunnel_task: tokio::task::JoinHandle<()>,
+    local_dir: &std::path::Path,
+) {
+    tunnel_task.abort();
+    let _ = tunnel_task.await;
+    let _ = std::fs::remove_dir_all(local_dir);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2137,5 +2188,171 @@ mod tests {
             error.details.as_ref().unwrap()["operation"]["status"],
             "queued"
         );
+    }
+
+    fn deploy_params(host_id: HostId) -> NetworkServerDeployParams {
+        NetworkServerDeployParams {
+            host_id,
+            name: "edge".to_owned(),
+            public_host: "vpn.example.com".to_owned(),
+            network_name: Some("office".to_owned()),
+            server_binary_path: None,
+            remote_data_dir: Some("/var/lib/skein-server".to_owned()),
+            port: Some(7443),
+            relay_port: Some(7444),
+            force: false,
+            wait: false,
+            wait_timeout_ms: 30_000,
+        }
+    }
+
+    fn deployed_files(directory: &std::path::Path) -> crate::server_deploy::DeployedServerFiles {
+        let data_dir = directory.join("remote-report");
+        crate::server_deploy::DeployedServerFiles {
+            report: crate::server_deploy::ServerQuickstartReport {
+                data_dir: "/var/lib/skein-server".to_owned(),
+                network_name: Some("office".to_owned()),
+                coordination_url: "quic://vpn.example.com:7443".to_owned(),
+                relay_url: Some("quic://vpn.example.com:7444".to_owned()),
+                admin_listen: Some("127.0.0.1:7445".to_owned()),
+                ca_cert_file: "/var/lib/skein-server/ca.crt".to_owned(),
+                admin_cert_file: "/var/lib/skein-server/admin.crt".to_owned(),
+                admin_key_file: "/var/lib/skein-server/admin.key".to_owned(),
+                admin_ca_file: "/var/lib/skein-server/admin-ca.crt".to_owned(),
+                network_id: "net_00000000000000000000000000000001".to_owned(),
+                background: true,
+                pid: Some(4321),
+                log_file: Some("/var/lib/skein-server/skein-server.log".to_owned()),
+                ready: Some(true),
+            },
+            network_id: NetworkId::parse("net_00000000000000000000000000000001").unwrap(),
+            network_name: "office".to_owned(),
+            remote_binary_path: "/home/ops/.local/bin/skein-server".to_owned(),
+            local_ca_file: data_dir.join("ca.crt").display().to_string(),
+            local_admin_cert_file: data_dir.join("admin.crt").display().to_string(),
+            local_admin_key_file: data_dir.join("admin.key").display().to_string(),
+            local_admin_ca_file: data_dir.join("admin-ca.crt").display().to_string(),
+        }
+    }
+
+    async fn pending_tunnel() -> (
+        tokio::task::JoinHandle<()>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let closed_task = Arc::clone(&closed);
+        let (started_tx, started_rx) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            struct CloseGuard(Arc<std::sync::atomic::AtomicBool>);
+
+            impl Drop for CloseGuard {
+                fn drop(&mut self) {
+                    self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+
+            let _guard = CloseGuard(closed_task);
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.unwrap();
+        (task, closed)
+    }
+
+    #[tokio::test]
+    async fn server_deploy_admin_failure_does_not_write_list_and_cleans_up() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let network = NetworkManager::new(
+            store.clone(),
+            EventBus::new(),
+            directory.path().to_path_buf(),
+        );
+        let host_id = HostId::new();
+        let params = deploy_params(host_id.clone());
+        let files = deployed_files(directory.path());
+        let server_id = NetworkServerId::new();
+        let local_dir = network.server_data_dir(&server_id);
+        std::fs::create_dir_all(&local_dir).unwrap();
+        std::fs::write(local_dir.join("admin.key"), b"private-key").unwrap();
+        let (tunnel_task, tunnel_closed) = pending_tunnel().await;
+
+        let error = OperationManager::finalize_deployed_server(
+            network.as_ref(),
+            server_id.clone(),
+            host_id,
+            &params,
+            &files,
+            "https://127.0.0.1:40000".to_owned(),
+            "127.0.0.1".to_owned(),
+            7445,
+            40000,
+            &local_dir,
+            tunnel_task,
+            async {
+                Err::<(), _>(SkeinError::unavailable(
+                    "deployed server admin verification failed: admin TLS handshake failed",
+                ))
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        assert!(error.message.contains("admin verification failed"));
+        assert!(tunnel_closed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!local_dir.exists());
+        assert!(network.list_network_servers().unwrap().items.is_empty());
+        assert!(store.list_network_server_tunnels().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn server_deploy_registers_only_after_admin_verification() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let network = NetworkManager::new(
+            store.clone(),
+            EventBus::new(),
+            directory.path().to_path_buf(),
+        );
+        let host_id = HostId::new();
+        let params = deploy_params(host_id.clone());
+        let files = deployed_files(directory.path());
+        let server_id = NetworkServerId::new();
+        let local_dir = network.server_data_dir(&server_id);
+        std::fs::create_dir_all(&local_dir).unwrap();
+        let (tunnel_task, tunnel_closed) = pending_tunnel().await;
+
+        let server = OperationManager::finalize_deployed_server(
+            network.as_ref(),
+            server_id.clone(),
+            host_id,
+            &params,
+            &files,
+            "https://127.0.0.1:40000".to_owned(),
+            "127.0.0.1".to_owned(),
+            7445,
+            40000,
+            &local_dir,
+            tunnel_task,
+            std::future::ready(Ok(())),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(server.id, server_id);
+        assert_eq!(network.list_network_servers().unwrap().items.len(), 1);
+        assert_eq!(store.list_network_server_tunnels().unwrap().len(), 1);
+        assert!(local_dir.exists());
+        assert!(!tunnel_closed.load(std::sync::atomic::Ordering::SeqCst));
+        network.close_server_tunnel(&server_id);
+        for _ in 0..100 {
+            if tunnel_closed.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(tunnel_closed.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
