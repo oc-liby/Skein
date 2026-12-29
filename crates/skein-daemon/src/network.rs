@@ -397,6 +397,12 @@ impl NetworkManager {
         id: &NetworkServerId,
     ) -> SkeinResult<NetworkServerDeleteResult> {
         self.close_server_tunnel(id);
+        if self.store.get_network_server(id)?.is_none() {
+            return Err(SkeinError::not_found(format!(
+                "network server {id} not found"
+            )));
+        }
+        remove_server_credentials_dir(&self.server_data_dir(id))?;
         if !self.store.delete_network_server(id)? {
             return Err(SkeinError::not_found(format!(
                 "network server {id} not found"
@@ -1570,6 +1576,17 @@ fn connect_params_to_agent(
 const MAX_NETWORK_SERVER_NAME_CHARS: usize = 128;
 const MAX_NETWORK_SERVER_NETWORK_NAME_CHARS: usize = 200;
 
+fn remove_server_credentials_dir(path: &Path) -> SkeinResult<()> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(SkeinError::internal(format!(
+            "cannot remove server credential directory {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
 #[derive(Debug)]
 struct NormalizedNetworkServer {
     name: String,
@@ -2379,5 +2396,37 @@ mod tests {
             normalize_network_server_config(&params).unwrap_err().code,
             ErrorCode::ValidationFailed
         );
+    }
+
+    #[test]
+    fn delete_network_server_removes_only_its_credential_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open(&directory.path().join("skein.db")).unwrap());
+        let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
+        let first = manager.create_network_server(server_params()).unwrap();
+        let mut second_params = server_params();
+        second_params.name = "branch".to_owned();
+        let second = manager.create_network_server(second_params).unwrap();
+        for (id, marker) in [(&first.id, "first"), (&second.id, "second")] {
+            let server_dir = manager.server_data_dir(id);
+            std::fs::create_dir_all(&server_dir).unwrap();
+            std::fs::write(server_dir.join("admin.key"), marker).unwrap();
+        }
+        let servers_root = directory.path().join("servers");
+        let sibling = servers_root.join("keep-me");
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("marker"), b"keep").unwrap();
+
+        assert!(manager.delete_network_server(&first.id).unwrap().deleted);
+        assert!(!manager.server_data_dir(&first.id).exists());
+        assert!(manager.server_data_dir(&second.id).exists());
+        assert!(sibling.exists());
+        let remaining = manager.list_network_servers().unwrap().items;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, second.id);
+
+        let third = manager.create_network_server(server_params()).unwrap();
+        assert!(manager.delete_network_server(&third.id).unwrap().deleted);
+        assert!(!manager.server_data_dir(&third.id).exists());
     }
 }
