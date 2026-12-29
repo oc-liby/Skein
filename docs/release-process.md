@@ -62,9 +62,11 @@ xvfb-run -a timeout 8s skein-gui || true
 # 自动下载并 SHA-256 校验 Wintun 0.14.1
 .\scripts\package-windows.ps1
 
-# 默认经 WSL Kali 构建并随包 Linux Agent/Server（预构建时传入两个路径）
+# 默认经 WSL Kali 构建并随包四个 Linux sidecar（预构建时需同时传入四个路径）
 .\scripts\stage-linux-sidecars.ps1
-.\scripts\stage-linux-sidecars.ps1 -AgentBinary C:\path\skein-agent -ServerBinary C:\path\skein-server
+.\scripts\stage-linux-sidecars.ps1 `
+  -AgentBinary C:\path\skein-agent -ServerBinary C:\path\skein-server `
+  -DaemonBinary C:\path\skein-daemon -CliBinary C:\path\skein
 
 # 自备 Wintun / 离线
 .\scripts\package-windows.ps1 -WintunDll C:\deps\wintun.dll
@@ -76,10 +78,10 @@ $env:SKEIN_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 
 脚本流程：
 
-1. 构建前端与 release 二进制；默认调用 `stage-linux-sidecars.ps1` 经 WSL 构建 `x86_64-unknown-linux-musl` 的 `skein-agent`/`skein-server` 到 gitignore 的 `crates/skein-gui/tauri-resources/linux/`（`-SkipLinuxSidecars` 可跳过）；
+1. 构建前端与 release 二进制；默认调用 `stage-linux-sidecars.ps1` 经 WSL 构建 `x86_64-unknown-linux-musl` 的 `skein-agent`/`skein-server`/`skein-daemon`/`skein` 到 gitignore 的 `crates/skein-gui/tauri-resources/linux/`，同时传入四个预构建路径时跳过 WSL（`-SkipLinuxSidecars` 可跳过）；
 2. 将 `skein-daemon.exe`、`skein.exe` 以 Tauri sidecar 形式暂存（目标 triple 后缀），GUI 可在同目录发现 daemon/CLI；
 3. 通过 `fetch-wintun.ps1` 固定校验 Wintun ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256；以 Tauri resource 映射放到安装目录资源根（可执行文件同目录），`LoadLibraryW("wintun.dll")` 可命中；
-4. 以 Tauri resource 映射把 `linux/skein-agent`、`linux/skein-server` 放入安装资源并在便携 zip 复制 `linux/` 目录；
+4. 以 Tauri resource 映射把 `linux/skein-agent`、`linux/skein-server`、`linux/skein-daemon`、`linux/skein` 放入安装资源并在便携 zip 复制 `linux/` 目录；
 5. `cargo/tauri build --config <override> --bundles nsis,msi`：
    - NSIS：`currentUser`、中英语言选择、WebView2 `downloadBootstrapper`（静默）、`deploy/windows/nsis-hooks.nsh`；
    - MSI：WiX `en-US`/`zh-CN`，`allowDowngrades=false`；
@@ -131,7 +133,7 @@ SKEIN_UPDATE_SIGNING_KEY=/secure/key.pem ./scripts/release.sh --skip-tests
 GitHub Actions：
 
 - `.github/workflows/ci.yml`：Linux/Windows/macOS 测试与编译、脚本语法、前端 typecheck、供应链检查、`cargo audit`；
-- `.github/workflows/release.yml`：tag `v*` 或手工触发；三平台构建/测试/打包；可选导入 Windows PFX、Apple P12；publish job 汇总产物、生成 `update-manifest.json`、可选 Ed25519/GPG 签名、上传 artifact 并创建 Release（手工触发默认 draft）。
+- `.github/workflows/release.yml`：tag `v*` 或手工触发；三平台构建/测试/打包；`linux` job 额外构建 `x86_64-unknown-linux-musl` 的四个 sidecar 作为 `linux-sidecars` artifact，`windows` job 下载后以四个预编译路径调用 `package-windows.ps1`（不依赖 WSL）；可选导入 Windows PFX、Apple P12；publish job 仅汇总 `release-linux`/`release-windows`/`release-macos` artifact、生成 `update-manifest.json`、可选 Ed25519/GPG 签名、上传 artifact 并创建 Release（手工触发是否 draft 由 `draft` 输入控制；缺少 `docs/releases/v<version>.md` 时由 GitHub 自动生成发布说明）。
 
 签名 Secret 占位（仅在仓库 Secrets 配置后生效；未配置时产物明确未签名）：
 
