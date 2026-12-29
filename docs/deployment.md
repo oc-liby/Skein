@@ -41,6 +41,7 @@ skein-server quickstart --force                       # 仅此开关会重建配
 - `--listen` 优先于 `--port`，`--relay-listen` 优先于 `--relay-port`；`--public-host` 同时用于广告地址和 TLS SAN。其余覆盖项（`--region`、`--network-id`、`--network-name`、`--cidr`、`--mtu`、`--metric`、`--server-name`、`--config-out`）与 `init` 语义一致。
 - 默认对外监听 `0.0.0.0:7443/7444`，请在系统防火墙或云安全组放行对应 UDP（QUIC）与 TCP（TLS 回退）端口；管理、健康、指标端口默认仅本机回环可访问。
 - `--json quickstart` 返回 `network_id`、`network_name`、`coordination_url`、`relay_url`、`ca_cert_file`、`admin_cert_file`、`admin_key_file`、`admin_ca_file`、`admin_listen`、日志路径/PID/就绪状态；GUI 一键部署据此生成服务器列表条目。
+- **后台就绪与实例校验**：`quickstart --background` 在拉起子进程前预检协调/中继 UDP+TCP、health/admin/metrics TCP 端口；端口被占用时立即报错并提示先停止现有 `skein-server` 或更换端口，不会把旧实例的 `/readyz` 当作新实例就绪。`/readyz` 响应头携带 `X-Skein-Pid`，后台启动仅在该 PID 与子进程 `child.id()` 一致且子进程仍存活时返回 `ready=true`。
 - **验证范围**：零参数解析、默认目录/配置/双 SAN/广告 URL、幂等与 `--force` 已由单元测试、Windows 本机 CLI 集成测试及前台/后台启动冒烟覆盖；**尚未在真实 Linux/macOS VPS、公网云主机或真实 NAT/防火墙环境中实机验证**。首次上线前请在目标环境检查局域网 IP 检测、端口放行与远程节点接入。进阶多实例、systemd/容器与外部弱状态部署见下文。
 
 ## 1. 角色与部署拓扑
@@ -251,7 +252,7 @@ systemd 单元停止超时大于默认 `drain_timeout_s`。单机服务器默认
 
 ### 3.2 GUI 一键部署中继服务器与 Agent
 
-- **一键部署中继服务器**：在虚拟局域网页的「服务器列表 → 添加服务器 → 从 SSH 主机一键部署」（也可从 SSH 主机卡片菜单/详情进入）选择已有 SSH 主机；`public_host` 默认取该主机地址且可编辑。daemon 校验 Linux `skein-server` ELF 与目标 `uname -s`/`uname -m` 架构一致后，上传到远端 `~/.local/bin/skein-server` 并执行 `skein-server --json quickstart --background --public-host <host>`（可指定数据目录/端口/`--force`）。成功后拉回 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 到本机 `<data_dir>/servers/<server_id>/`（Unix `0600`），为远端仅回环的 Admin 端口建立仅监听 `127.0.0.1` 的 SSH 本地隧道，再把服务器配置写入本地 `network_servers` 表；任一步失败都不会写入服务器列表。`admin_key`/token 内容不进 DB、日志或审计，服务器公网只暴露 7443/7444，7445/8080/9100 保持远端回环。
+- **一键部署中继服务器**：在虚拟局域网页的「服务器列表 → 添加服务器 → 从 SSH 主机一键部署」（也可从 SSH 主机卡片菜单/详情进入）选择已有 SSH 主机；`public_host` 默认取该主机地址且可编辑。daemon 校验 Linux `skein-server` ELF 与目标 `uname -s`/`uname -m` 架构一致后，上传到远端 `~/.local/bin/skein-server` 并执行 `skein-server --json quickstart --background --public-host <host>`（可指定数据目录/端口/`--force`）。quickstart 返回后校验后台 PID 存活，拉回 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 到本机 `<data_dir>/servers/<server_id>/`（Unix `0600`），为远端仅回环的 Admin 端口建立仅监听 `127.0.0.1` 的 SSH 本地隧道，并用拉回的 Admin 证书执行一次 `node list` mTLS 校验，确认命中的是本次新实例后再把服务器配置写入本地 `network_servers` 表；写入前任一步失败都会关闭隧道、清理 `<data_dir>/servers/<server_id>/` 且不写服务器列表。删除服务器条目时同时关闭对应隧道并仅删除该 `<data_dir>/servers/<server_id>/` 目录。`admin_key`/token 内容不进 DB、日志或审计，服务器公网只暴露 7443/7444，7445/8080/9100 保持远端回环。
 - **一键部署 Agent**：SSH 主机列表/详情提供「一键部署 Agent」，但必须先在虚拟局域网连接服务器并加载节点目录；未检测到真实可用服务器时入口禁用并提示「请先在虚拟局域网连接服务器」，打开对话框或切换服务器时还会以 `network.test` + `network.server.nodes`（带 CA、`network_id` 与 Admin 参数）再次校验，加载中或失败时禁用提交，过期 localStorage 记录不会视为连接成功。多服务器时选择目标已连接服务器，流程自动完成 `network.token.create` → `node.agent.export`（单文件）→ `node.deploy`（SSH 单文件启动）→ 目录确认；「覆盖远端已有 Agent」勾选常显在主表单。Agent 是单二进制节点程序，用户无需手写服务器地址或配置文件：协调/中继地址、CA、`network_id` 与一次性令牌由流程作为启动参数传给 Agent，首次启动自动注册、领取证书与虚拟 IP 并本地持久化身份。一键部署中继服务器的「覆盖远端已安装的服务器」勾选同样常显在主表单。
 - **Windows 自动定位 Linux Agent/Server 与随包资源**：`scripts/package-windows.ps1` 默认调用 `scripts/stage-linux-sidecars.ps1`，经 WSL（默认 `kali`）构建 `x86_64-unknown-linux-musl` 的 `skein-agent`/`skein-server` 到 `crates/skein-gui/tauri-resources/linux/`（目录已 gitignore，二进制不入库），并作为 Tauri `linux/skein-agent`、`linux/skein-server` 资源与便携 zip 的 `linux/` 目录一并发布；`-SkipLinuxSidecars` 可显式跳过。运行时 daemon 按目标平台查找：显式路径 / `SKEIN_AGENT_BIN`（或 `SKEIN_SERVER_BIN`）→ 可执行文件同目录、`linux/`、`bin/`、`resources/`（macOS 含 `Resources`/`Helpers`）→ `PATH`，并校验 ELF/PE/Mach-O 文件头；未找到匹配目标平台的二进制时明确报错，GUI 高级选项仍可手动填写路径。`node.agent.export` 的 `platform`、默认数据目录、日志与停止提示均按实际二进制文件头判定（Windows 宿主导出 Linux ELF 时按 Linux 返回），Wintun 内嵌校验仅用于 Windows 二进制；GUI 一键部署 Agent 自动传入 `platform=linux`。
 - **连接参数口径**：Agent 部署与 P2P 成功结果展示节点名、`node_id`、虚拟 IP（上线后）、在线状态、P2P 路径（`direct`/`relayed`）和本机访问地址（如 `127.0.0.1:<port>`）；**不把协调/中继地址列为连接参数**，它们仅作为 Agent 入网引导信息放在折叠的「部署详情/引导参数」中。服务器一键部署结果则展示服务器返回的协调/中继地址、`network_id`、CA/Admin 文件路径与 SSH 隧道 Admin URL，用于保存和立即连接该服务器。
@@ -475,7 +476,7 @@ deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind ticket --r
 `observability.health_listen`：
 
 - `GET /livez` → `200 ok`（进程存活）；
-- `GET /readyz` → `200 ready`；排水或未就绪 → `503 draining/not ready`；
+- `GET /readyz` → `200 ready`；排水或未就绪 → `503 draining/not ready`；响应头 `X-Skein-Pid` 标识当前服务进程，供后台 `quickstart` 核验实例身份；
 - `GET /status` → JSON（region、role、instance_id、version、draining、ready、config_generation、uptime、online_nodes、active_relay_sessions）。
 
 `observability.metrics_listen`：`/metrics`（Prometheus 文本）、`/livez`、`/status`。

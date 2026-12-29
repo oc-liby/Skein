@@ -61,13 +61,13 @@
 - 中继票据 Ed25519 短期自验证并绑定 `relay_id`/`relay_url`，支持双公钥过渡；
 - Node CA/Admin CA 支持自动双信任切换：宽限期下发双 CA 包、心跳通知续期，所有已注册未吊销节点（含离线节点）确认信任包与签发 CA 后才自动提升；离线节点会阻塞自动推进直到上线确认或被吊销（紧急可人工 `promote`/`complete`）；提升后重签协调/中继/管理证书并热加载，二次宽限确认后清理旧 CA；双信任期可回滚；
 - 配额/限流：带宽令牌桶、并发会话、会话时长/字节、节点累计与 UTC 月周期配额、连接速率、认证失败封禁、allow/deny；
-- 服务器 `/metrics`、`/livez`、`/readyz`、`/status` 与 daemon 仅回环只读 `/metrics`（仅 `GET /metrics`，默认 `127.0.0.1:9187`，非回环拒绝）；OTLP 脱敏追踪；日志/审计不记录秘密或载荷；外部弱状态（Redis/etcd）凭据只从 `password_file` 读取，`rediss`/`https` 要求 CA，URL 禁止内嵌凭据；
+- 服务器 `/metrics`、`/livez`、`/readyz`、`/status` 与 daemon 仅回环只读 `/metrics`（仅 `GET /metrics`，默认 `127.0.0.1:9187`，非回环拒绝）；`/readyz` 响应头 `X-Skein-Pid` 标识实例，`quickstart --background` 预检端口并以子进程 PID 校验就绪与存活；OTLP 脱敏追踪；日志/审计不记录秘密或载荷；外部弱状态（Redis/etcd）凭据只从 `password_file` 读取，`rediss`/`https` 要求 CA，URL 禁止内嵌凭据；
 - 配置热加载先校验后生效；非法配置不影响运行态；TLS 证书/密钥热切换只影响新连接。
 
 ### 2.5 桌面、更新与供应链
 
 - GUI 与 CLI 只经本地 IPC 操作 daemon；不直接访问数据库；
-- GUI 服务器列表「连接」只做 `network.test` 与节点目录读取，默认不 enroll、不建 TUN、不分配本机 IP；只有用户确认组建小网或右键在线节点尝试 P2P 后才调用带 `selected_node_ids`/`network_group` 的 `network.connect`。`network_servers` 只保存用户显式保存的 Admin/CA **文件路径**与托管 SSH 隧道元数据，不保存任何证书/私钥/令牌内容；路径不写 localStorage、事件、审计或日志。`network.server.deploy` 将拉回的 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 以 Unix `0600` 存入 `<data_dir>/servers/<server_id>/`，仅为远端 loopback Admin 建立监听 `127.0.0.1` 的 SSH 本地隧道，任一步失败不写服务器列表；Agent 部署自动传递引导参数，返回的「连接参数」不包含协调/中继地址或令牌；
+- GUI 服务器列表「连接」只做 `network.test` 与节点目录读取，默认不 enroll、不建 TUN、不分配本机 IP；只有用户确认组建小网或右键在线节点尝试 P2P 后才调用带 `selected_node_ids`/`network_group` 的 `network.connect`。`network_servers` 只保存用户显式保存的 Admin/CA **文件路径**与托管 SSH 隧道元数据，不保存任何证书/私钥/令牌内容；路径不写 localStorage、事件、审计或日志。`network.server.deploy` 将拉回的 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 以 Unix `0600` 存入 `<data_dir>/servers/<server_id>/`，仅为远端 loopback Admin 建立监听 `127.0.0.1` 的 SSH 本地隧道，校验 quickstart PID 存活并用下载的 Admin 证书执行一次 `node list` 实测后才写服务器列表；任一步失败关闭隧道、清理 `<data_dir>/servers/<server_id>/` 且不写列表，删除服务器同步关闭隧道并仅删除对应目录；Agent 部署自动传递引导参数，返回的「连接参数」不包含协调/中继地址或令牌；
 - 托盘退出/关闭到托盘、单实例锁、窗口状态校验；一键启动 daemon 不提升权限、不执行任意 shell；
 - 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；Windows HKCU Run 写入/移除已在原生环境实测；
 - 本机 PTY shell 仅在已认证本地 IPC 下通过 `session.open kind=local` 创建，以 daemon 当前 OS 账户权限运行，不经过 SSH、不读取主机凭据（`credential_ref` 为空）；GUI 对话框与文档明确提示：管理员/`LocalSystem` daemon 会让本机 shell 继承高权限；
@@ -106,7 +106,7 @@
 | 返修前多副本组版本仅在单实例内存、Agent 移出 peer 漏删路由、GUI 无多选小网入口 | 组版本改为 store 共享事务递增并合并心跳/同步序号；Agent `PeerControl` 记录 VIP，先删路由再清明细/映射；GUI 服务器步骤仅查目录、连接步骤确认后才多选组网并展示 direct/relayed 与断开小网；新增多实例/路由/前端回归测试 |
 | 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
-| 原服务器配置仅内存/草稿且无 GUI 一键部署服务器/Agent | 新增 `network_servers`（v12）保存多服务器配置；服务器行连接只查目录不建网；节点右键尝试 P2P 与多选小网；SSH 主机菜单/详情一键部署 Agent（自动 token→单文件导出→SSH 启动→目录确认，连接参数不含协调/中继）与中继服务器（Linux ELF/架构校验→上传/quickstart→0600 拉回 CA/Admin→仅回环 SSH 隧道→成功后写列表）；失败不写服务器列表，Admin 内容不入 DB/日志/审计 |
+| 原服务器配置仅内存/草稿且无 GUI 一键部署服务器/Agent | 新增 `network_servers`（v12）保存多服务器配置；服务器行连接只查目录不建网；节点右键尝试 P2P 与多选小网；SSH 主机菜单/详情一键部署 Agent（自动 token→单文件导出→SSH 启动→目录确认，连接参数不含协调/中继）与中继服务器（Linux ELF/架构校验→上传/quickstart 端口预检与 `X-Skein-Pid`/PID 存活校验→0600 拉回 CA/Admin→仅回环 SSH 隧道→Admin `node list` 实测→成功后写列表）；失败关闭隧道、清理目录且不写服务器列表；删除服务器仅清理对应 `<data_dir>/servers/<server_id>/` 目录；Admin 内容不入 DB/日志/审计 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
 | 原实现无发布签名/更新校验 | M6 增加 `skein.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
 | 原实现缺少更新下载/安装 UI | 新增 `skein-gui::update` 与“设置 → 软件更新”页：默认关闭、无内置服务器，支持本地/HTTPS 清单、用户 Ed25519 公钥与 CA、验签后解析、流式下载缓存、大小/SHA-256 复核、显式确认与平台安装器白名单启动；Rust 单测通过，真实 HTTPS/安装器执行留待目标平台验收 |
@@ -130,7 +130,7 @@
 11. 自动更新 UI：Rust 验签/本地下载/缓存/确认门禁/安装器命令白名单单测通过；真实 HTTPS 证书链、MSI/NSIS/DEB/RPM/PKG 安装器实际启动、OS 级替换与回滚未在目标平台实机验收。
 12. 虚拟局域网小网分组与公网安全：4 节点组隔离、多选组互见、显式全量组、跨组 `relay.allocate` 拒绝、普通节点访问 Admin 被拒、CLI 节点目录/组管理/多选连接与 Admin 私钥/令牌不泄漏已由 `skein-agent`/`skein-cli` 集成测试在回环环境验证；**真实公网主机、真实 NAT 后无公网 IP 上线、真实跨机 Windows TUN 多选数据面、外部 7445/8080/9100 网络不可达与“直连建立后停协调端口数据面继续”尚未实机验证**，部署文档给出操作步骤与如实标注。
 13. 容器/K8s 的 `allow_non_loopback_management=true` 仅更新静态清单与配置校验，Docker/K8s 实际拉起、宿主端口/NetworkPolicy 隔离与 Prometheus 抓取仍未实机验证。
-14. 一键部署中继服务器与 SSH Admin 隧道：Linux ELF/架构校验、quickstart JSON 解析、远端文件路径白名单、失败不写服务器列表、Admin 内容不入 DB/审计与前端连接参数展示已由单元/前端/IPC dry-run 测试覆盖；**真实 Linux VPS 的二进制上传、quickstart 后台启动、四文件拉回、SSH 本地隧道与 daemon 重启恢复尚未在真实 SSH 主机实机验证**，首次上线需按部署文档复验。
+14. 一键部署中继服务器与 SSH Admin 隧道：Linux ELF/架构校验、quickstart JSON 解析、端口占用预检与 PID 身份/存活校验、远端文件路径白名单、隧道后 Admin `node list` 校验失败不写列表并关闭隧道/清理目录、删除只清理目标目录、Admin 内容不入 DB/审计与前端连接参数展示已由单元/前端/IPC dry-run 测试覆盖；**真实 Linux VPS 的二进制上传、quickstart 后台启动、四文件拉回、SSH 本地隧道与 daemon 重启恢复尚未在真实 SSH 主机实机验证**，首次上线需按部署文档复验。
 
 ## 6. 发布前检查清单
 
