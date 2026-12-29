@@ -13,7 +13,7 @@ describe("session target helpers", () => {
     const local = {
       kind: "local" as const,
       shell: "powershell.exe",
-      username: "liuws",
+      username: "dev",
       hostname: "localhost",
       port: 0,
     };
