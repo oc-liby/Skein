@@ -8,7 +8,7 @@
 
 本政策覆盖本仓库中的 `skein-gui`、`skein-daemon`、`skein` CLI、`skein-agent`、`skein-server`、本地 IPC、凭据保险库、安装脚本与发布材料。
 
-请在仓库的 [Security 页面](https://github.com/OC-Liby/Skein/security) 选择 **Report a vulnerability** 提交私密报告。如果页面没有私密报告入口，可以创建一个不含漏洞细节的公开 Issue，仅向维护者索取私密联系方式。
+请在仓库的 [Security 页面](https://github.com/oc-liby/Skein/security) 选择 **Report a vulnerability** 提交私密报告。如果页面没有私密报告入口，可以创建一个不含漏洞细节的公开 Issue，仅向维护者索取私密联系方式。
 
 报告中请尽量包含：
 

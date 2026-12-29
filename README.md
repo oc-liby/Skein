@@ -71,7 +71,7 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 
 ## 下载
 
-最新版本与平台文件请前往 [GitHub Releases](https://github.com/OC-Liby/Skein/releases/latest)。当前 0.1.0 Windows x64 构建产物如下：
+最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.0 Windows x64 构建产物如下：
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | ---: | --- |
