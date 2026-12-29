@@ -9,6 +9,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  Host,
   NetworkGroup,
   NetworkServer,
   NetworkServerNode,
@@ -183,6 +184,7 @@ function baseState(overrides: Record<string, unknown> = {}) {
     networkStatus: makeStatus(),
     serviceProxies: {},
     forwards: [],
+    hosts: [],
     eventFeed: [],
     refreshNetwork: vi.fn().mockResolvedValue(undefined),
     waitForOperation: vi.fn().mockResolvedValue({ status: "succeeded" }),
@@ -578,5 +580,28 @@ describe("NetworkPage servers and nodes", () => {
       "forward",
       `forward:node:${beta.node_id}`,
     );
+  });
+
+  it("opens one-click relay server deployment from the server page", async () => {
+    const user = userEvent.setup();
+    const host = {
+      id: "host_00000000000000000000000000000001",
+      name: "edge",
+      username: "ops",
+      hostname: "203.0.113.10",
+      port: 22,
+    } as Host;
+    mocks.state = baseState({ hosts: [host] });
+    renderPage();
+
+    await user.click(
+      screen.getByRole("button", { name: "从 SSH 主机一键部署" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "一键部署中继服务器" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "目标 SSH 主机" }),
+    ).toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { RefreshCw, Rocket, Save, ShieldCheck } from "lucide-react";
 import { errorMessage } from "../../api/client";
 import { daemonApi } from "../../api/daemon";
 import type {
@@ -27,10 +27,12 @@ export function NetworkServerDialog({
   server,
   onClose,
   onSaved,
+  onDeployFromSsh,
 }: {
   server: NetworkServer | null;
   onClose: () => void;
   onSaved: (server: NetworkServer) => void;
+  onDeployFromSsh?: () => void;
 }) {
   const { t } = useI18n();
   const [form, setForm] = useState<NetworkServerFormState>(() =>
@@ -186,6 +188,19 @@ export function NetworkServerDialog({
         className="network-server-form"
         onSubmit={(event) => void handleSubmit(event)}
       >
+        {onDeployFromSsh ? (
+          <div className="toolbar">
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={onDeployFromSsh}
+              disabled={busy !== null}
+            >
+              <Rocket size={14} />
+              {t("network.deployServerEntry")}
+            </button>
+          </div>
+        ) : null}
         <div className="form-grid">
           <Field
             label={t("network.serverName")}

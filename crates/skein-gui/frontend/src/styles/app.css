@@ -4463,7 +4463,7 @@ a {
   }
 }
 
-/* Batch 3: simple P2P forwarding and consolidated settings */
+/* Batch 3: simple P2P tunneling and consolidated settings */
 .forward-network-hint {
   display: flex;
   align-items: center;

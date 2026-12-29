@@ -306,6 +306,8 @@ describe("DeployAgentDialog", () => {
           relay_url: "quic://relay-b.secret.example:7444",
           enrollment_token: TOKEN,
           ca_file: "/keys-b/ca.crt",
+          platform: "linux",
+          agent_binary_path: null,
         }),
       ),
     );
@@ -405,5 +407,98 @@ describe("DeployAgentDialog", () => {
     expect(mocks.nodeDeploy).not.toHaveBeenCalled();
     expect(screen.queryByRole("region", { name: "连接参数" })).not.toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toContain(TOKEN);
+  });
+
+  it("reports a missing bundled Linux agent and retries with a manually selected path", async () => {
+    const user = userEvent.setup();
+    const server = makeServer();
+    const host = makeHost();
+    window.localStorage.setItem(
+      NETWORK_CONNECTED_SERVERS_STORAGE_KEY,
+      JSON.stringify([
+        { id: server.id, connected_at: "2026-12-30T00:00:00Z" },
+      ]),
+    );
+    window.localStorage.setItem(NETWORK_ACTIVE_SERVER_STORAGE_KEY, server.id);
+    mocks.networkServerList.mockResolvedValue({ items: [server] });
+    mocks.networkTokenCreate.mockResolvedValue({
+      token_id: "tok_1",
+      token: TOKEN,
+      network_id: NETWORK_ID_A,
+      tenant_id: "default",
+      expires_at: "2026-12-30T00:10:00Z",
+      max_uses: 1,
+    });
+    mocks.nodeAgentExport
+      .mockRejectedValueOnce(
+        new Error(
+          "cannot locate a linux Agent binary; pass agent_binary_path or set SKEIN_AGENT_BIN",
+        ),
+      )
+      .mockResolvedValueOnce({
+        platform: "linux",
+        binary_path: "/tmp/exports/skein-agent",
+        source_binary_path: "/opt/skein-agent-linux",
+        directory: "/tmp/exports",
+        file_name: "skein-agent",
+        binary_bytes: 12_345_678,
+        binary_sha256: "d".repeat(64),
+        network_id: NETWORK_ID_A,
+        node_name: "prod",
+        ca_file: "/keys/ca.crt",
+        start_command: "/tmp/exports/skein-agent run",
+        default_data_dir: "~/.local/share/skein-agent",
+        log_file_hint: "~/.local/share/skein-agent/logs/agent.log",
+        stop_command_hint: "./skein-agent stop",
+        notes: [],
+      });
+    mocks.nodeDeploy.mockResolvedValue({
+      operation_id: "op_deploy",
+      result: { id: "op_deploy" },
+    });
+    mocks.networkServerNodes.mockResolvedValue({
+      network_id: NETWORK_ID_A,
+      items: [
+        {
+          node_id: "node_0000000000000000000000000000000a",
+          node_name: "prod",
+          online: true,
+          virtual_ip: "10.88.0.2",
+        },
+      ],
+    });
+    mocks.networkStatus.mockResolvedValue(makeStatus("direct"));
+    renderDialog(host);
+
+    await screen.findByRole("combobox", { name: "部署到哪个服务器" });
+    await user.click(
+      screen.getByRole("button", { name: "一键部署并启动" }),
+    );
+    expect(
+      await screen.findByText(/cannot locate a linux Agent binary/),
+    ).toBeInTheDocument();
+    expect(mocks.nodeDeploy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText("高级选项"));
+    await user.type(
+      screen.getByPlaceholderText("skein-agent"),
+      "/opt/skein-agent-linux",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "一键部署并启动" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.nodeAgentExport).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          platform: "linux",
+          agent_binary_path: "/opt/skein-agent-linux",
+        }),
+      ),
+    );
+    await waitFor(() => expect(mocks.nodeDeploy).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("region", { name: "连接参数" }),
+    ).toBeInTheDocument();
   });
 });

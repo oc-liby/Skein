@@ -124,6 +124,7 @@ describe("HostsPage", () => {
       "复制地址",
       "测试连接",
       "一键部署 Agent",
+      "一键部署中继服务器",
       "文件传输",
       "删除",
     ]) {
@@ -141,6 +142,18 @@ describe("HostsPage", () => {
     const deployDialog = screen.getByRole("dialog");
     await user.click(
       within(deployDialog).getByRole("button", { name: "关闭" }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "一键部署中继服务器" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "一键部署中继服务器" }),
+    ).toBeInTheDocument();
+    const serverDialog = screen.getByRole("dialog");
+    await user.click(
+      within(serverDialog).getByRole("button", { name: "取消" }),
     );
 
     await user.click(screen.getByRole("button", { name: "连接" }));

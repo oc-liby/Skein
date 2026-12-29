@@ -988,6 +988,40 @@ export interface NetworkServerDeleteResult {
   deleted: boolean;
 }
 
+export interface NetworkServerDeployParams {
+  host_id: string;
+  name: string;
+  public_host: string;
+  network_name?: string | null;
+  server_binary_path?: string | null;
+  remote_data_dir?: string | null;
+  port?: number | null;
+  relay_port?: number | null;
+  force?: boolean;
+  wait?: boolean;
+  wait_timeout_ms?: number;
+}
+
+export interface NetworkServerDeployResult {
+  host_id: string;
+  server: NetworkServer;
+  public_host: string;
+  network_id: string;
+  network_name: string;
+  coordination_url: string;
+  relay_url?: string | null;
+  admin_url: string;
+  ca_file: string;
+  admin_cert_file: string;
+  admin_key_file: string;
+  admin_ca_file: string;
+  remote_binary_path: string;
+  remote_data_dir: string;
+  log_file?: string | null;
+  pid?: number | null;
+  ready?: boolean | null;
+}
+
 export interface NetworkGroup {
   id: string;
   network_id: string;
@@ -1131,6 +1165,7 @@ export interface NodeAgentExportParams {
   ca_file?: string | null;
   ca_cert_pem?: string | null;
   agent_binary_path?: string | null;
+  platform?: string | null;
   output_dir?: string | null;
   direct_mode?: DirectMode;
   enable_tun?: boolean;

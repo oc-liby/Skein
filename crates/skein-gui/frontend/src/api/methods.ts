@@ -61,6 +61,7 @@ export const RPC = {
   NETWORK_SERVER_CREATE: "network.server.create",
   NETWORK_SERVER_UPDATE: "network.server.update",
   NETWORK_SERVER_DELETE: "network.server.delete",
+  NETWORK_SERVER_DEPLOY: "network.server.deploy",
   NETWORK_SERVER_NODES: "network.server.nodes",
   NETWORK_GROUP_CREATE: "network.group.create",
   NETWORK_GROUP_LIST: "network.group.list",

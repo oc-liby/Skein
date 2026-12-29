@@ -39,6 +39,7 @@ import { HostEditor } from "./HostEditor";
 import { HostTransferDialog } from "./HostTransferDialog";
 import { HostWizard } from "./HostWizard";
 import { DeployAgentDialog } from "./DeployAgentDialog";
+import { DeployServerDialog } from "../network/DeployServerDialog";
 
 const PAGE_SIZE = 200;
 
@@ -92,6 +93,9 @@ export function HostsPage() {
   const [deployHost, setDeployHost] = useState<Host | null | undefined>(
     undefined,
   );
+  const [deployServerHost, setDeployServerHost] = useState<
+    Host | null | undefined
+  >(undefined);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -728,6 +732,17 @@ export function HostsPage() {
                             role="menuitem"
                             onClick={() => {
                               setMenuHostId(null);
+                              setDeployServerHost(host);
+                            }}
+                          >
+                            <Rocket size={14} />
+                            {t("hosts.deployServer")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuHostId(null);
                               navigate("hosts", `host:${host.id}`);
                             }}
                           >
@@ -826,6 +841,16 @@ export function HostsPage() {
           initialHost={deployHost}
           hosts={allHosts}
           onClose={() => setDeployHost(undefined)}
+        />
+      ) : null}
+
+      {deployServerHost !== undefined ? (
+        <DeployServerDialog
+          key={deployServerHost?.id ?? "deploy-server"}
+          initialHost={deployServerHost}
+          hosts={allHosts}
+          onClose={() => setDeployServerHost(undefined)}
+          onDeployed={() => {}}
         />
       ) : null}
 

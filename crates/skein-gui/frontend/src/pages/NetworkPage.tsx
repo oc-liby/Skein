@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   Router,
   ShieldCheck,
   Square,
@@ -27,6 +28,7 @@ import type {
   NetworkGroup,
   NetworkMeshGroup,
   NetworkServer,
+  NetworkServerDeployResult,
   NetworkServerNode,
   NetworkTestResult,
   Operation,
@@ -65,6 +67,7 @@ import {
   type ConnectionPath,
 } from "./network/ConnectionParamsPanel";
 import { NetworkServerDialog } from "./network/NetworkServerDialog";
+import { DeployServerDialog } from "./network/DeployServerDialog";
 
 type ServerDialogState = NetworkServer | "create" | null;
 
@@ -142,6 +145,7 @@ export function NetworkPage() {
     networkStatus,
     serviceProxies,
     forwards,
+    hosts: allHosts,
     eventFeed,
     refreshNetwork,
     waitForOperation,
@@ -157,6 +161,7 @@ export function NetworkPage() {
   const [serversError, setServersError] = useState<string | null>(null);
   const [serverActionError, setServerActionError] = useState<string | null>(null);
   const [serverDialog, setServerDialog] = useState<ServerDialogState>(null);
+  const [deployServerOpen, setDeployServerOpen] = useState(false);
   const [deleteServerTarget, setDeleteServerTarget] =
     useState<NetworkServer | null>(null);
   const [deleteServerBusy, setDeleteServerBusy] = useState(false);
@@ -575,6 +580,26 @@ export function NetworkPage() {
     if (activeServer?.id === saved.id && connectedIdSet.has(saved.id)) {
       void loadServerDirectory(saved, true);
     }
+  };
+
+  const handleServerDeployed = (result: NetworkServerDeployResult) => {
+    const saved = result.server;
+    setServers((current) => {
+      const exists = current.some((server) => server.id === saved.id);
+      const next = exists
+        ? current.map((server) => (server.id === saved.id ? saved : server))
+        : [...current, saved];
+      return next.sort((left, right) => left.name.localeCompare(right.name));
+    });
+    showToast({
+      tone: "success",
+      title: t("network.serverDeployedToast", { name: saved.name }),
+    });
+  };
+
+  const handleConnectDeployedServer = (server: NetworkServer) => {
+    setDeployServerOpen(false);
+    void handleConnectServer(server);
   };
 
   const handleDeleteServer = async () => {
@@ -1046,6 +1071,15 @@ export function NetworkPage() {
               className={serversLoading ? "spin-icon" : undefined}
             />
             {t("common.refresh")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => setDeployServerOpen(true)}
+            disabled={!bridgeStatus.daemon_connected}
+          >
+            <Rocket size={14} />
+            {t("network.deployServerEntry")}
           </button>
           <button
             type="button"
@@ -2296,6 +2330,20 @@ export function NetworkPage() {
           server={serverDialog === "create" ? null : serverDialog}
           onClose={() => setServerDialog(null)}
           onSaved={handleServerSaved}
+          onDeployFromSsh={() => {
+            setServerDialog(null);
+            setDeployServerOpen(true);
+          }}
+        />
+      ) : null}
+
+      {deployServerOpen ? (
+        <DeployServerDialog
+          initialHost={null}
+          hosts={allHosts ?? []}
+          onClose={() => setDeployServerOpen(false)}
+          onDeployed={handleServerDeployed}
+          onConnect={handleConnectDeployedServer}
         />
       ) : null}
 

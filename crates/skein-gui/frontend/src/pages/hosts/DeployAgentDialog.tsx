@@ -248,6 +248,7 @@ export function DeployAgentDialog({
         ca_file: effectiveCaFile,
         ca_cert_pem: null,
         agent_binary_path: agentBinaryPath.trim() || null,
+        platform: "linux",
         output_dir: null,
         direct_mode: "auto",
         enable_tun: true,

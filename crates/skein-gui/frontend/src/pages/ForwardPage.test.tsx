@@ -323,7 +323,7 @@ describe("ForwardPage", () => {
     expect(mocks.state.refreshForwards).toHaveBeenCalled();
     expect(mocks.state.refreshNetwork).toHaveBeenCalled();
     expect(mocks.state.showToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "转发已创建并开启" }),
+      expect.objectContaining({ title: "内网穿透已创建并开启" }),
     );
   });
 
@@ -435,7 +435,7 @@ describe("ForwardPage", () => {
     const listQueries = within(list as HTMLElement);
     expect(listQueries.getByText("暂未创建内网穿透")).toBeInTheDocument();
     await user.click(
-      listQueries.getByRole("button", { name: "创建第一个转发" }),
+      listQueries.getByRole("button", { name: "创建第一个内网穿透" }),
     );
     expect(
       screen.getByRole("combobox", { name: "目标节点" }),
@@ -503,7 +503,7 @@ describe("ForwardPage", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
 
     await user.click(
-      within(details as HTMLElement).getByRole("tab", { name: /转发详情/ }),
+      within(details as HTMLElement).getByRole("tab", { name: /内网穿透详情/ }),
     );
     const advancedCreate = within(details as HTMLElement).getByRole("button", {
       name: "高级新建内网穿透",

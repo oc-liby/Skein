@@ -47,6 +47,7 @@ export function HostDetail({
   onTest,
   onOpenTerminal,
   onDeployAgent,
+  onDeployServer,
   onTransfer,
   onCancelOperation,
 }: {
@@ -60,6 +61,7 @@ export function HostDetail({
   onTest: () => void;
   onOpenTerminal: () => void;
   onDeployAgent: () => void;
+  onDeployServer: () => void;
   onTransfer: () => void;
   onCancelOperation: (id: string) => void;
 }) {
@@ -126,6 +128,10 @@ export function HostDetail({
         <button type="button" className="btn secondary sm" onClick={onDeployAgent}>
           <Rocket size={14} />
           {t("hosts.deployAgent")}
+        </button>
+        <button type="button" className="btn secondary sm" onClick={onDeployServer}>
+          <Rocket size={14} />
+          {t("hosts.deployServer")}
         </button>
         <button
           type="button"
