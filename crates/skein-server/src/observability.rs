@@ -272,7 +272,7 @@ async fn spawn_metrics(
                         "/status" => ("200 OK", "application/json", status_json(&metrics, &meta)),
                         _ => ("404 Not Found", "text/plain; charset=utf-8", "not found\n".to_owned()),
                     };
-                    let _ = write_http(&mut stream, status, content_type, &body).await;
+                    let _ = write_http(&mut stream, status, content_type, &body, &[]).await;
                 }
             }
         }
@@ -296,6 +296,7 @@ async fn spawn_health(
         .map(|value| value.to_string())
         .unwrap_or_else(|_| addr.to_owned());
     let (stop_tx, mut stop_rx) = watch::channel(false);
+    let pid = std::process::id().to_string();
     let task = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -322,7 +323,14 @@ async fn spawn_health(
                         "/status" => ("200 OK", "application/json", status_json(&metrics, &meta)),
                         _ => ("404 Not Found", "text/plain; charset=utf-8", "not found\n".to_owned()),
                     };
-                    let _ = write_http(&mut stream, status, content_type, &body).await;
+                    let _ = write_http(
+                        &mut stream,
+                        status,
+                        content_type,
+                        &body,
+                        &[("X-Skein-Pid", pid.as_str())],
+                    )
+                    .await;
                 }
             }
         }
@@ -389,10 +397,18 @@ async fn write_http(
     status: &str,
     content_type: &str,
     body: &str,
+    headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
+    let mut extra_headers = String::new();
+    for (name, value) in headers {
+        extra_headers.push_str(name);
+        extra_headers.push_str(": ");
+        extra_headers.push_str(value);
+        extra_headers.push_str("\r\n");
+    }
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n{extra_headers}\r\n{body}",
+        body.len(),
     );
     stream.write_all(response.as_bytes()).await?;
     stream.shutdown().await
@@ -403,4 +419,48 @@ pub fn readiness_error(reason: &str) -> SkeinError {
         ErrorCode::Unavailable,
         format!("server is not ready: {reason}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn readyz_exposes_instance_pid_header() {
+        let metrics = Arc::new(ServerMetrics::default());
+        metrics.ready.store(true, Ordering::Relaxed);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let slot = spawn_health(
+            "127.0.0.1:0",
+            Arc::new(RwLock::new(RenderMeta {
+                region: "test".to_owned(),
+                role: "signaling_only".to_owned(),
+                instance_id: "instance-test".to_owned(),
+                per_node_labels: false,
+                shared_state_backend: "sqlite".to_owned(),
+            })),
+            metrics,
+            shutdown_rx,
+        )
+        .await
+        .unwrap();
+        let addr: std::net::SocketAddr = slot.addr.parse().unwrap();
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(b"GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains(&format!("x-skein-pid: {}", std::process::id())),
+            "{response}"
+        );
+        slot.stop().await;
+    }
 }

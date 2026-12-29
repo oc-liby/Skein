@@ -3,7 +3,7 @@
 //! later runs, and optionally detach the server in the background.
 
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -791,6 +791,7 @@ pub fn spawn_background_server(
     log_path: Option<&Path>,
 ) -> SkeinResult<BackgroundLaunch> {
     let config = load_config(config_path, true)?;
+    preflight_background_ports(&config)?;
     let log_path = log_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| data_dir.join("skein-server.log"));
@@ -846,6 +847,76 @@ pub fn spawn_background_server(
         pid,
         log_file: log_path.display().to_string(),
         ready,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PreflightProtocol {
+    Tcp,
+    Udp,
+}
+
+impl PreflightProtocol {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Tcp => "TCP",
+            Self::Udp => "UDP",
+        }
+    }
+}
+
+/// Fail before spawning when any listener that the background server will bind
+/// is already occupied. The child-side PID check remains the final authority,
+/// but this turns the common port-conflict case into an immediate, actionable
+/// error instead of letting a shared health port impersonate the new process.
+fn preflight_background_ports(config: &ServerConfig) -> SkeinResult<()> {
+    preflight_listen_port(
+        "coordination",
+        PreflightProtocol::Udp,
+        &config.coordination.listen,
+    )?;
+    preflight_listen_port(
+        "coordination",
+        PreflightProtocol::Tcp,
+        &config.coordination.listen,
+    )?;
+    if let Some(relay) = &config.relay {
+        preflight_listen_port("relay", PreflightProtocol::Udp, &relay.listen)?;
+        preflight_listen_port("relay", PreflightProtocol::Tcp, &relay.listen)?;
+    }
+    if let Some(admin_listen) = &config.rollout.admin_listen {
+        preflight_listen_port("admin", PreflightProtocol::Tcp, admin_listen)?;
+    }
+    if let Some(health_listen) = &config.observability.health_listen {
+        preflight_listen_port("health", PreflightProtocol::Tcp, health_listen)?;
+    }
+    if let Some(metrics_listen) = &config.observability.metrics_listen {
+        preflight_listen_port("metrics", PreflightProtocol::Tcp, metrics_listen)?;
+    }
+    Ok(())
+}
+
+fn preflight_listen_port(label: &str, protocol: PreflightProtocol, value: &str) -> SkeinResult<()> {
+    let addr = value.parse::<SocketAddr>().map_err(|error| {
+        SkeinError::validation(format!(
+            "invalid {label} {} listen address {value}: {error}",
+            protocol.label()
+        ))
+    })?;
+    let result = match protocol {
+        PreflightProtocol::Tcp => TcpListener::bind(addr).map(drop),
+        PreflightProtocol::Udp => UdpSocket::bind(addr).map(drop),
+    };
+    result.map_err(|error| {
+        let detail = if error.kind() == std::io::ErrorKind::AddrInUse {
+            "is already in use; stop the existing skein-server or choose different ports".to_owned()
+        } else {
+            format!("cannot be bound ({error}); check permissions or choose different ports")
+        };
+        SkeinError::unavailable(format!(
+            "cannot start background server: {label} {} port {addr} {detail}",
+            protocol.label()
+        ))
     })
 }
 
@@ -975,6 +1046,7 @@ fn wait_for_background_ready(
         }
         return Ok(false);
     };
+    let expected_pid = child.id();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = child.try_wait().map_err(|error| {
@@ -982,10 +1054,20 @@ fn wait_for_background_ready(
         })? {
             return Err(background_exit_error(status, log_path));
         }
-        if probe_http_ready(health) {
+        if probe_http_ready(health, expected_pid) {
+            if let Some(status) = child.try_wait().map_err(|error| {
+                SkeinError::unavailable(format!("cannot check background server status: {error}"))
+            })? {
+                return Err(background_exit_error(status, log_path));
+            }
             return Ok(true);
         }
         if Instant::now() >= deadline {
+            if let Some(status) = child.try_wait().map_err(|error| {
+                SkeinError::unavailable(format!("cannot check background server status: {error}"))
+            })? {
+                return Err(background_exit_error(status, log_path));
+            }
             return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1005,7 +1087,7 @@ fn background_exit_error(status: std::process::ExitStatus, log_path: &Path) -> S
     ))
 }
 
-fn probe_http_ready(addr: SocketAddr) -> bool {
+fn probe_http_ready(addr: SocketAddr, expected_pid: u32) -> bool {
     let probe_addr = if addr.ip().is_unspecified() {
         match addr {
             SocketAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), addr.port()),
@@ -1025,14 +1107,40 @@ fn probe_http_ready(addr: SocketAddr) -> bool {
     {
         return false;
     }
-    let mut buffer = [0_u8; 256];
-    let Ok(read) = stream.read(&mut buffer) else {
-        return false;
-    };
-    String::from_utf8_lossy(&buffer[..read])
-        .lines()
+    let mut response = Vec::with_capacity(512);
+    let mut chunk = [0_u8; 512];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                response.extend_from_slice(&chunk[..read]);
+                if response.windows(4).any(|window| window == b"\r\n\r\n") || response.len() >= 8192
+                {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    ready_response_matches_pid(&response, expected_pid)
+}
+
+fn ready_response_matches_pid(response: &[u8], expected_pid: u32) -> bool {
+    let text = String::from_utf8_lossy(response);
+    let mut lines = text.split("\r\n");
+    let status_ok = lines
         .next()
-        .is_some_and(|line| line.contains(" 200 "))
+        .is_some_and(|line| line.split_whitespace().nth(1) == Some("200"));
+    if !status_ok {
+        return false;
+    }
+    let expected_pid = expected_pid.to_string();
+    lines
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("x-skein-pid") && value.trim() == expected_pid.as_str()
+        })
 }
 
 fn read_log_tail(path: &Path) -> String {
@@ -1534,5 +1642,330 @@ mod tests {
     fn windows_background_flags_match_detachment_contract() {
         assert_eq!(WINDOWS_DETACHED_PROCESS, 0x0000_0008);
         assert_eq!(WINDOWS_CREATE_NO_WINDOW, 0x0800_0000);
+    }
+
+    fn free_tcp_addrs(count: usize) -> Vec<SocketAddr> {
+        let listeners: Vec<TcpListener> = (0..count)
+            .map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap())
+            .collect();
+        let addrs = listeners
+            .iter()
+            .map(|listener| listener.local_addr().unwrap())
+            .collect();
+        drop(listeners);
+        addrs
+    }
+
+    fn free_dual_port() -> u16 {
+        for _ in 0..200 {
+            let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = udp.local_addr().unwrap().port();
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+                return port;
+            }
+        }
+        panic!("no free dual port");
+    }
+
+    fn background_options(data_dir: &Path) -> QuickstartOptions {
+        let tcp_addrs = free_tcp_addrs(3);
+        QuickstartOptions {
+            data_dir: Some(data_dir.to_path_buf()),
+            public_host: Some("127.0.0.1".to_owned()),
+            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, free_dual_port()))),
+            relay_listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, free_dual_port()))),
+            admin_listen: Some(tcp_addrs[0]),
+            health_listen: Some(tcp_addrs[1]),
+            metrics_listen: Some(tcp_addrs[2]),
+            ..QuickstartOptions::default()
+        }
+    }
+
+    fn mock_http_server(
+        response: String,
+        accepts: usize,
+    ) -> (SocketAddr, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..accepts {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut request = [0_u8; 512];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn background_preflight_rejects_occupied_listener_ports() {
+        let directory = tempfile::tempdir().unwrap();
+        let options = background_options(&directory.path().join("data"));
+        let report = prepare_quickstart_with_host(&options, &test_host()).unwrap();
+        let config = load_config(Path::new(&report.config_path), true).unwrap();
+        preflight_background_ports(&config).unwrap();
+
+        let tcp_cases = [
+            (
+                "coordination",
+                config
+                    .coordination
+                    .listen
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+            (
+                "relay",
+                config
+                    .relay
+                    .as_ref()
+                    .unwrap()
+                    .listen
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+            (
+                "admin",
+                config
+                    .rollout
+                    .admin_listen
+                    .as_deref()
+                    .unwrap()
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+            (
+                "health",
+                config
+                    .observability
+                    .health_listen
+                    .as_deref()
+                    .unwrap()
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+            (
+                "metrics",
+                config
+                    .observability
+                    .metrics_listen
+                    .as_deref()
+                    .unwrap()
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+        ];
+        for (label, port) in tcp_cases {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let error = preflight_background_ports(&config).unwrap_err();
+            assert!(
+                error.message.contains(&format!("{label} TCP port")),
+                "unexpected error for {label}: {}",
+                error.message
+            );
+            assert!(
+                error.message.contains("already in use"),
+                "{}",
+                error.message
+            );
+            assert!(
+                error
+                    .message
+                    .contains("stop the existing skein-server or choose different ports"),
+                "{}",
+                error.message
+            );
+            drop(listener);
+        }
+
+        let udp_cases = [
+            (
+                "coordination",
+                config
+                    .coordination
+                    .listen
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+            (
+                "relay",
+                config
+                    .relay
+                    .as_ref()
+                    .unwrap()
+                    .listen
+                    .parse::<SocketAddr>()
+                    .unwrap()
+                    .port(),
+            ),
+        ];
+        for (label, port) in udp_cases {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let error = preflight_background_ports(&config).unwrap_err();
+            assert!(
+                error.message.contains(&format!("{label} UDP port")),
+                "unexpected error for {label}: {}",
+                error.message
+            );
+            assert!(
+                error.message.contains("already in use"),
+                "{}",
+                error.message
+            );
+            drop(socket);
+        }
+    }
+
+    #[test]
+    fn occupied_port_fails_background_launch_before_spawn() {
+        let directory = tempfile::tempdir().unwrap();
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let occupied_addr = occupied.local_addr().unwrap();
+        let mut options = background_options(&directory.path().join("data"));
+        options.health_listen = Some(occupied_addr);
+        let report = prepare_quickstart_with_host(&options, &test_host()).unwrap();
+        assert!(report.ready.is_none());
+
+        let error = spawn_background_server(
+            Path::new(&report.config_path),
+            Path::new(&report.data_dir),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("cannot start background server: health TCP port"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("already in use"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error
+                .message
+                .contains("stop the existing skein-server or choose different ports"),
+            "{}",
+            error.message
+        );
+        assert!(
+            !Path::new(&report.data_dir)
+                .join("skein-server.log")
+                .exists()
+        );
+        drop(occupied);
+    }
+
+    #[test]
+    fn ready_probe_requires_matching_instance_pid() {
+        let pid = std::process::id();
+        let matching = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nX-Skein-Pid: {pid}\r\nConnection: close\r\n\r\nready\n"
+        );
+        let (addr, handle) = mock_http_server(matching, 2);
+        assert!(probe_http_ready(addr, pid));
+        assert!(!probe_http_ready(addr, pid + 1));
+        handle.join().unwrap();
+
+        let legacy = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nConnection: close\r\n\r\nready\n".to_owned();
+        let (addr, handle) = mock_http_server(legacy, 1);
+        assert!(!probe_http_ready(addr, pid));
+        handle.join().unwrap();
+
+        let draining = format!(
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nX-Skein-Pid: {pid}\r\nConnection: close\r\n\r\ndraining\n"
+        );
+        let (addr, handle) = mock_http_server(draining, 1);
+        assert!(!probe_http_ready(addr, pid));
+        handle.join().unwrap();
+    }
+
+    fn sleeper_child() -> std::process::Child {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("ping")
+                .args(["-n", "10", "127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        }
+        #[cfg(unix)]
+        {
+            std::process::Command::new("sh")
+                .args(["-c", "exec sleep 10"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        }
+    }
+
+    fn exited_child() -> std::process::Child {
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        #[cfg(unix)]
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "child did not exit");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        child
+    }
+
+    #[test]
+    fn background_ready_requires_live_child_with_matching_pid() {
+        let directory = tempfile::tempdir().unwrap();
+        let log_path = directory.path().join("server.log");
+
+        let mut child = sleeper_child();
+        let pid = child.id();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nX-Skein-Pid: {pid}\r\nConnection: close\r\n\r\nready\n"
+        );
+        let (addr, handle) = mock_http_server(response, 1);
+        assert!(wait_for_background_ready(&mut child, Some(addr), &log_path).unwrap());
+        handle.join().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let mut dead_child = exited_child();
+        let dead_pid = dead_child.id();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nX-Skein-Pid: {dead_pid}\r\nConnection: close\r\n\r\nready\n"
+        );
+        let (addr, handle) = mock_http_server(response, 0);
+        let error = wait_for_background_ready(&mut dead_child, Some(addr), &log_path).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("background server exited before becoming ready"),
+            "{}",
+            error.message
+        );
+        drop(handle);
     }
 }
