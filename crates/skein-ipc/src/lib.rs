@@ -1,8 +1,10 @@
 //! Local IPC transport, framing, authentication, and client for Skein.
 //!
-//! The channel is local-only (Unix domain socket or Windows named pipe), never
-//! a TCP listener. Peers authenticate with a per-data-directory 256-bit token
-//! using a mutual HMAC-SHA256 challenge/response before any RPC frame flows.
+//! The default channel is a Unix domain socket or Windows named pipe. A
+//! loopback-only `tcp://127.0.0.1:<port>` transport is available for a Windows
+//! GUI connecting to a Linux daemon inside WSL; it never binds a non-loopback
+//! interface. Peers authenticate with a per-data-directory 256-bit token using
+//! a mutual HMAC-SHA256 challenge/response before any RPC frame flows.
 
 pub mod client;
 pub mod frame;

@@ -7,7 +7,7 @@
 | 资产 | 位置 | 保护目标 |
 | --- | --- | --- |
 | SSH 密码、私钥、口令、代理密码 | OS Keychain 或 0600 加密文件保险库 | 不进入 SQLite、日志、事件、审计、IPC 响应；只以 `credential_ref` 引用 |
-| IPC token / 本地 socket/pipe | `<data-dir>/run/ipc.token`；Unix socket / Windows Named Pipe | 仅当前 OS 用户可连接；防止本机其他用户/远程 SMB 命名管道访问 |
+| IPC token / 本地 socket/pipe / WSL loopback TCP | `<data-dir>/run/ipc.token`；默认 Unix socket / Windows Named Pipe；WSL daemon 显式 `tcp://127.0.0.1:<port>` | 默认仅当前 OS 用户可连接；loopback TCP 仅绑定 `127.0.0.1` 且继续使用 token 双向 HMAC，防止远程网络访问 |
 | 节点私钥/证书/CA | `<data-dir>/network/`、目标机 `/etc/skein-agent` 等 | 0600/0700；CSR + PoP；CA 分离；证书吊销 |
 | 服务器管理面与票据密钥 | 用户自建服务器数据目录 | 独立 Admin CA mTLS；私钥 0600；双公钥滚动过渡 |
 | 网络小网组与 Admin 客户端凭据 | 服务器 `server.db`；调用方显式传入的 Admin 证书/私钥/CA 文件 | 组 CRUD 仅 Admin CA 客户端可调用；Admin 文件内容不进入 daemon DB/审计/事件/日志；普通节点证书被拒 |
@@ -16,7 +16,7 @@
 
 信任边界：
 
-1. 本机当前用户是本地控制面的信任主体；IPC 不开放 TCP/HTTP，不监听网络接口；
+1. 本机当前用户是本地控制面的信任主体；默认 IPC 不开放 TCP/HTTP 或网络接口，仅 Windows GUI 连接 WSL Linux daemon 时可显式启用 `tcp://127.0.0.1:<port>` 回环 TCP（仍要求 token 双向 HMAC）；
 2. 中继服务器不可信：只转发密文字节，节点间内层 TLS 1.3 mTLS 端到端加密；
 3. 协调服务器由用户自行部署并持有网络 CA；客户端只信任用户显式提供的 CA/证书；
 4. 第三方更新源不可信：仅在清单 Ed25519 签名与资产 SHA-256 均校验通过、版本/平台匹配后，由用户确认安装。
@@ -25,7 +25,7 @@
 
 ### 2.1 本地控制面
 
-- Unix Socket：数据目录/运行目录 0700，token 0600 且拒绝符号链接；Windows Named Pipe 显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；
+- Unix Socket：数据目录/运行目录 0700，token 0600 且拒绝符号链接；Windows Named Pipe 显式仅当前用户 DACL + `PIPE_REJECT_REMOTE_CLIENTS`；WSL loopback TCP 拒绝非 `127.0.0.1` 端点/对端并保留 token 双向 HMAC；
 - HMAC-SHA256 双向握手（挑战/响应），每数据目录 256-bit 随机 token；协议版本协商；
 - 控制面背压：每连接 32 个在途请求、排队超时、150 秒硬超时、`operation.wait` 专用宽限；大载荷走分块流；
 - 写操作走 SQLite immediate 事务，审计/事件/幂等结果同事务持久化；

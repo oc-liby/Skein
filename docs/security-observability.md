@@ -21,7 +21,7 @@
 
 | 威胁 | 影响 | 当前（M0–M6） | 后续/限制 |
 | --- | --- | --- | --- |
-| 同机其他用户连接 IPC | 越权操作产品 | Unix Socket/令牌 `0600`、目录 `0700`、`SO_PEERCRED` UID 校验、HMAC 双向认证；Windows 命名管道/令牌显式仅当前用户 DACL + 拒绝远程管道客户端；Windows 原生已实测管道仅当前用户 DACL 与令牌文件受保护 ACL（见 `docs/operations/windows-acceptance.md`） | 跨用户拒绝访问自动化测试与数据库文件 ACL（后续） |
+| 同机其他用户/远程网络连接 IPC | 越权操作产品 | Unix Socket/令牌 `0600`、目录 `0700`、`SO_PEERCRED` UID 校验、HMAC 双向认证；Windows 命名管道/令牌显式仅当前用户 DACL + 拒绝远程管道客户端；WSL 仅允许显式 `tcp://127.0.0.1:<port>` 回环 TCP、拒绝非回环对端并保留 HMAC 双向认证；Windows 原生已实测管道仅当前用户 DACL 与令牌文件受保护 ACL（见 `docs/operations/windows-acceptance.md`） | 跨用户拒绝访问自动化测试与数据库文件 ACL（后续） |
 | 本地进程冒充 daemon | 骗取令牌或伪造响应 | 服务端反向 HMAC 证明（覆盖 nonce/session_id/版本） | 保持 |
 | 重放旧握手/旧请求 | 未授权操作 | 每次连接新 nonce + 会话绑定；幂等键 24h；协调短期 Ed25519 票据绑定节点对/会话/配额/nonce；未启用 0-RTT | 多实例共享幂等/票据状态（M5） |
 | 明文秘密进入日志/LLM | 凭据泄露 | Host 请求 `deny_unknown_fields`；CLI 无秘密参数；`credential.import` 仅 stdin 单向写入且响应/审计/事件/日志无明文；审计只记元数据 | 持续回归测试（已覆盖密码/私钥/口令） |
@@ -47,7 +47,7 @@
 
 ## 3. 本地 IPC 安全
 
-- 端点只允许本地 Unix Socket / Windows Named Pipe，daemon 不监听 TCP。
+- 默认端点只允许本地 Unix Socket / Windows Named Pipe；WSL Linux daemon 可显式使用仅绑定 `127.0.0.1` 的 loopback TCP，daemon 不监听任何非回环网络接口。
 - Unix：
   - 数据目录 `0700`，`run/` `0700`，`daemon.sock` 与 `ipc.token` `0600`；
   - 接受连接前校验 `SO_PEERCRED` UID == daemon 有效 UID；

@@ -32,6 +32,10 @@ vi.mock("./pages/OverviewPage", () => ({
   OverviewPage: () => <div data-testid="overview-page" />,
 }));
 
+vi.mock("./pages/RemoteHostsPage", () => ({
+  RemoteHostsPage: () => <div data-testid="remote-page" />,
+}));
+
 function baseStore(activeView: ViewId) {
   return {
     bridgeStatus: {
@@ -94,6 +98,7 @@ describe("App", () => {
       "SSH 连接",
       "虚拟局域网",
       "P2P 内网穿透",
+      "远程主机",
       "设置",
     ]) {
       expect(
@@ -116,6 +121,8 @@ describe("App", () => {
 
     await user.click(within(nav).getByRole("button", { name: "开始" }));
     expect(mocks.state.navigate).toHaveBeenCalledWith("overview");
+    await user.click(within(nav).getByRole("button", { name: "远程主机" }));
+    expect(mocks.state.navigate).toHaveBeenCalledWith("remote");
     await user.click(within(nav).getByRole("button", { name: "设置" }));
     expect(mocks.state.navigate).toHaveBeenCalledWith("settings");
 
@@ -143,5 +150,20 @@ describe("App", () => {
         name: "开始",
       }),
     ).toHaveAttribute("aria-current", "page");
+  });
+
+  it("renders the remote hosts workspace from the top menu", () => {
+    mocks.state = baseStore("remote");
+    renderApp();
+
+    expect(screen.getByTestId("remote-page")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("banner")).getByRole("button", {
+        name: "远程主机",
+      }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(
+      screen.getByRole("heading", { name: "远程主机", level: 1 }),
+    ).toBeInTheDocument();
   });
 });

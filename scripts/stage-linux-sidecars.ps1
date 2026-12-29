@@ -1,5 +1,5 @@
-# Build or stage the Linux x86_64-musl Agent and server sidecars used by the
-# Windows GUI for one-click Linux SSH deployment.
+# Build or stage the Linux x86_64-musl Agent, server, daemon and CLI sidecars
+# used by the Windows GUI for Linux deployment and WSL remote-daemon control.
 param(
     [string]$OutDir = "",
     [string]$WslDistro = "kali",
@@ -7,6 +7,8 @@ param(
     [string]$WslTargetDir = "/root/skein-musl-target",
     [string]$AgentBinary = "",
     [string]$ServerBinary = "",
+    [string]$DaemonBinary = "",
+    [string]$CliBinary = "",
     [switch]$SkipBuild
 )
 
@@ -47,19 +49,26 @@ function Assert-LinuxX64Elf {
 
 $stagedAgent = Join-Path $OutDir "skein-agent"
 $stagedServer = Join-Path $OutDir "skein-server"
+$stagedDaemon = Join-Path $OutDir "skein-daemon"
+$stagedCli = Join-Path $OutDir "skein"
 $hasAgent = -not [string]::IsNullOrWhiteSpace($AgentBinary)
 $hasServer = -not [string]::IsNullOrWhiteSpace($ServerBinary)
+$hasDaemon = -not [string]::IsNullOrWhiteSpace($DaemonBinary)
+$hasCli = -not [string]::IsNullOrWhiteSpace($CliBinary)
+$prebuiltCount = @($hasAgent, $hasServer, $hasDaemon, $hasCli) | Where-Object { $_ } | Measure-Object | Select-Object -ExpandProperty Count
 
-if ($hasAgent -or $hasServer) {
-    if (-not ($hasAgent -and $hasServer)) {
-        throw "provide both -AgentBinary and -ServerBinary, or neither"
+if ($prebuiltCount -gt 0) {
+    if ($prebuiltCount -ne 4) {
+        throw "provide -AgentBinary, -ServerBinary, -DaemonBinary and -CliBinary together, or none"
     }
     Copy-Item -Force -LiteralPath $AgentBinary -Destination $stagedAgent
     Copy-Item -Force -LiteralPath $ServerBinary -Destination $stagedServer
+    Copy-Item -Force -LiteralPath $DaemonBinary -Destination $stagedDaemon
+    Copy-Item -Force -LiteralPath $CliBinary -Destination $stagedCli
 } else {
     $wsl = Get-Command wsl -ErrorAction SilentlyContinue
     if ($null -eq $wsl) {
-        throw "wsl is required to build Linux sidecars; pass -AgentBinary and -ServerBinary for prebuilt binaries"
+        throw "wsl is required to build Linux sidecars; pass all four prebuilt binary paths or install WSL"
     }
     $wslRootLines = & wsl -d $WslDistro -- wslpath -a ($RootDir.Replace('\', '/'))
     if ($LASTEXITCODE -ne 0) {
@@ -84,7 +93,7 @@ if ($hasAgent -or $hasServer) {
         $qRoot = ConvertTo-BashSingleQuoted $wslRoot
         $qTargetDir = ConvertTo-BashSingleQuoted $WslTargetDir
         $qTriple = ConvertTo-BashSingleQuoted $TargetTriple
-        $build = "cd $qRoot && CARGO_TARGET_DIR=$qTargetDir cargo build --release --locked -p skein-agent -p skein-server --target $qTriple"
+        $build = "cd $qRoot && CARGO_TARGET_DIR=$qTargetDir cargo build --release --locked -p skein-agent -p skein-server -p skein-daemon -p skein-cli --target $qTriple"
         & wsl -d $WslDistro -- bash -lc $build
         if ($LASTEXITCODE -ne 0) {
             throw "Linux sidecar build failed in WSL; ensure the $TargetTriple target is installed (rustup target add $TargetTriple)"
@@ -94,7 +103,7 @@ if ($hasAgent -or $hasServer) {
     $qTargetDir = ConvertTo-BashSingleQuoted $WslTargetDir
     $qTriple = ConvertTo-BashSingleQuoted $TargetTriple
     $qOut = ConvertTo-BashSingleQuoted $wslOut
-    $install = "install -m 0755 $qTargetDir/$qTriple/release/skein-agent $qOut/skein-agent && install -m 0755 $qTargetDir/$qTriple/release/skein-server $qOut/skein-server"
+    $install = "install -m 0755 $qTargetDir/$qTriple/release/skein-agent $qOut/skein-agent && install -m 0755 $qTargetDir/$qTriple/release/skein-server $qOut/skein-server && install -m 0755 $qTargetDir/$qTriple/release/skein-daemon $qOut/skein-daemon && install -m 0755 $qTargetDir/$qTriple/release/skein $qOut/skein"
     & wsl -d $WslDistro -- bash -lc $install
     if ($LASTEXITCODE -ne 0) {
         throw "cannot copy Linux sidecars from $WslTargetDir/$TargetTriple/release; run without -SkipBuild or check the WSL build output"
@@ -103,7 +112,11 @@ if ($hasAgent -or $hasServer) {
 
 Assert-LinuxX64Elf -Path $stagedAgent
 Assert-LinuxX64Elf -Path $stagedServer
+Assert-LinuxX64Elf -Path $stagedDaemon
+Assert-LinuxX64Elf -Path $stagedCli
 
 Write-Host "staged Linux sidecars:"
 Write-Host "  $stagedAgent"
 Write-Host "  $stagedServer"
+Write-Host "  $stagedDaemon"
+Write-Host "  $stagedCli"

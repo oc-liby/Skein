@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
@@ -29,22 +30,41 @@ pub enum Endpoint {
     Path(PathBuf),
     /// Windows named pipe name, e.g. `\\.\pipe\skein-...`.
     NamedPipe(String),
+    /// Loopback-only TCP endpoint used by remote WSL Linux daemons.
+    Tcp(SocketAddr),
 }
 
 impl Endpoint {
-    pub fn parse(value: &str) -> Self {
+    pub fn parse(value: &str) -> SkeinResult<Self> {
+        let trimmed = value.trim();
+        if trimmed
+            .get(..6)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("tcp://"))
+        {
+            let address = &trimmed[6..];
+            let parsed = address.parse::<SocketAddr>().map_err(|_| {
+                SkeinError::validation(format!(
+                    "invalid loopback TCP IPC endpoint `{trimmed}`; expected tcp://127.0.0.1:<port>"
+                ))
+            })?;
+            if parsed.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) || parsed.port() == 0 {
+                return Err(SkeinError::validation(format!(
+                    "loopback TCP IPC endpoint `{trimmed}` must use 127.0.0.1 and a non-zero port"
+                )));
+            }
+            return Ok(Self::Tcp(parsed));
+        }
         #[cfg(windows)]
         {
-            let trimmed = value.trim();
             if trimmed.starts_with(r"\\.\pipe\") {
-                Self::NamedPipe(trimmed.to_owned())
+                Ok(Self::NamedPipe(trimmed.to_owned()))
             } else {
-                Self::NamedPipe(format!(r"\\.\pipe\{trimmed}"))
+                Ok(Self::NamedPipe(format!(r"\\.\pipe\{trimmed}")))
             }
         }
         #[cfg(not(windows))]
         {
-            Self::Path(PathBuf::from(value))
+            Ok(Self::Path(PathBuf::from(trimmed)))
         }
     }
 
@@ -63,14 +83,15 @@ impl Endpoint {
         match self {
             Self::Path(path) => path.display().to_string(),
             Self::NamedPipe(name) => name.clone(),
+            Self::Tcp(address) => format!("tcp://{address}"),
         }
     }
 
     pub fn as_path(&self) -> SkeinResult<&Path> {
         match self {
             Self::Path(path) => Ok(path),
-            Self::NamedPipe(_) => Err(SkeinError::invalid_request(
-                "named pipe IPC endpoints are only supported on Windows",
+            Self::NamedPipe(_) | Self::Tcp(_) => Err(SkeinError::invalid_request(
+                "the configured IPC endpoint is not a Unix domain socket",
             )),
         }
     }
@@ -78,8 +99,17 @@ impl Endpoint {
     pub fn as_pipe_name(&self) -> SkeinResult<&str> {
         match self {
             Self::NamedPipe(name) => Ok(name),
-            Self::Path(_) => Err(SkeinError::invalid_request(
-                "Unix socket IPC endpoints are only supported on Unix platforms",
+            Self::Path(_) | Self::Tcp(_) => Err(SkeinError::invalid_request(
+                "the configured IPC endpoint is not a Windows named pipe",
+            )),
+        }
+    }
+
+    pub fn as_tcp(&self) -> SkeinResult<SocketAddr> {
+        match self {
+            Self::Tcp(address) => Ok(*address),
+            Self::Path(_) | Self::NamedPipe(_) => Err(SkeinError::invalid_request(
+                "the configured IPC endpoint is not a loopback TCP address",
             )),
         }
     }
@@ -129,9 +159,9 @@ impl AppPaths {
             }
         };
         let endpoint = match endpoint_override {
-            Some(value) => Endpoint::parse(value),
+            Some(value) => Endpoint::parse(value)?,
             None => match env_string_with_legacy("SKEIN_IPC_ENDPOINT", "VELA_IPC_ENDPOINT") {
-                Some(value) => Endpoint::parse(&value),
+                Some(value) => Endpoint::parse(&value)?,
                 None => Endpoint::for_data_dir(&data_dir),
             },
         };
@@ -1030,6 +1060,27 @@ mod tests {
         assert_eq!(paths.endpoint, Endpoint::NamedPipe(endpoint.to_owned()));
         #[cfg(not(windows))]
         assert_eq!(paths.endpoint, Endpoint::Path(PathBuf::from(endpoint)));
+    }
+
+    #[test]
+    fn parses_only_loopback_tcp_endpoints() {
+        assert_eq!(
+            Endpoint::parse("tcp://127.0.0.1:43127").unwrap(),
+            Endpoint::Tcp(SocketAddr::from(([127, 0, 0, 1], 43127)))
+        );
+        for invalid in [
+            "tcp://0.0.0.0:43127",
+            "tcp://192.168.1.10:43127",
+            "tcp://127.0.0.1:0",
+            "tcp://localhost:43127",
+        ] {
+            let error = Endpoint::parse(invalid).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ValidationFailed);
+        }
+        assert_eq!(
+            Endpoint::Tcp(SocketAddr::from(([127, 0, 0, 1], 43127))).display(),
+            "tcp://127.0.0.1:43127"
+        );
     }
 
     #[test]

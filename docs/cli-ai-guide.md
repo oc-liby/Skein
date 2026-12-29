@@ -1,6 +1,6 @@
 # CLI 与 AI 操作指南
 
-`skein` 是 Skein 的本地 CLI，也是外部 AI/自动化工具操作产品的唯一支持接口。它不会模拟 GUI 点击，也不会直接访问 SQLite；每次调用都通过本地 Unix Socket / Windows Named Pipe 连接**正在运行**的 `skein-daemon`，与 GUI 使用同一套 RPC 与事件流。
+`skein` 是 Skein 的本地 CLI，也是外部 AI/自动化工具操作产品的唯一支持接口。它不会模拟 GUI 点击，也不会直接访问 SQLite；每次调用都通过本地 Unix Socket / Windows Named Pipe（WSL 场景可显式使用 `tcp://127.0.0.1:<port>` loopback TCP）连接**正在运行**的 `skein-daemon`，与 GUI 使用同一套 RPC 与事件流。
 
 更完整的协议字段定义见 `docs/cli-contract.md`、`docs/ipc-contract.md` 和 `docs/event-replay.md`。
 
@@ -31,7 +31,7 @@ skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
 | --- | --- |
 | `--json` | 输出结构化 JSON；错误也输出 JSON |
 | `--data-dir` | 指定数据目录（与 GUI/daemon 保持一致） |
-| `--ipc` | 指定 Unix socket 路径或 Windows 命名管道名 |
+| `--ipc` | 指定 Unix socket 路径、Windows 命名管道名，或 WSL 使用的 `tcp://127.0.0.1:<port>` 回环端点 |
 | `--timeout-ms` | 单次连接/请求超时 |
 | `--dry-run` | 只校验/预览，不持久化，不触发真实网络/SSH |
 | `--idempotency-key` | 写操作幂等键（1–128 个安全 ASCII 字符；24 小时内同键同请求重放，不同请求返回 `idempotency_conflict`） |

@@ -48,6 +48,8 @@ export interface BridgeStatus {
   state: "connecting" | "connected" | "disconnected" | "reconnecting" | string;
   endpoint: string;
   data_dir: string;
+  target_kind?: "local" | "wsl" | string;
+  distribution?: string | null;
   reconnect_attempts: number;
   last_error?: SkeinError | null;
   daemon_version?: string | null;
@@ -59,8 +61,53 @@ export interface BridgeStatus {
   running_operations?: number | null;
 }
 
+export interface WslDistributionStatus {
+  name: string;
+  state: string;
+  wsl_version?: number | null;
+  is_default: boolean;
+  running: boolean;
+  installed?: boolean | null;
+  installed_version?: string | null;
+  version_matches?: boolean | null;
+  client_running: boolean;
+  endpoint?: string | null;
+  pid?: number | null;
+  data_dir?: string | null;
+  message?: string | null;
+}
+
+export interface WslOverview {
+  supported: boolean;
+  available: boolean;
+  version: string;
+  distributions: WslDistributionStatus[];
+  error?: string | null;
+}
+
+export interface WslSyncOptions {
+  credentials: boolean;
+  hosts: boolean;
+  servers: boolean;
+  direction: "to_wsl" | "from_wsl";
+}
+
+export interface WslSyncResult {
+  direction: "to_wsl" | "from_wsl";
+  credentials_imported: number;
+  credentials_skipped: number;
+  hosts_created: number;
+  hosts_updated: number;
+  hosts_skipped: number;
+  servers_created: number;
+  servers_updated: number;
+  servers_skipped: number;
+  warnings: string[];
+}
+
 export interface DaemonLaunchStatus {
   running: boolean;
+  version?: string | null;
   service_installed: boolean;
   service_active: boolean;
   launch_mode: "running" | "service" | "direct" | "unavailable" | string;

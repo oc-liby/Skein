@@ -3,11 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { RPC } from "./methods";
 import type {
   AutostartStatus,
+  BridgeStatus,
   DaemonLaunchStatus,
   DaemonStartResult,
   RpcOutcome,
   SkeinError,
   SkeinErrorCode,
+  WslDistributionStatus,
+  WslOverview,
+  WslSyncOptions,
+  WslSyncResult,
 } from "./types";
 import { downloadTextFile } from "../utils/format";
 
@@ -169,6 +174,92 @@ export async function startDaemon(): Promise<DaemonStartResult> {
   }
   try {
     return await invoke<DaemonStartResult>("daemon_start");
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+function requireDesktopShell(action: string): SkeinError {
+  return {
+    code: "unavailable",
+    message: `${action} is only available from the desktop shell.`,
+    retryable: true,
+  };
+}
+
+export async function getWslStatus(): Promise<WslOverview> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("WSL discovery");
+  }
+  try {
+    return await invoke<WslOverview>("wsl_status");
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+export async function startWslClient(
+  distribution: string,
+): Promise<WslDistributionStatus> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("Starting a WSL client");
+  }
+  try {
+    return await invoke<WslDistributionStatus>("wsl_start", { distribution });
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+export async function stopWslClient(
+  distribution: string,
+): Promise<WslDistributionStatus> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("Stopping a WSL client");
+  }
+  try {
+    return await invoke<WslDistributionStatus>("wsl_stop", { distribution });
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+export async function connectWslClient(
+  distribution: string,
+): Promise<BridgeStatus> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("Connecting to a WSL client");
+  }
+  try {
+    return await invoke<BridgeStatus>("wsl_connect", { distribution });
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+export async function disconnectToLocalDaemon(): Promise<BridgeStatus> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("Switching to the local daemon");
+  }
+  try {
+    return await invoke<BridgeStatus>("wsl_disconnect");
+  } catch (error) {
+    throw normalizeSkeinError(error);
+  }
+}
+
+export async function syncWslConfiguration(
+  distribution: string,
+  options: WslSyncOptions,
+): Promise<WslSyncResult> {
+  if (!isTauriRuntime()) {
+    throw requireDesktopShell("WSL configuration sharing");
+  }
+  try {
+    return await invoke<WslSyncResult>("wsl_sync", {
+      distribution,
+      options,
+    });
   } catch (error) {
     throw normalizeSkeinError(error);
   }

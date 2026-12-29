@@ -5401,3 +5401,463 @@ a {
     height: clamp(190px, 32vh, 320px);
   }
 }
+
+/* Remote hosts / WSL */
+.remote-page {
+  background: var(--bg);
+}
+
+.remote-shell {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.remote-intro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.remote-intro-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.remote-intro p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.remote-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.remote-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 16px;
+  min-width: 0;
+}
+
+.remote-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.remote-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.remote-icon-box {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-soft);
+}
+
+.remote-eyebrow {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.remote-panel-title h2 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.remote-panel-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.remote-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+
+.remote-meta-grid.compact {
+  grid-template-columns: minmax(100px, 150px) minmax(0, 1fr);
+}
+
+.remote-meta-grid > div,
+.remote-distro-meta > div {
+  min-width: 0;
+}
+
+.remote-meta-grid dt,
+.remote-distro-meta dt {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.remote-meta-grid dd,
+.remote-distro-meta dd {
+  margin: 3px 0 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.remote-meta-grid dd.mono,
+.remote-distro-meta dd.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.remote-panel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.remote-soft-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.remote-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.remote-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 0;
+}
+
+.remote-section-head > div {
+  min-width: 0;
+}
+
+.remote-section-head h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.remote-section-head p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.remote-distro-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.remote-distro-card {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.remote-distro-card.connected {
+  border-color: var(--accent-border);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.remote-distro-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.remote-distro-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.remote-distro-title > div {
+  min-width: 0;
+}
+
+.remote-distro-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-distro-name-row h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.remote-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.remote-distro-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+}
+
+.remote-distro-desc {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.remote-distro-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 20px;
+  margin: 0;
+}
+
+.remote-distro-meta > div {
+  max-width: min(100%, 360px);
+}
+
+.remote-keep-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.remote-distro-actions {
+  flex: 0 0 116px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.remote-distro-actions .btn {
+  width: 100%;
+}
+
+.remote-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.remote-alert svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.remote-loading {
+  min-height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.remote-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 16px;
+}
+
+.remote-share-target {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.remote-share-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(240px, 0.75fr);
+  gap: 22px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+}
+
+.remote-share-options,
+.remote-share-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.remote-share-controls {
+  align-items: flex-start;
+}
+
+.remote-share-controls .field {
+  width: 100%;
+}
+
+.remote-share-controls .btn.primary {
+  min-width: 126px;
+}
+
+.remote-auto-sync {
+  width: 100%;
+}
+
+.remote-sync-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.remote-sync-result > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.remote-sync-result > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.remote-sync-result strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.remote-sync-result span,
+.remote-sync-result small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 980px) {
+  .remote-overview-grid,
+  .remote-share-grid {
+    grid-template-columns: 1fr;
+  }
+  .remote-share-controls {
+    padding-top: 2px;
+  }
+}
+
+@media (max-width: 760px) {
+  .remote-intro {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .remote-section-head,
+  .remote-panel-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .remote-meta-grid,
+  .remote-meta-grid.compact {
+    grid-template-columns: 1fr;
+  }
+  .remote-distro-card {
+    flex-direction: column;
+  }
+  .remote-distro-actions {
+    flex: 0 0 auto;
+    flex-direction: row;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .remote-distro-actions .btn {
+    width: auto;
+  }
+  .remote-share-target {
+    flex: 1 1 100%;
+  }
+}

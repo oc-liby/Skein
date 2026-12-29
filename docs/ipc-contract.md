@@ -4,7 +4,7 @@
 
 ## 1. 传输与端点
 
-IPC 只允许本地端点，**不监听任何 TCP 端口**。
+IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配置 `tcp://127.0.0.1:<port>` **仅回环**端点，不监听任何非回环网络接口，认证与帧协议不变。
 
 ### 1.1 Unix（Linux / macOS）
 
@@ -22,7 +22,14 @@ IPC 只允许本地端点，**不监听任何 TCP 端口**。
 - 共享令牌 + HMAC 握手始终生效。
 - **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE（`docs/operations/windows-acceptance.md`）。跨用户拒绝访问自动化测试、数据库文件 ACL 与 CI 三平台矩阵仍属后续项。
 
-### 1.3 数据目录与端点解析
+### 1.3 Loopback TCP（WSL Linux daemon）
+
+- 端点格式：`tcp://127.0.0.1:<port>`；解析阶段拒绝 `0.0.0.0`、局域网 IP、`localhost` 主机名与端口 `0`。
+- 仅绑定 IPv4 loopback `127.0.0.1`；`LocalListener` 会再次校验绑定/接受地址与对端地址均为 loopback，否则关闭连接或拒绝启动。
+- 服务端不依赖 Unix UID 凭据（WSL 与 Windows 跨内核），但完整保留每数据目录 256 位随机 token 与双向 HMAC-SHA256 挑战/响应；错误 token 返回 `auth_failed`。
+- WSL 引导由 Windows GUI 显式按钮/连接触发：Linux pid 文件校验为 `skein-daemon` 后 `SIGTERM` 停止；随包 Linux sidecar 缺失或版本不匹配时原子安装到 `~/.local/bin`；GUI 退出不会发送停止信号。
+
+### 1.4 数据目录与端点解析
 
 解析优先级：
 

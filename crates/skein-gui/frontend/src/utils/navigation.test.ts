@@ -9,12 +9,13 @@ import {
 } from "./navigation";
 
 describe("navigation model", () => {
-  it("keeps five primary entries with settings in the system group", () => {
+  it("keeps six primary entries with settings in the system group", () => {
     expect(PRIMARY_VIEWS).toEqual([
       "overview",
       "hosts",
       "network",
       "forward",
+      "remote",
       "settings",
     ]);
     expect(WORKSPACE_VIEWS).toEqual([
@@ -22,6 +23,7 @@ describe("navigation model", () => {
       "hosts",
       "network",
       "forward",
+      "remote",
     ]);
     expect(SYSTEM_VIEWS).toEqual(["settings"]);
   });
@@ -41,6 +43,11 @@ describe("navigation model", () => {
       view: "settings",
       hostsSection: "list",
       settingsSection: "operations",
+    });
+    expect(resolveStoredLocation("remote")).toEqual({
+      view: "remote",
+      hostsSection: "list",
+      settingsSection: "settings",
     });
     expect(resolveStoredLocation("credentials")).toEqual({
       view: "settings",

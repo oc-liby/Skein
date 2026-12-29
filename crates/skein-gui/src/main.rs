@@ -7,6 +7,8 @@ mod bridge;
 mod daemon_control;
 mod update;
 mod window_state;
+mod wsl;
+mod wsl_share;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -30,6 +32,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
 use window_state::WindowStateStore;
+use wsl::{WslDistributionStatus, WslOverview};
+use wsl_share::{WslSyncOptions, WslSyncResult};
 
 const ACTIVATION_FILE: &str = "gui.activate";
 const INSTANCE_LOCK_FILE: &str = "gui.lock";
@@ -96,6 +100,82 @@ async fn daemon_start(state: tauri::State<'_, AppState>) -> Result<DaemonStartRe
         bridge.request_reconnect();
     }
     Ok(result)
+}
+
+#[tauri::command]
+async fn wsl_status() -> Result<WslOverview, SkeinError> {
+    tauri::async_runtime::spawn_blocking(wsl::discover)
+        .await
+        .map_err(|error| SkeinError::internal(format!("WSL discovery task failed: {error}")))
+}
+
+#[tauri::command]
+async fn wsl_start(distribution: String) -> Result<WslDistributionStatus, SkeinError> {
+    wsl::start_client(&distribution).await
+}
+
+#[tauri::command]
+async fn wsl_stop(
+    state: tauri::State<'_, AppState>,
+    distribution: String,
+) -> Result<WslDistributionStatus, SkeinError> {
+    let status = wsl::stop_client(&distribution).await?;
+    if state.bridge.is_wsl_target()
+        && state
+            .bridge
+            .target_distribution()
+            .is_some_and(|current| current.eq_ignore_ascii_case(&status.name))
+    {
+        state.bridge.switch_to_local().await;
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn wsl_connect(
+    state: tauri::State<'_, AppState>,
+    distribution: String,
+) -> Result<BridgeStatus, SkeinError> {
+    let connection = wsl::prepare_connection(&distribution).await?;
+    let name = connection.distribution.clone();
+    let _ = state
+        .bridge
+        .switch_to_wsl(
+            connection.distribution,
+            connection.endpoint,
+            connection.token,
+            connection.data_dir,
+        )
+        .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        let status = state.bridge.status();
+        if status.daemon_connected
+            && status.target_kind == "wsl"
+            && status.distribution.as_deref() == Some(name.as_str())
+        {
+            return Ok(status);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(status);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tauri::command]
+async fn wsl_disconnect(state: tauri::State<'_, AppState>) -> Result<BridgeStatus, SkeinError> {
+    Ok(state.bridge.switch_to_local().await)
+}
+
+#[tauri::command]
+async fn wsl_sync(
+    state: tauri::State<'_, AppState>,
+    distribution: String,
+    options: WslSyncOptions,
+) -> Result<WslSyncResult, SkeinError> {
+    let paths = state.bridge.paths().clone();
+    wsl_share::sync(&paths, &distribution, options).await
 }
 
 #[tauri::command]
@@ -412,6 +492,12 @@ fn main() {
             open_in_folder,
             daemon_control_status,
             daemon_start,
+            wsl_status,
+            wsl_start,
+            wsl_stop,
+            wsl_connect,
+            wsl_disconnect,
+            wsl_sync,
             autostart_get,
             autostart_set,
             update::update_config_get,

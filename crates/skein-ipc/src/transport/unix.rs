@@ -2,7 +2,7 @@
 
 use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -15,16 +15,15 @@ use crate::paths::Endpoint;
 
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
 
-pub struct LocalStream {
+pub(crate) struct PlatformStream {
     inner: UnixStream,
 }
 
-pub struct LocalListener {
+pub(crate) struct PlatformListener {
     inner: UnixListener,
-    path: PathBuf,
 }
 
-impl LocalListener {
+impl PlatformListener {
     pub async fn bind(endpoint: &Endpoint) -> SkeinResult<Self> {
         let path = endpoint.as_path()?.to_path_buf();
         validate_socket_path(&path)?;
@@ -45,10 +44,10 @@ impl LocalListener {
                 ))
             },
         )?;
-        Ok(Self { inner, path })
+        Ok(Self { inner })
     }
 
-    pub async fn accept(&self) -> SkeinResult<(LocalStream, PeerIdentity)> {
+    pub async fn accept(&self) -> SkeinResult<(PlatformStream, PeerIdentity)> {
         let (stream, _) = self.inner.accept().await.map_err(|error| {
             SkeinError::unavailable(format!("IPC accept failed: {error}")).with_retryable(true)
         })?;
@@ -65,15 +64,11 @@ impl LocalListener {
             pid,
             description: format!("unix:uid={uid},pid={pid:?}"),
         };
-        Ok((LocalStream { inner: stream }, identity))
-    }
-
-    pub fn local_path(&self) -> &Path {
-        &self.path
+        Ok((PlatformStream { inner: stream }, identity))
     }
 }
 
-impl LocalStream {
+impl PlatformStream {
     pub async fn connect(endpoint: &Endpoint) -> SkeinResult<Self> {
         let path = endpoint.as_path()?;
         validate_socket_path(path)?;
@@ -88,7 +83,7 @@ impl LocalStream {
     }
 }
 
-impl AsyncRead for LocalStream {
+impl AsyncRead for PlatformStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -98,7 +93,7 @@ impl AsyncRead for LocalStream {
     }
 }
 
-impl AsyncWrite for LocalStream {
+impl AsyncWrite for PlatformStream {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,

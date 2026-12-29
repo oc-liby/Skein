@@ -28,6 +28,7 @@ tokio-rustls.workspace = true
 rustls-pemfile.workspace = true
 
 [dev-dependencies]
+skein-daemon = { path = "../skein-daemon" }
 tempfile.workspace = true
 
 [build-dependencies]

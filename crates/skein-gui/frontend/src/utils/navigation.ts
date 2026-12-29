@@ -1,4 +1,10 @@
-export type ViewId = "overview" | "hosts" | "network" | "forward" | "settings";
+export type ViewId =
+  | "overview"
+  | "hosts"
+  | "network"
+  | "forward"
+  | "remote"
+  | "settings";
 
 export type HostsSection = "list" | "sessions" | "files";
 
@@ -14,6 +20,7 @@ export const PRIMARY_VIEWS: ViewId[] = [
   "hosts",
   "network",
   "forward",
+  "remote",
   "settings",
 ];
 
@@ -22,6 +29,7 @@ export const WORKSPACE_VIEWS: ViewId[] = [
   "hosts",
   "network",
   "forward",
+  "remote",
 ];
 
 export const SYSTEM_VIEWS: ViewId[] = ["settings"];
@@ -64,6 +72,8 @@ export function resolveStoredLocation(stored: string | null): AppLocation {
       return { view: "network", hostsSection: "list", settingsSection: "settings" };
     case "forward":
       return { view: "forward", hostsSection: "list", settingsSection: "settings" };
+    case "remote":
+      return { view: "remote", hostsSection: "list", settingsSection: "settings" };
     case "settings":
       return { view: "settings", hostsSection: "list", settingsSection: "settings" };
     case "overview":

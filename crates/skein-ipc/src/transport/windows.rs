@@ -15,16 +15,16 @@ use crate::paths::Endpoint;
 trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T> AsyncStream for T where T: AsyncRead + AsyncWrite + Unpin + Send {}
 
-pub struct LocalStream {
+pub(crate) struct PlatformStream {
     inner: Box<dyn AsyncStream>,
 }
 
-pub struct LocalListener {
+pub(crate) struct PlatformListener {
     name: String,
     next: AsyncMutex<Option<NamedPipeServer>>,
 }
 
-impl LocalListener {
+impl PlatformListener {
     pub async fn bind(endpoint: &Endpoint) -> SkeinResult<Self> {
         let name = endpoint.as_pipe_name()?.to_owned();
         let first = crate::windows_security::create_pipe_server(&name, true)
@@ -35,7 +35,7 @@ impl LocalListener {
         })
     }
 
-    pub async fn accept(&self) -> SkeinResult<(LocalStream, PeerIdentity)> {
+    pub async fn accept(&self) -> SkeinResult<(PlatformStream, PeerIdentity)> {
         let mut guard = self.next.lock().await;
         let server = guard
             .take()
@@ -53,7 +53,7 @@ impl LocalListener {
         *guard = Some(next);
         drop(guard);
         Ok((
-            LocalStream {
+            PlatformStream {
                 inner: Box::new(server),
             },
             PeerIdentity {
@@ -65,7 +65,7 @@ impl LocalListener {
     }
 }
 
-impl LocalStream {
+impl PlatformStream {
     pub async fn connect(endpoint: &Endpoint) -> SkeinResult<Self> {
         let name = endpoint.as_pipe_name()?;
         let client = ClientOptions::new().open(name).map_err(|error| {
@@ -80,7 +80,7 @@ impl LocalStream {
     }
 }
 
-impl AsyncRead for LocalStream {
+impl AsyncRead for PlatformStream {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -91,7 +91,7 @@ impl AsyncRead for LocalStream {
     }
 }
 
-impl AsyncWrite for LocalStream {
+impl AsyncWrite for PlatformStream {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

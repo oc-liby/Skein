@@ -5,6 +5,7 @@ import {
   Globe2,
   Languages,
   LayoutDashboard,
+  Laptop,
   Monitor,
   Moon,
   Play,
@@ -19,6 +20,7 @@ import { ForwardPage } from "./pages/ForwardPage";
 import { HostsPage } from "./pages/hosts/HostsPage";
 import { NetworkPage } from "./pages/NetworkPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { RemoteHostsPage } from "./pages/RemoteHostsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAppStore, type ViewId } from "./state/store";
 import { useTheme } from "./state/theme";
@@ -51,6 +53,11 @@ const VIEW_META: Record<ViewId, ViewMeta> = {
     title: "nav.forward",
     subtitle: "nav.forward.subtitle",
     icon: ArrowLeftRight,
+  },
+  remote: {
+    title: "nav.remote",
+    subtitle: "nav.remote.subtitle",
+    icon: Laptop,
   },
   settings: {
     title: "nav.settings",
@@ -87,8 +94,12 @@ export default function App() {
         bridgeStatus.state === "reconnecting"
       ? "pending"
       : "offline";
+  const wslDistribution =
+    bridgeStatus.target_kind === "wsl" ? bridgeStatus.distribution : null;
   const bridgeLabel = bridgeStatus.daemon_connected
-    ? t("connection.online")
+    ? wslDistribution
+      ? t("connection.wslOnline", { name: wslDistribution })
+      : t("connection.online")
     : bridgeStatus.state === "connecting"
       ? t("connection.connecting")
       : bridgeStatus.state === "reconnecting"
@@ -289,17 +300,28 @@ export default function App() {
                 </div>
               </div>
               <div className="connection-banner-actions">
-                <button
-                  type="button"
-                  className="btn primary sm"
-                  onClick={() => void startDaemon()}
-                  disabled={daemonStarting}
-                >
-                  <Play size={14} />
-                  {daemonStarting
-                    ? t("connection.startingDaemon")
-                    : t("connection.startDaemon")}
-                </button>
+                {bridgeStatus.target_kind === "wsl" ? (
+                  <button
+                    type="button"
+                    className="btn primary sm"
+                    onClick={() => navigate("remote")}
+                  >
+                    <Laptop size={14} />
+                    {t("nav.remote")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn primary sm"
+                    onClick={() => void startDaemon()}
+                    disabled={daemonStarting}
+                  >
+                    <Play size={14} />
+                    {daemonStarting
+                      ? t("connection.startingDaemon")
+                      : t("connection.startDaemon")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn secondary sm"
@@ -330,6 +352,11 @@ export default function App() {
             {activeView === "forward" ? (
               <div className="page-layer">
                 <ForwardPage />
+              </div>
+            ) : null}
+            {activeView === "remote" ? (
+              <div className="page-layer">
+                <RemoteHostsPage />
               </div>
             ) : null}
             {activeView === "settings" ? (

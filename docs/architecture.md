@@ -52,7 +52,7 @@ Skein 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不�
 
 | 边界 | 认证/隔离手段 | 说明 |
 | --- | --- | --- |
-| 本机客户端 ↔ daemon | 私有目录 0700、令牌文件 0600、HMAC-SHA256 双向挑战、Unix peer UID 校验 | 只监听 Unix Socket / Windows Named Pipe，不监听 TCP |
+| 本机/Windows GUI ↔ daemon | 私有目录 0700、令牌文件 0600、HMAC-SHA256 双向挑战、Unix peer UID 校验；WSL loopback TCP 额外校验绑定与对端均为 `127.0.0.1` | 默认只监听 Unix Socket / Windows Named Pipe；仅 WSL Linux daemon 可显式使用 `tcp://127.0.0.1:<port>`，不监听非回环接口 |
 | daemon ↔ 节点/服务器 | TLS 1.3；匿名注册仅用于 `node.register` + 一次性短期令牌 + CSR/PoP，其余 RPC 与中继强制 mTLS 节点证书；Node CA 与 Admin CA 分离 | 已实现（单实例）；详见 `agent-relay-protocol.md` |
 | 节点 ↔ 节点 | 直连 QUIC mTLS（`vela-data/1`）；中继路径叠加内层 TLS 1.3 mTLS（`vela-node-e2e/1`） | 中继只转发密文，不解析 SSH 或应用协议；集成测试断言中继看不到明文 |
 | daemon ↔ 凭据保险库 | 进程内接口，主密钥保存在 OS Keychain | 秘密不经过 IPC，不出现在日志/审计/数据库明文字段 |
@@ -134,13 +134,13 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 
 - 16 字节固定帧头 + JSON payload，最大 16 MiB；帧类型区分握手、请求、响应、事件、心跳与关闭。
 - 握手：服务端挑战 → 客户端证明 → 服务端选择版本并反向证明；5 秒单帧超时。
-- 传输：Unix Domain Socket（0600、同 UID 校验）与 Windows Named Pipe（`first_pipe_instance`、显式仅当前用户 DACL、`PIPE_REJECT_REMOTE_CLIENTS`）；令牌文件在 Unix 校验 `0600`/普通文件，在 Windows 校验仅当前用户 DACL。
+- 传输：Unix Domain Socket（0600、同 UID 校验）与 Windows Named Pipe（`first_pipe_instance`、显式仅当前用户 DACL、`PIPE_REJECT_REMOTE_CLIENTS`）；WSL 远程 daemon 另支持显式 `tcp://127.0.0.1:<port>` IPv4 loopback TCP（解析/绑定/接受均拒绝非回环地址）；令牌文件在 Unix 校验 `0600`/普通文件，在 Windows 校验仅当前用户 DACL，loopback TCP 保持同一 token 双向 HMAC 握手。
 - `IpcClient`：后台写任务 + 读任务 + 按 `correlation_id` 匹配的 pending 表 + `broadcast` 事件通道；支持同一连接多请求/响应乱序、事件与心跳。
 - 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动跨目录迁移旧 Vela 数据，显式目录内 `vela.db` 会就地迁移为 `skein.db`（见 `docs/installation.md`）。
 
 ### 4.5 `skein-daemon`
 
-- 启动顺序：创建私有目录 → 获取 `daemon.lock` 单实例锁 → 读取/创建 IPC 令牌 → 打开数据库并迁移 → 标记中断操作 → 清理陈旧 Socket → 绑定监听 → 启动接受循环。
+- 启动顺序：创建私有目录 → 获取 `daemon.lock` 单实例锁 → 读取/创建 IPC 令牌 → 打开数据库并迁移 → 标记中断操作 → 清理陈旧 Socket（TCP 模式跳过）→ 绑定监听 → 启动接受循环。
 - 连接生命周期：同 UID 校验 → 握手 → 每连接写任务、事件泵、请求任务集合（允许管道化/并发请求）→ 断连清理 → 关闭时 1 秒优雅排空后中止；每连接 32 在途请求信号量、10 秒获取超时（超限 `rate_limited`）、150 秒/等待宽限硬超时与出站队列背压。
 - 事件总线：`tokio::sync::broadcast`；每连接维护独立主题过滤器，事件帧使用连接协商后的协议版本。
 - `Vault`：OS Keychain 优先 + 加密文件后备；DEK 信封加密、AAD 绑定、原子 0600 写入、启动时清理孤儿密文；支持单条/全部 DEK 与版本化 KEK 轮换、后台按周期自动轮换，以及 Argon2id + XChaCha20-Poly1305 跨机加密迁移包。
@@ -172,8 +172,9 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 - Tauri 2 桌面壳：单窗口、系统托盘、托盘菜单（显示窗口/重新连接守护进程/重置窗口位置/退出）、关闭到托盘、基于私有目录锁与激活信号的单实例激活，以及 `gui-window-state.json` 窗口尺寸/位置/最大化持久化。
 - 前端：Vite 8 + React 19 + TypeScript + xterm.js，构建产物位于 `crates/skein-gui/frontend/dist` 并由 Tauri `frontendDist` 本地加载（不依赖 CDN）；提供中/英切换与浅色/深色/跟随系统主题，以及 Vitest + Testing Library 单测。
 - 桥接层：`skein-gui` 通过 Tauri command 暴露通用 `bridge_rpc`，使用共享长连接 `IpcClient` 调用同一套 daemon RPC（只读方法可安全重连重试，写方法仅在调用方提供幂等键时重试）；另有独立事件长连接执行 `event.subscribe` + `event.replay` 游标补齐、缺口 resync 通知和指数退避重连，事件经 `skein://event`、`skein://connection`、`skein://resync` 转发给前端。
+- WSL 远程主机：`skein-gui::wsl` 在 Windows 上调用 `wsl.exe --exec` 自动发现 `wsl -l -v` 发行版与运行状态；仅对运行中的发行版探测 `~/.local/bin/skein-daemon`、版本、PID 与 `~/.local/share/skein/run/wsl-ipc.endpoint`。显式启动/连接时若不存在的版本不匹配，通过 stdin 原子安装随包 `linux/skein-daemon` 与 `linux/skein` 到 `~/.local/bin`，以 detached `nohup setsid` 启动 `--ipc tcp://127.0.0.1:<port> --metrics-listen off`，轮询 token 并验证 HMAC 健康检查；GUI 退出不会停止 Linux daemon，只有“停止”读取并校验 `daemon.lock` PID 后 `SIGTERM`（超时 `SIGKILL`）。`DaemonBridge` 支持在 local 与 WSL target 间切换并隔离事件游标/缓存；`wsl_share` 通过现有 RPC 在两个 daemon 间同步凭证（临时口令加密的内存 bundle，不写日志/DB）、主机配置（保留凭证引用、overwrite 合并）与服务器配置（`wslpath` 转换证书路径），支持双向与连接前自动同步。
 - 桌面自更新：`skein-gui::update` 是桌面壳本地能力（不进入 daemon 数据库），默认关闭、无内置服务器；用户显式配置本地/HTTPS 清单、Ed25519 公钥与 HTTPS CA 后，清单原始字节先验签再解析，资产下载到 `<data_dir>/updates/cache/<version>/` 并强制校验大小/SHA-256，安装必须显式确认且只启动白名单安装器（不走 shell）。
-- 页面：应用顶部菜单栏一级导航固定为开始（SSH/虚拟局域网/P2P 内网穿透三张任务卡、精简状态与最近主机一键连接）、SSH 连接（默认工作区；顶部工具栏含本机 shell/管理/刷新/离线重连/新建与上次刷新时间；左侧 SSH 主机列表含搜索、筛选、默认折叠的分组/标签/导入导出管理面板与三步新建向导，主机行显示名称、`user@host:port`、状态点与选中高亮，“…”菜单与主机行右键菜单均保留连接/编辑/复制地址/测试/一键部署 Agent/一键部署中继服务器/文件传输/删除，应用内屏蔽 WebView 默认右键菜单；右侧多会话终端标签复用 SessionsPage/TerminalView，点主机行或连接按钮打开/切换标签，启动时自动打开一个本机 shell 标签（已有存活本机会话复用、仅首次连接尝试一次；自动打开期间显示加载态，失败时才回落空状态引导）；终端下方为默认折叠的文件浏览面板，展开后复用 FilesPage 的 SFTP 目录浏览与传输；顶部不显示一键部署 Agent 快捷按钮与虚拟局域网提示条）、虚拟局域网（进入即显示「服务器列表」+「添加服务器」/「从 SSH 主机一键部署」：可保存多条服务器，每行连接/断开、编辑、删除；「连接」= `network.test` + `network.server.nodes`/`network.group.list` 拉节点目录，**默认不 enroll/不建 TUN/不分配本机 IP**，记住当前已连接服务器；连接后显示节点目录含本机/未入网行，支持多选 1..256 个节点并经「确认组建小网」调用 `network.connect`；在线节点行右键菜单「尝试开启 P2P」对单节点组建小网/切换自动直连并展示 direct/relayed，成功后携带 `forward:node:<node_id>` 进入「P2P 内网穿透」并预选目标节点；保留节点组套用/删除、运行状态、虚拟网卡/路由、对端路径与指标、中继、路径事件、模式切换与 `service_proxies` 白名单；协调/中继地址仅用于 Agent 引导与服务器管理，在 Agent 部署/P2P 结果的「连接参数」中只展示节点名、`node_id`、VIP、在线状态、P2P 路径与本机访问地址）、P2P 内网穿透（极简表单与规则列表；活动规则展示「连接参数」不含协调/中继；高级保留服务定义/策略/目标绑定/流量历史/目标代理/事件审计）与设置（默认仅外观/语言/守护进程/开机自启，凭据保险库/操作中心/软件更新/诊断与版本收进“高级 / 安全与维护”，底层参数与 API/协议/RPC 方法/能力集等诊断详情默认折叠）；顶部菜单栏右侧显示守护进程状态、主题、语言与版本/IPC；多标签终端与 xterm.js、SFTP 文件传输与远端目录浏览器在 SSH 连接页右侧与底部文件浏览面板中复用，凭据保险库与操作中心复用现有页面作为设置子页；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
+- 页面：应用顶部菜单栏一级导航固定为开始（SSH/虚拟局域网/P2P 内网穿透三张任务卡、精简状态与最近主机一键连接）、SSH 连接（默认工作区；顶部工具栏含本机 shell/管理/刷新/离线重连/新建与上次刷新时间；左侧 SSH 主机列表含搜索、筛选、默认折叠的分组/标签/导入导出管理面板与三步新建向导，主机行显示名称、`user@host:port`、状态点与选中高亮，“…”菜单与主机行右键菜单均保留连接/编辑/复制地址/测试/一键部署 Agent/一键部署中继服务器/文件传输/删除，应用内屏蔽 WebView 默认右键菜单；右侧多会话终端标签复用 SessionsPage/TerminalView，点主机行或连接按钮打开/切换标签，启动时自动打开一个本机 shell 标签（已有存活本机会话复用、仅首次连接尝试一次；自动打开期间显示加载态，失败时才回落空状态引导）；终端下方为默认折叠的文件浏览面板，展开后复用 FilesPage 的 SFTP 目录浏览与传输；顶部不显示一键部署 Agent 快捷按钮与虚拟局域网提示条）、虚拟局域网（进入即显示「服务器列表」+「添加服务器」/「从 SSH 主机一键部署」：可保存多条服务器，每行连接/断开、编辑、删除；「连接」= `network.test` + `network.server.nodes`/`network.group.list` 拉节点目录，**默认不 enroll/不建 TUN/不分配本机 IP**，记住当前已连接服务器；连接后显示节点目录含本机/未入网行，支持多选 1..256 个节点并经「确认组建小网」调用 `network.connect`；在线节点行右键菜单「尝试开启 P2P」对单节点组建小网/切换自动直连并展示 direct/relayed，成功后携带 `forward:node:<node_id>` 进入「P2P 内网穿透」并预选目标节点；保留节点组套用/删除、运行状态、虚拟网卡/路由、对端路径与指标、中继、路径事件、模式切换与 `service_proxies` 白名单；协调/中继地址仅用于 Agent 引导与服务器管理，在 Agent 部署/P2P 结果的「连接参数」中只展示节点名、`node_id`、VIP、在线状态、P2P 路径与本机访问地址）、P2P 内网穿透（极简表单与规则列表；活动规则展示「连接参数」不含协调/中继；高级保留服务定义/策略/目标绑定/流量历史/目标代理/事件审计）、远程主机（当前 daemon/本机 daemon 状态、WSL 自动发现列表与客户端安装/运行状态、显式启动/停止/连接/切回本机、GUI 退出保活提示、双向凭证/主机/服务器配置共享与连接时自动同步）与设置（默认仅外观/语言/守护进程/开机自启，凭据保险库/操作中心/软件更新/诊断与版本收进“高级 / 安全与维护”，底层参数与 API/协议/RPC 方法/能力集等诊断详情默认折叠）；顶部菜单栏右侧显示守护进程状态、主题、语言与版本/IPC；多标签终端与 xterm.js、SFTP 文件传输与远端目录浏览器在 SSH 连接页右侧与底部文件浏览面板中复用，凭据保险库与操作中心复用现有页面作为设置子页；前端只保存权威快照并应用 daemon 事件（含 `forward.traffic` 增量），重连或缺口时通过快照补拉恢复，不直接访问 SQLite。
 - 与 CLI 共享同一 daemon 与事件源；导出 JSON/NDJSON 由后端命令 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免覆盖同名文件并返回实际路径。
 
 ## 5. 关键数据流
@@ -356,7 +357,7 @@ host.import
 - **能力发现**：`system.version` 返回支持的方法列表与功能能力集；客户端按能力降级而不是硬编码版本号。
 - **事件扩展**：主题命名 `<domain>.<action>`，新增主题不破坏旧订阅者；支持精确匹配与尾部 `*` 前缀匹配。
 - **存储演进**：迁移按版本顺序执行并校验 SHA-256；只增不改历史迁移；破坏性迁移要求先备份并提升 schema 版本。
-- **传输扩展**：`skein-ipc` 把帧编解码、握手与平台传输分离（Unix Socket / Windows Named Pipe + 命名管道 DACL 与令牌 ACL）；未来加入 QUIC 本地传输不需要改 RPC 层。
+- **传输扩展**：`skein-ipc` 把帧编解码、握手与平台传输分离（Unix Socket / Windows Named Pipe + 命名管道 DACL 与令牌 ACL；WSL 可显式启用 loopback TCP）；未来加入 QUIC 本地传输不需要改 RPC 层。
 - **网络扩展**：`ServerEndpoints` 完全由用户填写；未来如需内置官方服务器，应作为独立可选配置/能力加入，不改变现有“用户自填”默认行为与协议结构。
 
 ## 9. 关键架构决策

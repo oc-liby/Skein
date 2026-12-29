@@ -13,6 +13,8 @@ param(
     [string]$LinuxTargetDir = "/root/skein-musl-target",
     [string]$LinuxAgentBinary = "",
     [string]$LinuxServerBinary = "",
+    [string]$LinuxDaemonBinary = "",
+    [string]$LinuxCliBinary = "",
     [switch]$FetchWintun
 )
 
@@ -73,13 +75,19 @@ if ($SkipWintun) {
 
 $LinuxResourceDir = Join-Path $ResourceDir "linux"
 $LinuxSidecarsStaged = $false
+$LinuxSidecarNames = @("skein-agent", "skein-server", "skein-daemon", "skein")
 if (-not $SkipLinuxSidecars) {
     New-Item -ItemType Directory -Force -Path $LinuxResourceDir | Out-Null
-    $LinuxAgentPath = Join-Path $LinuxResourceDir "skein-agent"
-    $LinuxServerPath = Join-Path $LinuxResourceDir "skein-server"
     if ($SkipBuild) {
-        if (-not (Test-Path -LiteralPath $LinuxAgentPath -PathType Leaf) -or -not (Test-Path -LiteralPath $LinuxServerPath -PathType Leaf)) {
-            throw "Linux sidecars are missing under $LinuxResourceDir; run scripts\stage-linux-sidecars.ps1 before packaging with -SkipBuild or remove -SkipLinuxSidecars"
+        $missingLinux = @()
+        foreach ($linuxName in $LinuxSidecarNames) {
+            $linuxPath = Join-Path $LinuxResourceDir $linuxName
+            if (-not (Test-Path -LiteralPath $linuxPath -PathType Leaf)) {
+                $missingLinux += $linuxName
+            }
+        }
+        if ($missingLinux.Count -gt 0) {
+            throw "Linux sidecars are missing under $LinuxResourceDir ($($missingLinux -join ', ')); run scripts\stage-linux-sidecars.ps1 before packaging with -SkipBuild or remove -SkipLinuxSidecars"
         }
     } else {
         & (Join-Path $RootDir "scripts\stage-linux-sidecars.ps1") `
@@ -88,10 +96,12 @@ if (-not $SkipLinuxSidecars) {
             -TargetTriple $LinuxTargetTriple `
             -WslTargetDir $LinuxTargetDir `
             -AgentBinary $LinuxAgentBinary `
-            -ServerBinary $LinuxServerBinary
+            -ServerBinary $LinuxServerBinary `
+            -DaemonBinary $LinuxDaemonBinary `
+            -CliBinary $LinuxCliBinary
         if ($LASTEXITCODE -ne 0) { throw "stage-linux-sidecars.ps1 failed" }
     }
-    foreach ($linuxName in "skein-agent", "skein-server") {
+    foreach ($linuxName in $LinuxSidecarNames) {
         $linuxPath = Join-Path $LinuxResourceDir $linuxName
         if (-not (Test-Path -LiteralPath $linuxPath -PathType Leaf)) {
             throw "missing Linux sidecar: $linuxPath"
@@ -156,6 +166,8 @@ if ($WintunStaged) {
 if ($LinuxSidecarsStaged) {
     $resources["tauri-resources/linux/skein-agent"] = "linux/skein-agent"
     $resources["tauri-resources/linux/skein-server"] = "linux/skein-server"
+    $resources["tauri-resources/linux/skein-daemon"] = "linux/skein-daemon"
+    $resources["tauri-resources/linux/skein"] = "linux/skein"
 }
 if ($resources.Count -gt 0) {
     $Override.bundle.resources = $resources
@@ -206,7 +218,7 @@ if ($WintunStaged) {
 if ($LinuxSidecarsStaged) {
     $PortableLinuxDir = Join-Path $PortableDir "linux"
     New-Item -ItemType Directory -Force -Path $PortableLinuxDir | Out-Null
-    foreach ($linuxName in "skein-agent", "skein-server") {
+    foreach ($linuxName in $LinuxSidecarNames) {
         Copy-Item -Force -LiteralPath (Join-Path $LinuxResourceDir $linuxName) -Destination (Join-Path $PortableLinuxDir $linuxName)
     }
 }

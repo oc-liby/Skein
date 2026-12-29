@@ -24,7 +24,7 @@ struct Args {
     /// Override the Skein data directory (SQLite, IPC token, runtime files).
     #[arg(long, env = "SKEIN_DATA_DIR")]
     data_dir: Option<PathBuf>,
-    /// Override the local IPC endpoint (Unix socket path or Windows pipe name).
+    /// Override the IPC endpoint (Unix socket, Windows pipe, or tcp://127.0.0.1:<port>).
     #[arg(long, env = "SKEIN_IPC_ENDPOINT")]
     ipc: Option<String>,
     /// Log filter (default: "info"), e.g. "info" or "skein_daemon=debug".

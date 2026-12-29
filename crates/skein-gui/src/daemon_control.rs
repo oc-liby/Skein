@@ -12,8 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::json;
 use skein_ipc::{AppPaths, IpcClient};
-use skein_types::{ErrorCode, SkeinError, SkeinResult};
+use skein_types::{ErrorCode, Request, SkeinError, SkeinResult, rpc::methods};
 use tauri::menu::{CheckMenuItem, MenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{AppHandle, Manager};
@@ -35,6 +36,7 @@ const MAX_LAUNCH_LOG_BYTES: u64 = 5 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize)]
 pub struct DaemonLaunchStatus {
     pub running: bool,
+    pub version: Option<String>,
     pub service_installed: bool,
     pub service_active: bool,
     pub launch_mode: String,
@@ -80,6 +82,11 @@ struct LifecycleProbe {
 
 pub async fn daemon_launch_status(paths: &AppPaths) -> DaemonLaunchStatus {
     let running = endpoint_reachable(paths).await;
+    let version = if running {
+        probe_daemon_version(paths).await
+    } else {
+        None
+    };
     let probe = tokio::task::spawn_blocking(|| {
         let (service_installed, service_active) = service_state();
         LifecycleProbe {
@@ -96,12 +103,13 @@ pub async fn daemon_launch_status(paths: &AppPaths) -> DaemonLaunchStatus {
         binary: None,
         autostart: None,
     });
-    build_launch_status(paths, running, probe)
+    build_launch_status(paths, running, version, probe)
 }
 
 fn build_launch_status(
     paths: &AppPaths,
     running: bool,
+    version: Option<String>,
     probe: LifecycleProbe,
 ) -> DaemonLaunchStatus {
     let LifecycleProbe {
@@ -137,6 +145,7 @@ fn build_launch_status(
     };
     DaemonLaunchStatus {
         running,
+        version,
         service_installed,
         service_active,
         launch_mode: launch_mode.to_owned(),
@@ -147,6 +156,27 @@ fn build_launch_status(
         endpoint: paths.endpoint.display(),
         message,
     }
+}
+
+async fn probe_daemon_version(paths: &AppPaths) -> Option<String> {
+    let client = tokio::time::timeout(
+        Duration::from_millis(750),
+        IpcClient::connect(paths, "skein-gui-local-version"),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        client.call(
+            Request::new(methods::SYSTEM_HEALTH, json!({})),
+            Duration::from_secs(2),
+        ),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    response.result?.get("version")?.as_str().map(str::to_owned)
 }
 
 pub async fn start_daemon(paths: &AppPaths) -> SkeinResult<DaemonStartResult> {

@@ -222,6 +222,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [daemonStarting, setDaemonStarting] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const bridgeStatusRef = useRef<BridgeStatus>(initialBridgeStatus);
+  const bridgeTargetRef = useRef<string>("");
   const everConnectedRef = useRef(false);
   const [health, setHealth] = useState<Health | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
@@ -719,11 +720,40 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const applyBridgeStatus = useCallback(
     (status: BridgeStatus, emitRecovery: boolean) => {
       const wasConnected = bridgeStatusRef.current.daemon_connected;
+      const nextTarget = `${status.target_kind ?? "local"}:${status.distribution ?? ""}:${status.endpoint}`;
+      const targetChanged =
+        bridgeTargetRef.current !== "" && bridgeTargetRef.current !== nextTarget;
+      bridgeTargetRef.current = nextTarget;
       bridgeStatusRef.current = status;
       setBridgeStatus(status);
       setBridgeStatusKnown(true);
       void refreshDaemonControl();
-      if (status.daemon_connected && !wasConnected) {
+      if (targetChanged) {
+        everConnectedRef.current = false;
+        sessionsRef.current = [];
+        setHealth(null);
+        setVersionInfo(null);
+        setDiagnosis(null);
+        setHosts([]);
+        setGroups([]);
+        setCredentials([]);
+        setCredentialStatus(null);
+        setSessions([]);
+        setSessionsLoaded(false);
+        setActiveSessionId(null);
+        setOperations([]);
+        setOperationsTotal(0);
+        setNetworkStatus(null);
+        setServices([]);
+        setForwards([]);
+        setForwardSeq(0);
+        setServiceProxies({});
+        setSftpProgress({});
+        setSettings([]);
+        setEventFeed([]);
+        setDataRevision((value) => value + 1);
+      }
+      if (status.daemon_connected && (!wasConnected || targetChanged)) {
         void refreshAll();
         if (emitRecovery && everConnectedRef.current) {
           showToast({

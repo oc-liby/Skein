@@ -17,7 +17,7 @@ pub struct Cli {
     /// Override the Skein data directory used to discover the daemon endpoint.
     #[arg(long, global = true, env = "SKEIN_DATA_DIR")]
     pub data_dir: Option<PathBuf>,
-    /// Override the local IPC endpoint (Unix socket path or Windows pipe name).
+    /// Override the IPC endpoint (Unix socket, Windows pipe, or tcp://127.0.0.1:<port>).
     #[arg(long, global = true, env = "SKEIN_IPC_ENDPOINT")]
     pub ipc: Option<String>,
     /// Per-request IPC timeout in milliseconds.

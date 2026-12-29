@@ -10,7 +10,7 @@ use std::time::Duration;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use skein_ipc::{AppPaths, IpcClient};
+use skein_ipc::{AppPaths, Endpoint, IpcClient, read_token};
 use skein_types::{
     ErrorCode, EventEnvelope, EventReplayResult, Health, OperationId, Request, Response,
     ResponseMeta, SkeinError, SkeinResult, rpc::methods, version::VERSION,
@@ -39,6 +39,8 @@ pub struct BridgeStatus {
     pub state: String,
     pub endpoint: String,
     pub data_dir: String,
+    pub target_kind: String,
+    pub distribution: Option<String>,
     pub reconnect_attempts: u32,
     pub last_error: Option<SkeinError>,
     pub daemon_version: Option<String>,
@@ -76,9 +78,25 @@ struct ResyncNotice {
     seq: u64,
 }
 
+#[derive(Clone)]
+struct BridgeTarget {
+    kind: &'static str,
+    distribution: Option<String>,
+    endpoint: Endpoint,
+    data_dir: String,
+    token: Option<Vec<u8>>,
+    generation: u64,
+}
+
+struct CachedClient {
+    client: Arc<IpcClient>,
+    generation: u64,
+}
+
 pub struct DaemonBridge {
     paths: AppPaths,
-    client: tokio::sync::Mutex<Option<Arc<IpcClient>>>,
+    target: Mutex<BridgeTarget>,
+    client: tokio::sync::Mutex<Option<CachedClient>>,
     status: Mutex<BridgeStatus>,
     reconnect_tx: watch::Sender<u64>,
 }
@@ -92,6 +110,8 @@ impl DaemonBridge {
             state: "connecting".to_owned(),
             endpoint: paths.endpoint.display(),
             data_dir: paths.data_dir.display().to_string(),
+            target_kind: "local".to_owned(),
+            distribution: None,
             reconnect_attempts: 0,
             last_error: None,
             daemon_version: None,
@@ -102,8 +122,17 @@ impl DaemonBridge {
             active_connections: None,
             running_operations: None,
         };
+        let target = BridgeTarget {
+            kind: "local",
+            distribution: None,
+            endpoint: paths.endpoint.clone(),
+            data_dir: paths.data_dir.display().to_string(),
+            token: None,
+            generation: 0,
+        };
         Self {
             paths,
+            target: Mutex::new(target),
             client: tokio::sync::Mutex::new(None),
             status: Mutex::new(status),
             reconnect_tx,
@@ -121,9 +150,94 @@ impl DaemonBridge {
         &self.paths
     }
 
+    pub fn target_distribution(&self) -> Option<String> {
+        self.target
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .distribution
+            .clone()
+    }
+
+    pub fn is_wsl_target(&self) -> bool {
+        self.target
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .kind
+            == "wsl"
+    }
+
     pub fn request_reconnect(&self) {
         self.reconnect_tx
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    pub async fn switch_to_local(&self) -> BridgeStatus {
+        self.switch_target(BridgeTarget {
+            kind: "local",
+            distribution: None,
+            endpoint: self.paths.endpoint.clone(),
+            data_dir: self.paths.data_dir.display().to_string(),
+            token: None,
+            generation: 0,
+        })
+        .await
+    }
+
+    pub async fn switch_to_wsl(
+        &self,
+        distribution: String,
+        endpoint: Endpoint,
+        token: Vec<u8>,
+        data_dir: String,
+    ) -> BridgeStatus {
+        self.switch_target(BridgeTarget {
+            kind: "wsl",
+            distribution: Some(distribution),
+            endpoint,
+            data_dir,
+            token: Some(token),
+            generation: 0,
+        })
+        .await
+    }
+
+    async fn switch_target(&self, mut target: BridgeTarget) -> BridgeStatus {
+        *self.client.lock().await = None;
+        let mut guard = self
+            .target
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        target.generation = guard.generation.wrapping_add(1);
+        guard.clone_from(&target);
+        drop(guard);
+        let status = self.mutate_status(|status| {
+            status.daemon_connected = false;
+            status.event_stream_connected = false;
+            status.state = "connecting".to_owned();
+            status.endpoint = target.endpoint.display();
+            status.data_dir = target.data_dir.clone();
+            status.target_kind = target.kind.to_owned();
+            status.distribution = target.distribution.clone();
+            status.reconnect_attempts = 0;
+            status.last_error = None;
+            status.daemon_version = None;
+            status.daemon_pid = None;
+            status.protocol_version = None;
+            status.last_event_seq = 0;
+            status.last_connected_at = None;
+            status.active_connections = None;
+            status.running_operations = None;
+            status.clone()
+        });
+        self.request_reconnect();
+        status
+    }
+
+    fn target_snapshot(&self) -> BridgeTarget {
+        self.target
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub async fn call(&self, request: BridgeRpcRequest) -> SkeinResult<RpcOutcome> {
@@ -153,29 +267,41 @@ impl DaemonBridge {
     }
 
     async fn client(&self) -> SkeinResult<Arc<IpcClient>> {
-        let mut guard = self.client.lock().await;
-        if let Some(client) = guard.as_ref() {
-            if client.is_connected() {
-                return Ok(client.clone());
+        loop {
+            let target = self.target_snapshot();
+            {
+                let mut guard = self.client.lock().await;
+                if let Some(cached) = guard.as_ref() {
+                    if cached.generation == target.generation && cached.client.is_connected() {
+                        return Ok(cached.client.clone());
+                    }
+                    *guard = None;
+                }
             }
-            *guard = None;
-        }
-        let client_name = format!("{RPC_CLIENT_NAME}/{VERSION}");
-        let client = timeout(
-            CONNECT_TIMEOUT,
-            IpcClient::connect(&self.paths, client_name),
-        )
-        .await
-        .map_err(|_| {
-            SkeinError::new(
-                ErrorCode::Unavailable,
-                "timed out connecting to the Skein daemon",
+            let client_name = format!("{RPC_CLIENT_NAME}/{VERSION}");
+            let client = timeout(
+                CONNECT_TIMEOUT,
+                connect_target(&target, &self.paths, client_name),
             )
-            .with_retryable(true)
-        })??;
-        let client = Arc::new(client);
-        *guard = Some(client.clone());
-        Ok(client)
+            .await
+            .map_err(|_| {
+                SkeinError::new(
+                    ErrorCode::Unavailable,
+                    "timed out connecting to the Skein daemon",
+                )
+                .with_retryable(true)
+            })??;
+            let client = Arc::new(client);
+            let mut guard = self.client.lock().await;
+            if self.target_snapshot().generation != target.generation {
+                continue;
+            }
+            *guard = Some(CachedClient {
+                client: client.clone(),
+                generation: target.generation,
+            });
+            return Ok(client);
+        }
     }
 
     async fn invalidate(&self) {
@@ -221,9 +347,17 @@ impl DaemonBridge {
         let mut cursor: u64 = 0;
         let mut initialized = false;
         let mut ever_connected = false;
+        let mut active_generation = u64::MAX;
 
         'supervisor: loop {
             let _ = reconnect_rx.borrow_and_update();
+            let target = self.target_snapshot();
+            if target.generation != active_generation {
+                active_generation = target.generation;
+                cursor = 0;
+                initialized = false;
+                ever_connected = false;
+            }
             let connecting_state = if ever_connected || attempt > 0 {
                 "reconnecting"
             } else {
@@ -236,9 +370,13 @@ impl DaemonBridge {
                 status.reconnect_attempts = attempt;
             });
 
-            let (client, mut events, health) = match self.connect_event_client().await {
+            let (client, mut events, health) = match self.connect_event_client(&target).await {
                 Ok(value) => value,
                 Err(error) => {
+                    if self.target_snapshot().generation != active_generation {
+                        attempt = 0;
+                        continue 'supervisor;
+                    }
                     self.update_status_and_emit(&app, |status| {
                         status.state = "disconnected".to_owned();
                         status.daemon_connected = false;
@@ -255,6 +393,10 @@ impl DaemonBridge {
                     continue;
                 }
             };
+            if self.target_snapshot().generation != active_generation {
+                attempt = 0;
+                continue 'supervisor;
+            }
 
             if !initialized {
                 cursor = health.event_seq;
@@ -432,11 +574,12 @@ impl DaemonBridge {
 
     async fn connect_event_client(
         &self,
+        target: &BridgeTarget,
     ) -> SkeinResult<(IpcClient, broadcast::Receiver<EventEnvelope>, Health)> {
         let client_name = format!("{EVENT_CLIENT_NAME}/{VERSION}");
         let client = timeout(
             CONNECT_TIMEOUT,
-            IpcClient::connect(&self.paths, client_name),
+            connect_target(target, &self.paths, client_name),
         )
         .await
         .map_err(|_| {
@@ -482,6 +625,18 @@ impl DaemonBridge {
             status.last_event_seq = seq;
         });
     }
+}
+
+async fn connect_target(
+    target: &BridgeTarget,
+    local_paths: &AppPaths,
+    client_name: String,
+) -> SkeinResult<IpcClient> {
+    let token = match &target.token {
+        Some(token) => token.clone(),
+        None => read_token(&local_paths.token_path)?,
+    };
+    IpcClient::connect_with_token(&target.endpoint, &token, client_name).await
 }
 
 async fn fetch_health(client: &IpcClient) -> SkeinResult<Health> {
