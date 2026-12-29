@@ -103,6 +103,33 @@ function makeLocalSession(id: string): Session {
   } as unknown as Session;
 }
 
+function makeSshSession(id: string, hostId = "host_1"): Session {
+  return {
+    id,
+    kind: "ssh",
+    host_id: hostId,
+    host_name: "Prod",
+    hostname: "prod.example.com",
+    port: 22,
+    username: "deploy",
+    title: "Prod",
+    status: "connected",
+    encoding: "utf-8",
+    term: "xterm-256color",
+    cols: 120,
+    rows: 32,
+    output_buffer_bytes: 0,
+    output_start_offset: 0,
+    output_end_offset: 0,
+    output_buffered_bytes: 0,
+    output_dropped_bytes: 0,
+    output_seq: 0,
+    reconnect_attempts: 0,
+    created_at: "2026-12-30T00:00:00Z",
+    updated_at: "2026-12-30T00:00:00Z",
+  } as unknown as Session;
+}
+
 const localSession = makeLocalSession("sess_local_new");
 const existingLocalSession = makeLocalSession("sess_local_existing");
 
@@ -118,6 +145,9 @@ function Probe() {
         {String(store.sessionsBootstrapping)}
       </span>
       <span data-testid="session-count">{store.sessions.length}</span>
+      <span data-testid="session-ids">
+        {store.sessions.map((session) => session.id).join(",")}
+      </span>
       <span data-testid="toasts">
         {store.toasts
           .map((toast) => `${toast.tone}:${toast.title}:${toast.message ?? ""}`)
@@ -125,6 +155,14 @@ function Probe() {
       </span>
       <button type="button" onClick={() => void store.refreshAll()}>
         refresh-all
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          void store.openHostSession({ id: "host_1", encoding: "utf-8" })
+        }
+      >
+        open-host
       </button>
     </div>
   );
@@ -264,5 +302,68 @@ describe("AppStoreProvider startup", () => {
       expect(mocks.sessionList.mock.calls.length).toBeGreaterThan(1),
     );
     expect(mocks.sessionOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a new session every time for the same host instead of reusing an existing one", async () => {
+    const existingSsh = makeSshSession("sess_ssh_existing");
+    const firstNew = makeSshSession("sess_ssh_new_1");
+    const secondNew = makeSshSession("sess_ssh_new_2");
+    mocks.sessionList.mockResolvedValue({
+      items: [existingLocalSession, existingSsh],
+    });
+    mocks.sessionOpen
+      .mockResolvedValueOnce(firstNew)
+      .mockResolvedValueOnce(secondNew);
+
+    renderStore();
+    await waitFor(() =>
+      expect(screen.getByTestId("bootstrapping")).toHaveTextContent("false"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("session-count")).toHaveTextContent("2"),
+    );
+
+    const openHost = screen.getByRole("button", { name: "open-host" });
+    fireEvent.click(openHost);
+    fireEvent.click(openHost);
+
+    await waitFor(() => expect(mocks.sessionOpen).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByTestId("session-ids")).toHaveTextContent(
+        [
+          existingLocalSession.id,
+          existingSsh.id,
+          firstNew.id,
+          secondNew.id,
+        ].join(","),
+      ),
+    );
+    expect(screen.getByTestId("active-session")).toHaveTextContent(
+      secondNew.id,
+    );
+    const expectedParams = {
+      host_id: "host_1",
+      cols: 120,
+      rows: 32,
+      encoding: "utf-8",
+    };
+    expect(mocks.sessionOpen).toHaveBeenNthCalledWith(
+      1,
+      expectedParams,
+      expect.objectContaining({
+        idempotency_key: expect.stringContaining("gui-session-open"),
+      }),
+    );
+    expect(mocks.sessionOpen).toHaveBeenNthCalledWith(
+      2,
+      expectedParams,
+      expect.objectContaining({
+        idempotency_key: expect.stringContaining("gui-session-open"),
+      }),
+    );
+    const keys = mocks.sessionOpen.mock.calls.map(
+      (call) => (call[1] as { idempotency_key?: string }).idempotency_key,
+    );
+    expect(new Set(keys).size).toBe(2);
   });
 });

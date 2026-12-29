@@ -15,7 +15,9 @@ vi.mock("../../state/store", () => ({
 }));
 
 vi.mock("./TerminalView", () => ({
-  TerminalView: () => null,
+  TerminalView: ({ session }: { session: Session }) => (
+    <div data-testid={`terminal-${session.id}`}>{session.id}</div>
+  ),
 }));
 
 vi.mock("../../api/daemon", () => ({
@@ -55,6 +57,12 @@ function makeSession(id: string, title: string): Session {
 }
 
 const prodSession = makeSession("sess_1", "Prod");
+const prodSessionSecond = {
+  ...prodSession,
+  id: "sess_3",
+  created_at: "2026-12-30T00:01:00Z",
+  updated_at: "2026-12-30T00:01:00Z",
+} as Session;
 const stageSession = makeSession("sess_2", "Stage");
 
 function baseStore(overrides: Record<string, unknown> = {}) {
@@ -124,11 +132,40 @@ describe("SessionsPage", () => {
     expect(mocks.state.selectSession).toHaveBeenCalledWith(stageSession.id);
   });
 
+  it("keeps multiple sessions for the same host as independent switchable tabs", async () => {
+    const user = userEvent.setup();
+    mocks.state = baseStore({
+      sessions: [prodSession, prodSessionSecond],
+      activeSessionId: prodSession.id,
+    });
+    renderPage();
+
+    const tabs = screen.getByRole("tablist", { name: "会话标签" });
+    const prodTabs = within(tabs).getAllByRole("tab", { name: /Prod/ });
+    expect(prodTabs).toHaveLength(2);
+    expect(prodTabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(prodTabs[1]).toHaveAttribute("aria-selected", "false");
+    expect(
+      screen.getByTestId(`terminal-${prodSession.id}`),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId(`terminal-${prodSessionSecond.id}`),
+    ).toBeInTheDocument();
+
+    await user.click(prodTabs[1]);
+    expect(mocks.state.selectSession).toHaveBeenCalledWith(
+      prodSessionSecond.id,
+    );
+  });
+
   it("shows an empty-state guide when no session is open", async () => {
     const user = userEvent.setup();
     renderPage();
 
     expect(screen.getByText("没有打开的会话")).toBeInTheDocument();
+    expect(
+      screen.getByText(/单击选中，双击或点「新建会话」打开终端/),
+    ).toBeInTheDocument();
     const openButtons = screen.getAllByRole("button", { name: "打开会话" });
     expect(openButtons.length).toBeGreaterThan(0);
 

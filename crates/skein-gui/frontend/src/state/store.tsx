@@ -866,25 +866,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const openHostSession = useCallback(
     async (host: Pick<Host, "id" | "encoding">): Promise<boolean> => {
-      const existing =
-        sessions.find(
-          (session) =>
-            session.kind === "ssh" &&
-            session.host_id === host.id &&
-            session.status === "connected",
-        ) ??
-        sessions.find(
-          (session) =>
-            session.kind === "ssh" &&
-            session.host_id === host.id &&
-            session.status !== "closed" &&
-            session.status !== "failed",
-        );
-      if (existing) {
-        setActiveSessionId(existing.id);
-        navigate("hosts");
-        return true;
-      }
       try {
         const session = await daemonApi.sessionOpen(
           {
@@ -909,7 +890,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [navigate, sessions, showToast, t, upsertSession],
+    [navigate, showToast, t, upsertSession],
   );
 
   const createLocalSession = useCallback(

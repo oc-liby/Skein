@@ -334,8 +334,13 @@ export function HostsPage() {
       null,
     [activeSessionId, sessions],
   );
-  const highlightedHostId = activeSession?.host_id ?? selectedHostId;
+  const activeSessionHostId = activeSession?.host_id ?? null;
+  const highlightedHostId = selectedHostId ?? activeSessionHostId;
   const filesTargetHostId = filesHostId ?? activeSession?.host_id ?? null;
+
+  useEffect(() => {
+    setSelectedHostId(activeSessionHostId);
+  }, [activeSessionHostId, activeSessionId]);
 
   const hasFilters =
     search.trim().length > 0 ||
@@ -893,7 +898,11 @@ export function HostsPage() {
                       <button
                         type="button"
                         className="ssh-host-row-main"
-                        onClick={() => void handleOpenTerminal(host)}
+                        onClick={() => {
+                          closeHostMenu();
+                          setSelectedHostId(host.id);
+                        }}
+                        onDoubleClick={() => void handleOpenTerminal(host)}
                         aria-current={selected ? "true" : undefined}
                         title={`${host.name} · ${address}`}
                       >
@@ -937,8 +946,8 @@ export function HostsPage() {
                         <button
                           type="button"
                           className="icon-btn ssh-host-connect-btn"
-                          title={t("hosts.connect")}
-                          aria-label={t("hosts.connect")}
+                          title={t("hosts.newSession")}
+                          aria-label={t("hosts.newSession")}
                           disabled={opening}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -992,7 +1001,7 @@ export function HostsPage() {
                                 ) : (
                                   <SquareTerminal size={14} />
                                 )}
-                                {t("hosts.connect")}
+                                {t("hosts.newSession")}
                               </button>
                               <button
                                 type="button"

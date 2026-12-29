@@ -69,6 +69,17 @@ const sampleHost = {
   revision: 1,
 } as unknown as Host;
 
+const secondHost = {
+  id: "host_2",
+  name: "Stage",
+  username: "ops",
+  hostname: "stage.example.com",
+  port: 2222,
+  group: null,
+  tags: [],
+  revision: 1,
+} as unknown as Host;
+
 const sampleSession = {
   id: "sess_1",
   kind: "ssh",
@@ -170,13 +181,20 @@ function renderPage() {
 }
 
 function renderWithDefaultHost(overrides: Record<string, unknown> = {}) {
+  return renderWithHosts([sampleHost], overrides);
+}
+
+function renderWithHosts(
+  hosts: Host[],
+  overrides: Record<string, unknown> = {},
+) {
   mocks.hostList.mockResolvedValue({
-    items: [sampleHost],
-    total: 1,
+    items: hosts,
+    total: hosts.length,
     limit: 200,
     offset: 0,
   });
-  mocks.state = baseStore({ hosts: [sampleHost], ...overrides });
+  mocks.state = baseStore({ hosts, ...overrides });
   return renderPage();
 }
 
@@ -242,7 +260,7 @@ describe("HostsPage", () => {
     ).toBeInTheDocument();
     expect(within(sidebar).getByText("已连接")).toBeInTheDocument();
     expect(
-      within(sidebar).getByRole("button", { name: "连接" }),
+      within(sidebar).getByRole("button", { name: "新建会话" }),
     ).toBeInTheDocument();
 
     const toolbar = screen
@@ -345,7 +363,7 @@ describe("HostsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     for (const label of [
-      "连接",
+      "新建会话",
       "编辑",
       "复制地址",
       "测试连接",
@@ -447,35 +465,71 @@ describe("HostsPage", () => {
     expect(mocks.networkServerNodes).not.toHaveBeenCalled();
   });
 
-  it("opens or switches terminal sessions from the host row, connect button and tabs", async () => {
+  it("selects a host on single click without opening a session", async () => {
     const user = userEvent.setup();
-    mocks.hostList.mockResolvedValue({
-      items: [sampleHost],
-      total: 1,
-      limit: 200,
-      offset: 0,
-    });
-    mocks.state = baseStore({
-      hosts: [sampleHost],
+    renderWithHosts([sampleHost, secondHost], {
       sessions: [sampleSession],
       activeSessionId: sampleSession.id,
     });
-    renderPage();
 
     const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
-    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
-    const rowMain = within(sidebar).getByTitle(
-      "Prod · deploy@prod.example.com:22",
-    );
-    expect(rowMain).toHaveAttribute("aria-current", "true");
-
-    await user.click(rowMain);
-    expect(mocks.state.openHostSession).toHaveBeenCalledWith(sampleHost);
+    expect(await within(sidebar).findByText("Stage")).toBeInTheDocument();
+    const prodRow = within(sidebar)
+      .getByTitle("Prod · deploy@prod.example.com:22")
+      .closest(".ssh-host-row");
+    const stageRow = within(sidebar)
+      .getByTitle("Stage · ops@stage.example.com:2222")
+      .closest(".ssh-host-row");
+    expect(prodRow).toHaveClass("selected");
+    expect(stageRow).not.toHaveClass("selected");
 
     await user.click(
-      within(sidebar).getByRole("button", { name: "连接" }),
+      within(sidebar).getByTitle("Stage · ops@stage.example.com:2222"),
+    );
+
+    expect(stageRow).toHaveClass("selected");
+    expect(prodRow).not.toHaveClass("selected");
+    expect(mocks.state.openHostSession).not.toHaveBeenCalled();
+  });
+
+  it("opens a new session from double click, the connect button, the context menu and switches tabs", async () => {
+    const user = userEvent.setup();
+    renderWithHosts([sampleHost, secondHost], {
+      sessions: [sampleSession],
+      activeSessionId: sampleSession.id,
+    });
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Stage")).toBeInTheDocument();
+    const prodTitle = "Prod · deploy@prod.example.com:22";
+    const stageTitle = "Stage · ops@stage.example.com:2222";
+    const prodRow = within(sidebar)
+      .getByTitle(prodTitle)
+      .closest(".ssh-host-row") as HTMLElement;
+    const stageRow = within(sidebar)
+      .getByTitle(stageTitle)
+      .closest(".ssh-host-row") as HTMLElement;
+
+    await user.dblClick(within(sidebar).getByTitle(stageTitle));
+    expect(mocks.state.openHostSession).toHaveBeenCalledTimes(1);
+    expect(mocks.state.openHostSession).toHaveBeenLastCalledWith(secondHost);
+    await waitFor(() =>
+      expect(
+        within(stageRow).getByRole("button", { name: "新建会话" }),
+      ).toBeEnabled(),
+    );
+
+    await user.click(
+      within(prodRow).getByRole("button", { name: "新建会话" }),
     );
     expect(mocks.state.openHostSession).toHaveBeenCalledTimes(2);
+    expect(mocks.state.openHostSession).toHaveBeenLastCalledWith(sampleHost);
+
+    fireEvent.contextMenu(stageRow);
+    await user.click(screen.getByRole("menuitem", { name: "新建会话" }));
+    expect(mocks.state.openHostSession).toHaveBeenCalledTimes(3);
+    expect(mocks.state.openHostSession).toHaveBeenLastCalledWith(secondHost);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 
     const sessionTabs = screen.getByRole("tablist", { name: "会话标签" });
     await user.click(within(sessionTabs).getByRole("tab", { name: /Prod/ }));
@@ -565,7 +619,7 @@ describe("HostsPage", () => {
     const menu = screen.getByRole("menu");
     expect(menu).toHaveStyle({ top: "120px", left: "160px" });
     for (const label of [
-      "连接",
+      "新建会话",
       "编辑",
       "复制地址",
       "测试连接",
