@@ -2,7 +2,7 @@
 //! explicit admin full-mesh, relay visibility, and admin mTLS authorization.
 
 use std::collections::HashSet;
-use std::net::{SocketAddr, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -11,7 +11,9 @@ use chrono::Utc;
 use skein_agent::signaling::SignalingClient;
 use skein_agent::{NodeRuntimeConfig, RunningNode, start_node};
 use skein_network::crypto::generate_enrollment_token;
-use skein_network::protocol::{RelayAllocateRequest, requests};
+use skein_network::protocol::{
+    HeartbeatRequest, HeartbeatResponse, RelayAllocateRequest, requests,
+};
 use skein_server::bootstrap::ServerPaths;
 use skein_server::config::ServerConfig;
 use skein_server::store::{EnrollmentTokenRecord, ServerStore};
@@ -132,6 +134,125 @@ async fn start_env() -> TestEnv {
     }
 }
 
+struct MultiInstanceEnv {
+    _temp: TempDir,
+    server_a: ServerRuntime,
+    server_b: ServerRuntime,
+    network_id: NetworkId,
+    coord_b_url: String,
+    relay_a_url: String,
+    admin_a_url: String,
+    ca_pem: String,
+    admin_cert: String,
+    admin_key: String,
+    admin_ca: String,
+}
+
+async fn start_multi_instance_env() -> MultiInstanceEnv {
+    let temp = TempDir::new().unwrap();
+    let data_dir = temp.path().join("server");
+    let coord_a = free_dual_port();
+    let coord_b = free_dual_port();
+    let relay_a = free_dual_port();
+    let admin_a = free_tcp_port();
+    let admin_b = free_tcp_port();
+    let metrics_a = free_tcp_port();
+    let metrics_b = free_tcp_port();
+    let health_a = free_tcp_port();
+    let health_b = free_tcp_port();
+    let init = init_server(ServerInitOptions {
+        data_dir: data_dir.clone(),
+        config_path: Some(temp.path().join("init.json")),
+        region: "mesh-multi".to_owned(),
+        role: ServerRole::SignalingAndRelay,
+        coordination_listen: format!("127.0.0.1:{coord_a}")
+            .parse::<SocketAddr>()
+            .unwrap(),
+        relay_listen: Some(
+            format!("127.0.0.1:{relay_a}")
+                .parse::<SocketAddr>()
+                .unwrap(),
+        ),
+        relay_advertise_url: Some(format!("quic://127.0.0.1:{relay_a}")),
+        admin_listen: Some(
+            format!("127.0.0.1:{admin_a}")
+                .parse::<SocketAddr>()
+                .unwrap(),
+        ),
+        metrics_listen: Some(
+            format!("127.0.0.1:{metrics_a}")
+                .parse::<SocketAddr>()
+                .unwrap(),
+        ),
+        health_listen: Some(
+            format!("127.0.0.1:{health_a}")
+                .parse::<SocketAddr>()
+                .unwrap(),
+        ),
+        server_names: vec!["localhost".to_owned()],
+        network_id: None,
+        network_name: "mesh-multi-net".to_owned(),
+        cidr: "10.88.0.0/24".to_owned(),
+        mtu: 1380,
+        interface_metric: 5300,
+        cert_ttl_s: 3600,
+        relay_ticket_ttl_s: 30,
+        node_offline_timeout_s: 10,
+        force: false,
+    })
+    .unwrap();
+    let mut config_a = load_config(Path::new(&init.config_path), true).unwrap();
+    config_a.data_dir = Some(data_dir.display().to_string());
+    config_a.rollout.drain_timeout_s = 1;
+    config_a.rollout.hot_reload = false;
+    config_a.rollout.instance_id = Some("mesh-a".to_owned());
+    config_a.rollout.advertise_coordination_url = Some(format!("quic://127.0.0.1:{coord_a}"));
+    config_a.shared_state.instance_heartbeat_s = 1;
+    config_a.shared_state.instance_ttl_s = 3;
+    let mut config_b = config_a.clone();
+    config_b.role = ServerRole::SignalingOnly;
+    config_b.relay = None;
+    config_b.coordination.listen = format!("127.0.0.1:{coord_b}");
+    config_b.rollout.admin_listen = Some(format!("127.0.0.1:{admin_b}"));
+    config_b.rollout.instance_id = Some("mesh-b".to_owned());
+    config_b.rollout.advertise_coordination_url = Some(format!("quic://127.0.0.1:{coord_b}"));
+    config_b.observability.metrics_listen = Some(format!("127.0.0.1:{metrics_b}"));
+    config_b.observability.health_listen = Some(format!("127.0.0.1:{health_b}"));
+    let config_a_path = temp.path().join("server-a.json");
+    let config_b_path = temp.path().join("server-b.json");
+    std::fs::write(
+        &config_a_path,
+        serde_json::to_string_pretty(&config_a).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        &config_b_path,
+        serde_json::to_string_pretty(&config_b).unwrap(),
+    )
+    .unwrap();
+    let server_a = ServerRuntime::start(config_a.clone(), Some(&config_a_path), Some(&data_dir))
+        .await
+        .unwrap();
+    let server_b = ServerRuntime::start(config_b, Some(&config_b_path), Some(&data_dir))
+        .await
+        .unwrap();
+    let paths = ServerPaths::new(&data_dir);
+    let ca_pem = std::fs::read_to_string(&paths.ca_cert).unwrap();
+    MultiInstanceEnv {
+        _temp: temp,
+        server_a,
+        server_b,
+        network_id: config_a.network.network_id.clone(),
+        coord_b_url: format!("quic://127.0.0.1:{coord_b}"),
+        relay_a_url: format!("quic://127.0.0.1:{relay_a}"),
+        admin_a_url: format!("https://127.0.0.1:{admin_a}"),
+        ca_pem,
+        admin_cert: paths.admin_cert.display().to_string(),
+        admin_key: paths.admin_key.display().to_string(),
+        admin_ca: paths.admin_ca_cert.display().to_string(),
+    }
+}
+
 fn admin_paths(env: &TestEnv) -> (String, String, String) {
     (
         env.paths.admin_cert.display().to_string(),
@@ -159,15 +280,21 @@ fn token_for(store: &ServerStore, network_id: &NetworkId, name: &str) -> String 
     token
 }
 
-fn agent_config(env: &TestEnv, name: &str, data_dir: &Path) -> AgentConfig {
+fn agent_config_for(
+    network_id: &NetworkId,
+    coord_url: &str,
+    relay_url: Option<&str>,
+    name: &str,
+    data_dir: &Path,
+) -> AgentConfig {
     AgentConfig {
         server: ServerEndpoints {
-            coordination_url: env.coord_url.clone(),
-            relay_url: Some(env.relay_url.clone()),
+            coordination_url: coord_url.to_owned(),
+            relay_url: relay_url.map(str::to_owned),
             failover_coordination_urls: Vec::new(),
             failover_relay_urls: Vec::new(),
         },
-        network_id: env.config.network.network_id.clone(),
+        network_id: network_id.clone(),
         node_name: name.to_owned(),
         data_dir: Some(data_dir.display().to_string()),
         capabilities: vec![
@@ -186,11 +313,33 @@ fn agent_config(env: &TestEnv, name: &str, data_dir: &Path) -> AgentConfig {
 }
 
 async fn start_agent(env: &TestEnv, name: &str, data_dir: &Path) -> RunningNode {
-    let token = token_for(&env.server.store, &env.config.network.network_id, name);
+    start_agent_on(
+        &env.server.store,
+        &env.config.network.network_id,
+        &env.coord_url,
+        Some(&env.relay_url),
+        &env.ca_pem,
+        name,
+        data_dir,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_agent_on(
+    store: &ServerStore,
+    network_id: &NetworkId,
+    coord_url: &str,
+    relay_url: Option<&str>,
+    ca_pem: &str,
+    name: &str,
+    data_dir: &Path,
+) -> RunningNode {
+    let token = token_for(store, network_id, name);
     let node = start_node(NodeRuntimeConfig {
-        agent: agent_config(env, name, data_dir),
+        agent: agent_config_for(network_id, coord_url, relay_url, name, data_dir),
         data_dir: data_dir.to_path_buf(),
-        ca_cert_pem: Some(env.ca_pem.clone()),
+        ca_cert_pem: Some(ca_pem.to_owned()),
         enrollment_token: Some(token),
         enable_tun: false,
         runtime: skein_network::protocol::ClientRuntimeConfig::fast_for_tests(),
@@ -220,14 +369,56 @@ fn local_node_id(node: &RunningNode) -> NodeId {
     node.status().local_node.unwrap().node_id
 }
 
+fn local_vip(node: &RunningNode) -> Ipv4Addr {
+    node.status()
+        .local_node
+        .unwrap()
+        .virtual_ip
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+async fn heartbeat_state_seq(
+    client: &SignalingClient,
+    network_id: &NetworkId,
+    node_id: &NodeId,
+) -> u64 {
+    let request = HeartbeatRequest {
+        network_id: network_id.clone(),
+        node_id: node_id.clone(),
+        trust_anchor_sha256: None,
+        client_cert_sha256: None,
+    };
+    let value = client
+        .call(
+            requests::HEARTBEAT,
+            serde_json::to_value(&request).unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    serde_json::from_value::<HeartbeatResponse>(value)
+        .unwrap()
+        .state_seq
+}
+
 async fn raw_signaling_client(env: &TestEnv, data_dir: &Path) -> SignalingClient {
+    raw_signaling_client_at(&env.coord_url, &env.ca_pem, data_dir).await
+}
+
+async fn raw_signaling_client_at(
+    coord_url: &str,
+    ca_pem: &str,
+    data_dir: &Path,
+) -> SignalingClient {
     let cert = std::fs::read_to_string(data_dir.join("node.crt")).unwrap();
     let key = std::fs::read_to_string(data_dir.join("node.key")).unwrap();
     let endpoint = Arc::new(quinn::Endpoint::client(SocketAddr::from(([0, 0, 0, 0], 0))).unwrap());
     SignalingClient::connect(
         endpoint,
-        &env.coord_url,
-        &env.ca_pem,
+        coord_url,
+        ca_pem,
         Some((cert, key)),
         Duration::from_secs(5),
     )
@@ -252,6 +443,8 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
     let b_id = local_node_id(&node_b);
     let c_id = local_node_id(&node_c);
     let d_id = local_node_id(&node_d);
+    let b_vip = local_vip(&node_b);
+    let d_vip = local_vip(&node_d);
 
     // Nodes without any group stay online but must not auto-mesh.
     assert!(
@@ -354,6 +547,10 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
             .iter()
             .any(|peer| peer.node_id == c_id || peer.node_id == d_id)
     );
+    assert!(
+        node_a.inject_packet(b_vip, vec![0_u8; 20]).is_ok(),
+        "an established peer route must exist before the peer is removed"
+    );
 
     // A grouped peer may request a relay ticket; an ungrouped node may not
     // allocate a relay session with a grouped node.
@@ -432,6 +629,43 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
             .any(|peer| peer.node_id == d_id)
     );
 
+    // Removing B from the mesh must stop its peer task and delete the old
+    // internal VIP route instead of leaving a stale route behind.
+    let narrowed = AdminClient::update_group(
+        &env.admin_url,
+        &cert,
+        &key,
+        &ca,
+        &env.config.network.network_id,
+        &updated.id,
+        None,
+        Some(&[a_id.clone(), c_id.clone()]),
+        Some(false),
+        Some(updated.revision),
+    )
+    .await
+    .unwrap();
+    assert_eq!(narrowed.node_ids.len(), 2);
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            let a = node_a.status();
+            let b = node_b.status();
+            let c = node_c.status();
+            !a.peers.iter().any(|peer| peer.node_id == b_id)
+                && b.peers.is_empty()
+                && a.peers.iter().any(|peer| peer.node_id == c_id)
+                && c.peers.iter().any(|peer| peer.node_id == a_id)
+        })
+        .await,
+        "removing a member must converge peer views on every remaining node"
+    );
+    let removed_route = node_a.inject_packet(b_vip, vec![0_u8; 20]).unwrap_err();
+    assert_eq!(
+        removed_route.code,
+        ErrorCode::NotFound,
+        "route for removed peer {b_vip} must be deleted"
+    );
+
     // Explicit admin full-mesh group restores legacy visibility for every
     // node, including nodes that were not explicitly listed.
     let full = AdminClient::create_group(
@@ -485,6 +719,12 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
         node_a.status().peers,
         node_d.status().peers
     );
+    let removed_full_route = node_a.inject_packet(d_vip, vec![0_u8; 20]).unwrap_err();
+    assert_eq!(
+        removed_full_route.code,
+        ErrorCode::NotFound,
+        "route for peer removed via full-mesh deletion must be deleted"
+    );
 
     AdminClient::delete_group(
         &env.admin_url,
@@ -492,7 +732,7 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
         &key,
         &ca,
         &env.config.network.network_id,
-        &updated.id,
+        &narrowed.id,
         None,
     )
     .await
@@ -512,4 +752,169 @@ async fn mesh_groups_isolate_peers_and_require_admin_mtls() {
     node_c.shutdown().await;
     node_d.shutdown().await;
     env.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mesh_group_versions_converge_across_instances() {
+    let env = start_multi_instance_env().await;
+    let temp = TempDir::new().unwrap();
+    let dir1 = temp.path().join("one");
+    let dir2 = temp.path().join("two");
+    let dir3 = temp.path().join("three");
+
+    // Every node connects to instance B only. Admin group mutations happen on
+    // instance A, so there is no local event broadcast to B; convergence must
+    // come from the shared group version observed by B's heartbeat response.
+    let node1 = start_agent_on(
+        &env.server_b.store,
+        &env.network_id,
+        &env.coord_b_url,
+        Some(&env.relay_a_url),
+        &env.ca_pem,
+        "one",
+        &dir1,
+    )
+    .await;
+    let node2 = start_agent_on(
+        &env.server_b.store,
+        &env.network_id,
+        &env.coord_b_url,
+        Some(&env.relay_a_url),
+        &env.ca_pem,
+        "two",
+        &dir2,
+    )
+    .await;
+    let node3 = start_agent_on(
+        &env.server_b.store,
+        &env.network_id,
+        &env.coord_b_url,
+        Some(&env.relay_a_url),
+        &env.ca_pem,
+        "three",
+        &dir3,
+    )
+    .await;
+    let id1 = local_node_id(&node1);
+    let id2 = local_node_id(&node2);
+    let id3 = local_node_id(&node3);
+    let vip2 = local_vip(&node2);
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            node1.status().peers.is_empty()
+                && node2.status().peers.is_empty()
+                && node3.status().peers.is_empty()
+        })
+        .await
+    );
+
+    let client = raw_signaling_client_at(&env.coord_b_url, &env.ca_pem, &dir1).await;
+    let seq0 = heartbeat_state_seq(&client, &env.network_id, &id1).await;
+
+    // Create the group through instance A's admin endpoint.
+    let group = AdminClient::create_group(
+        &env.admin_a_url,
+        &env.admin_cert,
+        &env.admin_key,
+        &env.admin_ca,
+        &env.network_id,
+        "shared-mesh",
+        &[id1.clone(), id2.clone()],
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        env.server_b
+            .store
+            .network_group_version(&env.network_id)
+            .unwrap(),
+        1
+    );
+    let seq1 = heartbeat_state_seq(&client, &env.network_id, &id1).await;
+    assert!(
+        seq1 > seq0,
+        "heartbeat on instance B must observe instance A's shared group version: {seq0} -> {seq1}"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            node1
+                .status()
+                .peers
+                .iter()
+                .any(|peer| peer.node_id == id2 && peer.online)
+                && node2
+                    .status()
+                    .peers
+                    .iter()
+                    .any(|peer| peer.node_id == id1 && peer.online)
+        })
+        .await,
+        "nodes on instance B must converge after instance A creates a group"
+    );
+    assert!(node3.status().peers.is_empty());
+    assert!(
+        node1.inject_packet(vip2, vec![0_u8; 20]).is_ok(),
+        "peer route must exist after group convergence"
+    );
+
+    // Update on instance A: remove node2 and add node3.
+    let updated = AdminClient::update_group(
+        &env.admin_a_url,
+        &env.admin_cert,
+        &env.admin_key,
+        &env.admin_ca,
+        &env.network_id,
+        &group.id,
+        None,
+        Some(&[id1.clone(), id3.clone()]),
+        Some(false),
+        Some(group.revision),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.node_ids.len(), 2);
+    assert_eq!(
+        env.server_b
+            .store
+            .network_group_version(&env.network_id)
+            .unwrap(),
+        2
+    );
+    let seq2 = heartbeat_state_seq(&client, &env.network_id, &id1).await;
+    assert!(
+        seq2 > seq1,
+        "heartbeat on instance B must observe the second shared group version: {seq1} -> {seq2}"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            let n1 = node1.status();
+            let n2 = node2.status();
+            let n3 = node3.status();
+            !n1.peers.iter().any(|peer| peer.node_id == id2)
+                && n1
+                    .peers
+                    .iter()
+                    .any(|peer| peer.node_id == id3 && peer.online)
+                && n2.peers.is_empty()
+                && n3
+                    .peers
+                    .iter()
+                    .any(|peer| peer.node_id == id1 && peer.online)
+        })
+        .await,
+        "nodes on instance B must converge after instance A removes/updates members"
+    );
+    let removed_route = node1.inject_packet(vip2, vec![0_u8; 20]).unwrap_err();
+    assert_eq!(
+        removed_route.code,
+        ErrorCode::NotFound,
+        "route for peer removed by another instance must be deleted"
+    );
+
+    node1.shutdown().await;
+    node2.shutdown().await;
+    node3.shutdown().await;
+    env.server_b.shutdown().await;
+    env.server_a.shutdown().await;
 }

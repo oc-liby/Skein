@@ -840,6 +840,7 @@ struct PeerRegistry {
 
 struct PeerControl {
     generation: u64,
+    virtual_ip: Option<Ipv4Addr>,
     candidates_tx: watch::Sender<Vec<CandidateAddr>>,
     mode_tx: watch::Sender<DirectMode>,
     relay_tx: mpsc::Sender<RelayAllocation>,
@@ -861,13 +862,24 @@ impl PeerRegistry {
             .peers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(control) = guard.get(&peer.node_id) {
+        let next_vip = peer
+            .virtual_ip
+            .as_deref()
+            .and_then(|vip| vip.parse::<Ipv4Addr>().ok());
+        if let Some(control) = guard.get_mut(&peer.node_id) {
             if *control.candidates_tx.borrow() != peer.candidates {
                 let _ = control.candidates_tx.send(peer.candidates.clone());
             }
-            if let Some(vip) = &peer.virtual_ip
-                && let Ok(ip) = vip.parse::<Ipv4Addr>()
-            {
+            if control.virtual_ip != next_vip {
+                if let Some(old_vip) = control.virtual_ip {
+                    ctx.shared.remove_route(old_vip, control.generation);
+                }
+                if let Some(ip) = next_vip {
+                    ctx.shared
+                        .set_route(ip, control.generation, control.outbound_tx.clone());
+                }
+                control.virtual_ip = next_vip;
+            } else if let Some(ip) = next_vip {
                 ctx.shared
                     .set_route(ip, control.generation, control.outbound_tx.clone());
             }
@@ -900,15 +912,14 @@ impl PeerRegistry {
             stop_rx,
         };
         let join = tokio::spawn(run_peer_task(task_config));
-        if let Some(vip) = &peer.virtual_ip
-            && let Ok(ip) = vip.parse::<Ipv4Addr>()
-        {
+        if let Some(ip) = next_vip {
             ctx.shared.set_route(ip, generation, outbound_tx.clone());
         }
         guard.insert(
             peer_id,
             PeerControl {
                 generation,
+                virtual_ip: next_vip,
                 candidates_tx,
                 mode_tx,
                 relay_tx,
@@ -927,13 +938,7 @@ impl PeerRegistry {
             .and_then(|mut guard| guard.remove(node_id));
         if let Some(control) = control {
             let _ = control.stop_tx.send(true);
-            if let Some(vip) = shared
-                .peers
-                .read()
-                .ok()
-                .and_then(|peers| peers.get(node_id).and_then(|peer| peer.virtual_ip.clone()))
-                .and_then(|vip| vip.parse::<Ipv4Addr>().ok())
-            {
+            if let Some(vip) = control.virtual_ip {
                 shared.remove_route(vip, control.generation);
             }
             tokio::spawn(async move {
@@ -1549,7 +1554,6 @@ async fn run_node_main(
         ctx.shared
             .set_network(welcome.network.clone(), welcome.server_role);
         ctx.shared.set_local_node(local_node);
-        ctx.shared.apply_peer_nodes(&welcome.peers);
         {
             let mut enrolled = ctx.shared.enrolled.write().await;
             enrolled.network = welcome.network.clone();
@@ -1568,6 +1572,7 @@ async fn run_node_main(
             .map(|peer| peer.node_id.clone())
             .collect();
         registry.retain_peers(&allowed, &ctx.shared);
+        ctx.shared.apply_peer_nodes(&welcome.peers);
         for peer in &welcome.peers {
             if peer.online {
                 registry.ensure_peer(&ctx, peer);
@@ -1864,7 +1869,6 @@ fn apply_peer_sync(ctx: &NodeRuntimeContext, registry: &PeerRegistry, sync: &Pee
     ctx.shared
         .set_network(sync.network.clone(), sync.server_role);
     ctx.shared.set_local_node(sync.self_node.clone());
-    ctx.shared.apply_peer_nodes(&sync.peers);
     let allowed: HashSet<NodeId> = sync
         .peers
         .iter()
@@ -1872,6 +1876,7 @@ fn apply_peer_sync(ctx: &NodeRuntimeContext, registry: &PeerRegistry, sync: &Pee
         .map(|peer| peer.node_id.clone())
         .collect();
     registry.retain_peers(&allowed, &ctx.shared);
+    ctx.shared.apply_peer_nodes(&sync.peers);
     for peer in &sync.peers {
         if peer.online {
             registry.ensure_peer(ctx, peer);
