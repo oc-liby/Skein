@@ -2173,7 +2173,12 @@ mod tests {
         assert_eq!(reused, absolute.join("skein-agent-2"));
     }
 
-    fn export_params(binary: &Path, platform: Option<&str>, ca_pem: &str) -> NodeAgentExportParams {
+    fn export_params(
+        binary: &Path,
+        platform: Option<&str>,
+        ca_pem: &str,
+        output_dir: &Path,
+    ) -> NodeAgentExportParams {
         NodeAgentExportParams {
             network_id: NetworkId::parse("net_00000000000000000000000000000001").unwrap(),
             node_name: "office-node".to_owned(),
@@ -2186,7 +2191,7 @@ mod tests {
             ca_cert_pem: Some(ca_pem.to_owned()),
             agent_binary_path: Some(binary.display().to_string()),
             platform: platform.map(str::to_owned),
-            output_dir: None,
+            output_dir: Some(output_dir.display().to_string()),
             direct_mode: DirectMode::Auto,
             enable_tun: true,
             service_proxies: Vec::new(),
@@ -2200,6 +2205,8 @@ mod tests {
         let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
         let ca = skein_network::crypto::CertificateAuthority::generate("export-test-ca").unwrap();
         let ca_pem = ca.cert_pem().to_owned();
+        let output_dir = directory.path().join("exports");
+        std::fs::create_dir_all(&output_dir).unwrap();
 
         let linux_binary = directory.path().join("skein-agent-linux");
         let mut elf = vec![0_u8; 64];
@@ -2210,7 +2217,7 @@ mod tests {
         elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
         std::fs::write(&linux_binary, elf).unwrap();
         let plan = manager
-            .plan_agent_export(&export_params(&linux_binary, None, &ca_pem))
+            .plan_agent_export(&export_params(&linux_binary, None, &ca_pem, &output_dir))
             .unwrap();
         assert_eq!(plan.platform, "linux");
         assert_eq!(plan.default_data_dir, "~/.local/share/skein-agent");
@@ -2222,7 +2229,12 @@ mod tests {
         assert_eq!(plan.file_name, "skein-agent");
 
         let mismatch = manager
-            .plan_agent_export(&export_params(&linux_binary, Some("windows"), &ca_pem))
+            .plan_agent_export(&export_params(
+                &linux_binary,
+                Some("windows"),
+                &ca_pem,
+                &output_dir,
+            ))
             .unwrap_err();
         assert!(
             mismatch.message.contains("target platform is windows"),
@@ -2235,7 +2247,12 @@ mod tests {
         pe.extend_from_slice(b"SKEIN-WINTUN-EMBEDDED-V1\nMZfake-payload");
         std::fs::write(&windows_binary, pe).unwrap();
         let plan = manager
-            .plan_agent_export(&export_params(&windows_binary, Some("windows"), &ca_pem))
+            .plan_agent_export(&export_params(
+                &windows_binary,
+                Some("windows"),
+                &ca_pem,
+                &output_dir,
+            ))
             .unwrap();
         assert_eq!(plan.platform, "windows");
         assert_eq!(plan.default_data_dir, r"C:\ProgramData\Skein\Agent");
@@ -2249,7 +2266,12 @@ mod tests {
         let macho_binary = directory.path().join("skein-agent-macos");
         std::fs::write(&macho_binary, [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]).unwrap();
         let plan = manager
-            .plan_agent_export(&export_params(&macho_binary, Some("macos"), &ca_pem))
+            .plan_agent_export(&export_params(
+                &macho_binary,
+                Some("macos"),
+                &ca_pem,
+                &output_dir,
+            ))
             .unwrap();
         assert_eq!(plan.platform, "macos");
         assert_eq!(
