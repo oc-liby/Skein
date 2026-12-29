@@ -756,6 +756,7 @@ impl ServerStore {
             )
             .map_err(|error| map_group_write_error(error, "create"))?;
         insert_group_members(&transaction, &id, &node_ids, now)?;
+        bump_network_group_version(&transaction, network_id)?;
         let group = load_network_group(&transaction, network_id, &id)?;
         transaction
             .commit()
@@ -877,6 +878,7 @@ impl ServerStore {
             )
             .map_err(|error| db_error("clear group members", error))?;
         insert_group_members(&transaction, group_id, &next_node_ids, now)?;
+        bump_network_group_version(&transaction, network_id)?;
         let updated = load_network_group(&transaction, network_id, group_id)?;
         transaction
             .commit()
@@ -916,6 +918,9 @@ impl ServerStore {
             )
             .map_err(|error| db_error("delete group", error))?
             > 0;
+        if deleted {
+            bump_network_group_version(&transaction, network_id)?;
+        }
         transaction
             .commit()
             .map_err(|error| db_error("commit group delete", error))?;
@@ -926,6 +931,15 @@ impl ServerStore {
     pub fn has_all_nodes_group(&self, network_id: &NetworkId) -> SkeinResult<bool> {
         let connection = self.lock()?;
         has_all_nodes_group(&connection, network_id)
+    }
+
+    /// Shared monotonic version of network-scoped group membership. Every
+    /// group mutation increments it inside the same `BEGIN IMMEDIATE`
+    /// transaction, so all coordination instances sharing this store observe
+    /// the same version and can trigger `peer.sync` on heartbeat.
+    pub fn network_group_version(&self, network_id: &NetworkId) -> SkeinResult<u64> {
+        let connection = self.lock()?;
+        network_group_version(&connection, network_id)
     }
 
     /// Computes the peers visible to `node_id` from group membership. A node
@@ -1493,6 +1507,42 @@ fn has_all_nodes_group(connection: &Connection, network_id: &NetworkId) -> Skein
     Ok(exists)
 }
 
+fn network_group_version_key(network_id: &NetworkId) -> String {
+    format!("network_group_version:{}", network_id.as_str())
+}
+
+fn network_group_version(connection: &Connection, network_id: &NetworkId) -> SkeinResult<u64> {
+    let key = network_group_version_key(network_id);
+    let value = connection
+        .query_row(
+            "SELECT value FROM server_meta WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| db_error("read network group version", error))?;
+    value
+        .map(|raw| {
+            raw.parse::<u64>().map_err(|error| {
+                SkeinError::internal(format!("corrupt network group version `{raw}`: {error}"))
+            })
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(0))
+}
+
+fn bump_network_group_version(connection: &Connection, network_id: &NetworkId) -> SkeinResult<u64> {
+    let key = network_group_version_key(network_id);
+    connection
+        .execute(
+            "INSERT INTO server_meta (key, value) VALUES (?1, '1')
+             ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
+            params![key],
+        )
+        .map_err(|error| db_error("increment network group version", error))?;
+    network_group_version(connection, network_id)
+}
+
 fn map_group_write_error(error: rusqlite::Error, action: &str) -> SkeinError {
     if error
         .to_string()
@@ -1834,5 +1884,62 @@ mod tests {
         assert!(!store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
         assert!(store.delete_network_group(&network, &bc.id, None).unwrap());
         assert_eq!(store.list_network_groups(&network).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn network_group_version_is_shared_and_incremented_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.db");
+        let store_a = ServerStore::open(&path).unwrap();
+        let store_b = ServerStore::open(&path).unwrap();
+        let pool = VirtualIpPool::parse("10.88.0.0/29").unwrap();
+        let network = NetworkId::new();
+        let node_a = register_test_node(&store_a, &pool, &network, "alpha");
+        let node_b = register_test_node(&store_a, &pool, &network, "beta");
+        assert_eq!(store_a.network_group_version(&network).unwrap(), 0);
+        assert_eq!(store_b.network_group_version(&network).unwrap(), 0);
+
+        let group = store_a
+            .create_network_group(
+                &network,
+                "mesh-version",
+                &[node_a.clone(), node_b.clone()],
+                false,
+            )
+            .unwrap();
+        assert_eq!(store_a.network_group_version(&network).unwrap(), 1);
+        assert_eq!(store_b.network_group_version(&network).unwrap(), 1);
+
+        let duplicate = store_a
+            .create_network_group(
+                &network,
+                "mesh-version",
+                std::slice::from_ref(&node_a),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(duplicate.code, ErrorCode::Conflict);
+        assert_eq!(store_b.network_group_version(&network).unwrap(), 1);
+
+        store_a
+            .update_network_group(
+                &network,
+                &group.id,
+                None,
+                Some(std::slice::from_ref(&node_a)),
+                Some(false),
+                Some(group.revision),
+            )
+            .unwrap();
+        assert_eq!(store_a.network_group_version(&network).unwrap(), 2);
+        assert_eq!(store_b.network_group_version(&network).unwrap(), 2);
+
+        assert!(
+            store_a
+                .delete_network_group(&network, &group.id, Some(group.revision + 1))
+                .unwrap()
+        );
+        assert_eq!(store_a.network_group_version(&network).unwrap(), 3);
+        assert_eq!(store_b.network_group_version(&network).unwrap(), 3);
     }
 }

@@ -813,9 +813,6 @@ impl CoordinationRuntime {
     /// an admin group mutation. Disallowed pending relays are revoked so the
     /// server cannot pair nodes that no longer share a mesh group.
     pub fn notify_mesh_groups_changed(&self) {
-        if let Ok(mut state) = self.inner.state.lock() {
-            state.seq = state.seq.saturating_add(1);
-        }
         self.inner.prune_disallowed_pending_relays();
         self.inner.broadcast_peer_update();
     }
@@ -1066,19 +1063,25 @@ impl CoordinationInner {
         let visibility = self
             .store
             .mesh_visibility(&self.network.network_id, for_node)?;
+        let group_version = self.store.network_group_version(&self.network.network_id)?;
         let now = Utc::now();
         let ttl = self.presence_ttl();
         let presence = self
             .weak
             .list_node_presence(&self.network.network_id, now, ttl)
             .unwrap_or_default();
-        let (state_seq, live_snapshot, local_pending) = {
+        let (local_seq, live_snapshot, local_pending) = {
             let state = self
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (state.seq, state.live.clone(), state.pending_relays.clone())
         };
+        // Local liveness events and shared group membership changes both
+        // advance the snapshot version. Group mutations increment the store
+        // counter atomically, so heartbeat/peer.sync on any coordination
+        // instance observe the change even when no local event was broadcast.
+        let state_seq = local_seq.saturating_add(group_version);
         let self_state = live_snapshot
             .get(for_node)
             .map(|live| live.node.clone())
