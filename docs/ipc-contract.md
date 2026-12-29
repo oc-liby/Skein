@@ -354,6 +354,8 @@ selected_protocol_version_be16
 | `forward.status` | `ForwardStatusParams { id? }` | `ForwardStatusSnapshot { id?, items, seq, updated_at }` | 不支持 | 忽略 | 全量或单条转发状态/统计/路径快照，`seq` 对齐事件日志 |
 | `forward.traffic.history` | `ForwardTrafficHistoryParams { forward_id?, since?, until?, limit? }` | `ForwardTrafficHistory { forward_id?, items: ForwardTrafficSample[], retention, truncated }` | 不支持 | 忽略 | 查询持久化的周期流量样本（默认最近 200 条、最大 5000，按时间升序返回）；`since`/`until` 为 RFC3339 闭区间；`limit` 越界或 `since > until` 返回 `validation_failed`；历史在转发删除后仍按保留策略保留 |
 
+**GUI 接入（Tauri `bridge_rpc`）**：桌面壳通过通用 Tauri 命令 `bridge_rpc` 转发上述 daemon RPC，并在 `daemonApi` 中暴露 `network.server.nodes`、`network.group.list/create/update/delete`、`network.connect`、`network.disconnect` 等封装。服务器步骤只调用 `network.test` 与 `network.server.nodes`（读取节点目录）并支持套用/删除已有服务器组，**不会自动调用 `network.connect`、不 enroll、不创建 TUN、不分配本机 IP**；只有用户在连接步骤点击“确认组建小网”后才发送带 `selected_node_ids`/`network_group` 及 Admin 文件的 `network.connect`，后端按小网组处理并启动数据面。Admin 私钥/口令只保留在组件内存和单次 RPC 中，不写 localStorage、事件、审计、日志或数据库。`network.server.nodes` 与 `network.group.list` 是只读重试安全方法，`network.connect` 与 `network.group.create/update/delete` 不是。
+
 ### 6.1 错误码
 
 | 错误码 | 含义 | 可重试（默认） | CLI 退出码 |

@@ -466,7 +466,7 @@ CREATE INDEX idx_forward_traffic_samples_time
 | `node_presence` | M5：节点在线弱状态与 TTL；迁移到新实例时覆盖，实例停止只清理自己的记录 |
 | `pending_relays` | M5：跨实例共享的待配对中继会话、票据与备用中继 URL（带过期时间） |
 | `relay_load` | M5：中继实例心跳（relay_id/region/url/max_sessions/active_sessions/weight/priority/status） |
-| `server_meta` | M5：共享运行期元数据（`rollout:<instance_id>` 灰度覆盖） |
+| `server_meta` | M5：共享运行期元数据（`rollout:<instance_id>` 灰度覆盖；`network_group_version:<network_id>` 由组 CRUD 事务原子递增，供多实例心跳/peer.sync 收敛） |
 
 `server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` 由 `WeakState` 承载：前四类为可重建弱状态，月度用量在 `sqlite` 后端的 `node_usage_periods` 表或外部 `redis`/`etcd` 的原子计数中维护，`relay` 的注册检查、`SessionMeter::flush` 与 `sync_shared_usage` 均只调用 `WeakState`；`on_unavailable=memory` 时月度用量回退到本地 `server.db` 的 `node_usage_periods`，降级窗口内跨实例配额一致性暂停且恢复后不自动合并。`nodes`/`vip_allocations`/`enrollment_tokens`/`server_audit` 仍是需要跨实例共享 `server.db`（或统一数据目录）的持久状态。多实例共享同一 SQLite 文件时要求支持 POSIX 锁的共享卷；跨主机弱状态与配额使用已实现的 Redis/etcd 适配器，真实外部实例与跨区域部署尚未实机验证。
 

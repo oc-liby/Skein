@@ -27,7 +27,7 @@
 - `pending_relays` 与 `relay_idempotency` 带 TTL 清理；`relay_allocate` 使用串行分配锁并合并跨实例共享 `pending_relays`，避免两端同时申请时生成两个无法配对的会话；
 - M5 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
 - 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 在组可见性校验通过后可看到其他实例的同组在线节点与待配对中继；实例停止只清理自己持有的 presence；
-- 小网分组：`network_groups` 属于 `network_id`，显式成员在 `network_group_members`，另有 `all_nodes=true` 的管理员显式全量组；未入组节点只上线等待，不自动 mesh；`hello`/`peer.sync`/`peer.update` 只返回与当前节点共享至少一个组的 peers；`relay.allocate` 拒绝跨组节点对；组变更递增 `state_seq`、清理跨组待配对中继并向全部在线节点重新推送按组过滤的 `peer.update`；
+- 小网分组：`network_groups` 属于 `network_id`，显式成员在 `network_group_members`，另有 `all_nodes=true` 的管理员显式全量组；未入组节点只上线等待，不自动 mesh；`hello`/`peer.sync`/`peer.update` 只返回与当前节点共享至少一个组的 peers；`relay.allocate` 拒绝跨组节点对。组变更在同一 SQLite 事务内向 `server_meta` 的 `network_group_version:<network_id>` 原子递增共享版本；`hello`/`peer.sync`/心跳返回的 `state_seq` 合并该共享版本，因此任一副本收到心跳都能让节点发现组变更并调用 `peer.sync`，同时清理跨组待配对中继并向本实例在线节点推送按组过滤的 `peer.update`。Agent 收到缩小的 peer 集合后先停止并删除移出 peer 的内部 VIP 路由，再清理节点/路径映射；
 - 灰度准入（`rollout.canary` + `canary_traffic_percent`）按 `SHA-256(instance_id || ":" || node_id) % 100 < percent` 判定；未命中的 `register`/`hello` 返回 `unavailable` + `reason=canary_rollout` + 健康协调端点/中继目录，且 `register` 在消费令牌前拒绝；
 - `skein-server init` 生成独立 Node CA 与 Admin CA、服务器/管理证书与 Ed25519 中继票据密钥。
 

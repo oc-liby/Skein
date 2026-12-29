@@ -54,7 +54,7 @@
 - 节点身份 Ed25519，CSR + Proof-of-Possession；Node CA 与 Admin CA 分离；证书续期/吊销；
 - 一次性短期注册令牌：哈希存储、原子消费、恒定时间比较、统一错误；令牌不落 SQLite/审计；
 - 认证后所有节点 RPC 强制 mTLS（仅 `node.register` 与只读网络元数据 `server.info` 允许匿名）；管理面独立 Admin CA mTLS；
-- 小网分组默认隔离：`network_groups`/`network_group_members` 属于单个 `network_id`，未入组节点只上线等待，不返回其他节点；`hello`/`peer.sync`/`peer.update` 只返回同组 peer，`relay.allocate` 校验同组关系并拒绝跨组；`all_nodes=true` 全量组仅管理员显式创建，保留旧式全网互通；组变更清理跨组待配对中继并广播 `peer.update`，Agent 停止并清除移出 peer 的连接/状态；
+- 小网分组默认隔离：`network_groups`/`network_group_members` 属于单个 `network_id`，未入组节点只上线等待，不返回其他节点；`hello`/`peer.sync`/`peer.update` 只返回同组 peer，`relay.allocate` 校验同组关系并拒绝跨组；`all_nodes=true` 全量组仅管理员显式创建，保留旧式全网互通；组变更在同一事务递增共享 `network_group_version`，各实例心跳/同步序号合并该版本，保证多副本下组变更收敛；变更清理跨组待配对中继并广播 `peer.update`，Agent 先删除移出 peer 的内部 VIP 路由再清理连接/状态，避免残留路由把流量送往旧 peer；
 - 小网组管理/节点目录仅 Admin mTLS：`admin.group.create/list/update/delete` 与带 `network_id` 校验的 `admin.node.list` 仅接受 Admin CA 客户端证书且 CN 必须为 `skein-admin`/`vela-admin`，普通节点证书在 TLS 握手阶段即被拒；daemon `network.server.nodes`/`network.group.*` 不落库、不进入批次/幂等缓存，审计不记录 Admin 文件路径或内容；
 - 公网暴露面最小化：单机配置/quickstart 强制 admin/health/metrics 仅绑定 127.0.0.1（非回环需显式 `observability.allow_non_loopback_management=true` 仅用于私有容器网络），默认只对外监听 7443/7444 UDP+TCP；`deploy/linux/skein-server.service` 与 `deploy/systemd/skein-server*.service` 使用专用非 root `skein`、`UMask=0077`、`StateDirectoryMode=0700`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/skein-server`、`PrivateTmp=true`、`CapabilityBoundingSet=`/`AmbientCapabilities=` 空能力集与 `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`；
 - 中继只透明转发字节；节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）绑定 `node_id`；测试抓包断言密文；
@@ -67,6 +67,7 @@
 ### 2.5 桌面、更新与供应链
 
 - GUI 与 CLI 只经本地 IPC 操作 daemon；不直接访问数据库；
+- GUI 虚拟局域网服务器步骤只做连通性测试与节点目录读取，默认不 enroll、不建 TUN、不分配本机 IP；只有用户确认组建小网后才调用带 `selected_node_ids`/`network_group` 的 `network.connect`。Admin 证书/私钥/CA 文件路径仅保存在组件内存与单次 RPC 中，不写 localStorage、事件、审计、日志或数据库；
 - 托盘退出/关闭到托盘、单实例锁、窗口状态校验；一键启动 daemon 不提升权限、不执行任意 shell；
 - 自启文件只写入当前用户的 XDG/LaunchAgents/HKCU Run，参数固定 `--minimized`；路径按平台规则转义；Windows HKCU Run 写入/移除已在原生环境实测；
 - 本机 PTY shell 仅在已认证本地 IPC 下通过 `session.open kind=local` 创建，以 daemon 当前 OS 账户权限运行，不经过 SSH、不读取主机凭据（`credential_ref` 为空）；GUI 对话框与文档明确提示：管理员/`LocalSystem` daemon 会让本机 shell 继承高权限；
@@ -102,6 +103,7 @@
 | 原实现 daemon 重启后会话丢失 | M6 新增 SQLite v7 `sessions` 检查点与启动恢复；修复“启动后新会话被错误二次恢复”竞态，并加真实崩溃测试 |
 | GUI 离线时只能手动重连 | M6 增加 daemon/服务检测、一键启动、自动重连、托盘状态；自启仅写当前用户配置 |
 | 原实现无服务安装器/正式 bundle | M6 增加 systemd/launchd/WinSW 模板、`install-daemon.sh`/`.ps1`、Tauri bundle 配置与 Linux 包；Windows NSIS/便携 zip 实际构建并验证安装/覆盖升级/卸载；2026-12-27 管理员验收通过 MSI `perMachine` 实际安装/卸载、WinSW 服务生命周期与 Wintun 单机实网卡（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；macOS 打包脚本/CI 模板 |
+| 返修前多副本组版本仅在单实例内存、Agent 移出 peer 漏删路由、GUI 无多选小网入口 | 组版本改为 store 共享事务递增并合并心跳/同步序号；Agent `PeerControl` 记录 VIP，先删路由再清明细/映射；GUI 服务器步骤仅查目录、连接步骤确认后才多选组网并展示 direct/relayed 与断开小网；新增多实例/路由/前端回归测试 |
 | 原实现无本机 PTY shell | 已用 `portable-pty 0.9.0` 补齐 `SessionKind::Local`、daemon 本机 actor、CLI `--local`、GUI 本机终端与 Windows ConPTY `ESC[6n]` 应答；Windows 原生 3 项端到端测试覆盖输入/输出/resize/关闭/事件/审计/幂等与 exec/SFTP 拒绝 |
 | 原实现无远端 SFTP 目录浏览 | 新增 `sftp.list` 同步只读 RPC、CLI `sftp ls` 与 GUI FilesPage 目录浏览器；条目过滤 `.`/`..`、目录优先稳定排序、上限/截断、总超时与审计，dry-run 不连接远端；Windows 跨平台契约与前端导航测试通过，Linux OpenSSH 集成用例按既有 cfg 保留 |
 | 原实现目标服务需监听 VIP/0.0.0.0 | 新增目标 Agent 显式 `service_proxies` 白名单（仅 `127.0.0.1`、最多 32 项、重复协议+端口拒绝），在 VIP 端口做 TCP/UDP 转发；`service.target_binding=loopback_proxy` 由 schema v8 持久化、审计与 GUI/CLI 展示，schema v9 持久化内嵌节点白名单并由 `NetworkStatus.service_proxies` 提供运行态快照；目标未声明 `service-proxy` 时 forward 保持 `degraded`；不新增网卡/路由/打洞/中继 |
