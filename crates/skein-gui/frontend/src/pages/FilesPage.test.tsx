@@ -135,6 +135,15 @@ describe("FilesPage embedded", () => {
     expect(await screen.findByText("远端目录")).toBeInTheDocument();
     expect(await screen.findByText("logs")).toBeInTheDocument();
     expect(screen.getByText("readme.txt")).toBeInTheDocument();
+    expect(screen.getByText("共 2 项")).toBeInTheDocument();
+    expect(screen.getByText("128 B")).toBeInTheDocument();
+    const settingsToggle = screen.getByRole("button", {
+      name: "传输设置",
+    });
+    expect(settingsToggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      container.querySelector("#directory-transfer-settings"),
+    ).not.toBeInTheDocument();
     await waitFor(() =>
       expect(mocks.sftpList).toHaveBeenCalledWith(
         expect.objectContaining({ host_id: hostTwo.id, path: "." }),
@@ -152,7 +161,7 @@ describe("FilesPage embedded", () => {
     );
   });
 
-  it("defaults to the first host and follows a target switch", async () => {
+  it("defaults to the first host and follows a target switch in transfer settings", async () => {
     const user = userEvent.setup();
     renderEmbedded();
 
@@ -163,13 +172,87 @@ describe("FilesPage embedded", () => {
     );
     mocks.sftpList.mockClear();
 
-    const select = screen.getAllByRole("combobox")[0];
+    await user.click(screen.getByRole("button", { name: "传输设置" }));
+    expect(
+      screen.getByRole("button", { name: "传输设置" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    const select = screen.getByRole("combobox", { name: "主机" });
     await user.selectOptions(select, hostTwo.id);
     await waitFor(() =>
       expect(mocks.sftpList).toHaveBeenCalledWith(
         expect.objectContaining({ host_id: hostTwo.id }),
       ),
     );
+  });
+
+  it("reuses a connected session from the folded transfer settings", async () => {
+    const user = userEvent.setup();
+    const connectedSession = {
+      id: "sess_1",
+      title: "Prod",
+      hostname: "prod.example.com",
+      port: 22,
+      status: "connected",
+    };
+    mocks.state = baseStore({ sessions: [connectedSession] });
+    renderEmbedded();
+
+    await waitFor(() =>
+      expect(mocks.sftpList).toHaveBeenCalledWith(
+        expect.objectContaining({ host_id: hostOne.id }),
+      ),
+    );
+    mocks.sftpList.mockClear();
+
+    await user.click(screen.getByRole("button", { name: "传输设置" }));
+    await user.click(
+      screen.getByRole("button", { name: "复用已打开会话" }),
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "会话" }),
+      connectedSession.id,
+    );
+    await waitFor(() =>
+      expect(mocks.sftpList).toHaveBeenCalledWith(
+        expect.objectContaining({ session_id: connectedSession.id }),
+      ),
+    );
+  });
+
+  it("keeps truncation and empty states visible below the directory toolbar", async () => {
+    mocks.sftpList.mockResolvedValue({
+      result: {
+        path: "/srv/app",
+        entries: rootEntries,
+        total_entries: 1500,
+        returned_entries: rootEntries.length,
+        max_entries: 1000,
+        truncated: true,
+      },
+    });
+    const { unmount } = renderEmbedded(hostOne.id);
+
+    expect(
+      await screen.findByText(
+        "条目超过上限，仅显示前 1000 项（共 1500 项）。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("共 1500 项")).toBeInTheDocument();
+    expect(screen.getByText("logs")).toBeInTheDocument();
+    unmount();
+
+    mocks.sftpList.mockResolvedValue({
+      result: {
+        path: "/srv/app",
+        entries: [],
+        total_entries: 0,
+        returned_entries: 0,
+        max_entries: 1000,
+        truncated: false,
+      },
+    });
+    renderEmbedded(hostOne.id);
+    expect(await screen.findByText("目录为空")).toBeInTheDocument();
   });
 
   it("shows a no-target guide without requesting SFTP when no host exists", () => {

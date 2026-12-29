@@ -23,6 +23,24 @@ const mocks = vi.hoisted(() => ({
   networkServerNodes: vi.fn(),
 }));
 
+const SIDEBAR_WIDTH_KEY = "skein.hosts.sidebarWidth";
+const FILES_HEIGHT_KEY = "skein.hosts.filesPanelHeight";
+const initialInnerWidth = window.innerWidth;
+const initialInnerHeight = window.innerHeight;
+
+function setWindowSize(width: number, height: number) {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  Object.defineProperty(window, "innerHeight", {
+    configurable: true,
+    writable: true,
+    value: height,
+  });
+}
+
 vi.mock("../../state/store", () => ({
   useAppStore: () => mocks.state,
 }));
@@ -234,7 +252,10 @@ beforeEach(() => {
   mocks.state = baseStore();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setWindowSize(initialInnerWidth, initialInnerHeight);
+});
 
 describe("HostsPage", () => {
   it("renders the top toolbar, host sidebar, terminal tabs and a collapsed file browser", async () => {
@@ -639,5 +660,216 @@ describe("HostsPage", () => {
     expect(
       await screen.findByRole("button", { name: "收起文件浏览" }),
     ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("resizes, persists, resets and clamps the host sidebar width", async () => {
+    renderWithDefaultHost();
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+
+    const handle = screen.getByRole("separator", {
+      name: "调整主机列表宽度",
+    });
+    const workspaceBody = handle.closest(
+      ".ssh-workspace-body",
+    ) as HTMLElement;
+    expect(handle).toHaveAttribute("aria-orientation", "vertical");
+    expect(handle).toHaveAttribute("aria-valuemin", "200");
+    expect(handle).toHaveAttribute("aria-valuemax", "420");
+    expect(handle).toHaveAttribute("aria-valuenow", "296");
+
+    fireEvent.pointerDown(handle, {
+      pointerId: 1,
+      button: 0,
+      clientX: 500,
+      clientY: 200,
+    });
+    expect(document.body).toHaveClass("panel-resizing");
+    expect(
+      document.querySelector(".ssh-resize-overlay.col-resize"),
+    ).toBeInTheDocument();
+
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 560 });
+    expect(handle).toHaveAttribute("aria-valuenow", "356");
+    expect(
+      workspaceBody.style.getPropertyValue("--ssh-sidebar-width"),
+    ).toBe("356px");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("356");
+
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 2000 });
+    expect(handle).toHaveAttribute("aria-valuenow", "420");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("420");
+
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 0 });
+    expect(handle).toHaveAttribute("aria-valuenow", "200");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("200");
+
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 0 });
+    expect(document.body).not.toHaveClass("panel-resizing");
+    expect(document.querySelector(".ssh-resize-overlay")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(handle).toHaveAttribute("aria-valuenow", "216");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("216");
+
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(handle).toHaveAttribute("aria-valuenow", "200");
+
+    fireEvent(
+      handle,
+      new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+    );
+    expect(handle).toHaveAttribute("aria-valuenow", "296");
+    expect(window.localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
+    expect(
+      workspaceBody.style.getPropertyValue("--ssh-sidebar-width"),
+    ).toBe("296px");
+  });
+
+  it("restores the persisted sidebar width and clamps it when the window narrows", async () => {
+    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, "360");
+    renderWithDefaultHost();
+
+    const handle = screen.getByRole("separator", {
+      name: "调整主机列表宽度",
+    });
+    const workspaceBody = handle.closest(
+      ".ssh-workspace-body",
+    ) as HTMLElement;
+    expect(handle).toHaveAttribute("aria-valuenow", "360");
+
+    setWindowSize(650, 768);
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "284"));
+    expect(
+      workspaceBody.style.getPropertyValue("--ssh-sidebar-width"),
+    ).toBe("284px");
+  });
+
+  it("resizes, persists, resets and clamps the file browser height", async () => {
+    const user = userEvent.setup();
+    renderWithDefaultHost();
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "展开文件浏览" }));
+
+    const handle = await screen.findByRole("separator", {
+      name: "调整文件浏览高度",
+    });
+    const workspaceMain = handle.closest(".ssh-main") as HTMLElement;
+    expect(handle).toHaveAttribute("aria-orientation", "horizontal");
+    expect(handle).toHaveAttribute("aria-valuemin", "160");
+    expect(handle).toHaveAttribute("aria-valuemax", "538");
+    expect(handle).toHaveAttribute("aria-valuenow", "338");
+
+    fireEvent.pointerDown(handle, {
+      pointerId: 2,
+      button: 0,
+      clientX: 200,
+      clientY: 300,
+    });
+    expect(
+      document.querySelector(".ssh-resize-overlay.row-resize"),
+    ).toBeInTheDocument();
+
+    fireEvent.pointerMove(handle, { pointerId: 2, clientY: 200 });
+    expect(handle).toHaveAttribute("aria-valuenow", "438");
+    expect(
+      workspaceMain.style.getPropertyValue("--ssh-files-panel-height"),
+    ).toBe("438px");
+    expect(window.localStorage.getItem(FILES_HEIGHT_KEY)).toBe("438");
+
+    fireEvent.pointerMove(handle, { pointerId: 2, clientY: 2000 });
+    expect(handle).toHaveAttribute("aria-valuenow", "160");
+    expect(window.localStorage.getItem(FILES_HEIGHT_KEY)).toBe("160");
+
+    fireEvent.pointerMove(handle, { pointerId: 2, clientY: -2000 });
+    expect(handle).toHaveAttribute("aria-valuenow", "538");
+    expect(window.localStorage.getItem(FILES_HEIGHT_KEY)).toBe("538");
+
+    fireEvent.pointerUp(handle, { pointerId: 2, clientY: -2000 });
+    expect(document.body).not.toHaveClass("panel-resizing");
+
+    fireEvent.keyDown(handle, { key: "ArrowDown" });
+    expect(handle).toHaveAttribute("aria-valuenow", "522");
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(handle).toHaveAttribute("aria-valuenow", "538");
+
+    fireEvent(
+      handle,
+      new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
+    );
+    expect(handle).toHaveAttribute("aria-valuenow", "338");
+    expect(window.localStorage.getItem(FILES_HEIGHT_KEY)).toBeNull();
+  });
+
+  it("clamps the persisted file browser height when the window height shrinks", async () => {
+    const user = userEvent.setup();
+    setWindowSize(1024, 1000);
+    window.localStorage.setItem(FILES_HEIGHT_KEY, "500");
+    renderWithDefaultHost();
+
+    await user.click(screen.getByRole("button", { name: "展开文件浏览" }));
+    const handle = await screen.findByRole("separator", {
+      name: "调整文件浏览高度",
+    });
+    const workspaceMain = handle.closest(".ssh-main") as HTMLElement;
+    expect(handle).toHaveAttribute("aria-valuenow", "500");
+
+    setWindowSize(1024, 500);
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(handle).toHaveAttribute("aria-valuenow", "334"));
+    expect(
+      workspaceMain.style.getPropertyValue("--ssh-files-panel-height"),
+    ).toBe("334px");
+  });
+
+  it("shows the directory table first for the selected host with transfer settings folded", async () => {
+    const user = userEvent.setup();
+    mocks.sftpList.mockResolvedValue({
+      result: {
+        path: "/srv/app",
+        entries: [
+          {
+            name: "logs",
+            path: "/srv/app/logs",
+            type: "directory",
+            size: null,
+            permissions: 493,
+            permissions_text: "drwxr-xr-x",
+            mtime: "2026-12-30T00:00:00Z",
+          },
+        ],
+        total_entries: 1,
+        returned_entries: 1,
+        max_entries: 1000,
+        truncated: false,
+      },
+    });
+    renderWithHosts([sampleHost, secondHost]);
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Stage")).toBeInTheDocument();
+
+    await user.click(
+      within(sidebar).getByTitle("Stage · ops@stage.example.com:2222"),
+    );
+    await user.click(screen.getByRole("button", { name: "展开文件浏览" }));
+
+    expect(await screen.findByText("logs")).toBeInTheDocument();
+    expect(screen.getByText("共 1 项")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "传输设置" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      document.querySelector("#directory-transfer-settings"),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.sftpList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host_id: secondHost.id,
+          path: ".",
+        }),
+      ),
+    );
   });
 });
