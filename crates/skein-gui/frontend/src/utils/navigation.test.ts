@@ -48,7 +48,12 @@ describe("navigation model", () => {
       settingsSection: "credentials",
     });
     expect(resolveStoredLocation("not-a-view")).toEqual({
-      view: "overview",
+      view: "hosts",
+      hostsSection: "list",
+      settingsSection: "settings",
+    });
+    expect(resolveStoredLocation(null)).toEqual({
+      view: "hosts",
       hostsSection: "list",
       settingsSection: "settings",
     });

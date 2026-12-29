@@ -1,5 +1,6 @@
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -149,6 +150,8 @@ function baseStore(overrides: Record<string, unknown> = {}) {
     waitForOperation: vi.fn().mockResolvedValue(null),
     cancelOperation: vi.fn().mockResolvedValue(null),
     openHostSession: vi.fn().mockResolvedValue(true),
+    openLocalSession: vi.fn().mockResolvedValue(null),
+    sessionsBootstrapping: false,
     reconnectBridge: vi.fn().mockResolvedValue(undefined),
     navigate: vi.fn(),
     showToast: vi.fn(),
@@ -166,14 +169,14 @@ function renderPage() {
   );
 }
 
-function renderWithDefaultHost() {
+function renderWithDefaultHost(overrides: Record<string, unknown> = {}) {
   mocks.hostList.mockResolvedValue({
     items: [sampleHost],
     total: 1,
     limit: 200,
     offset: 0,
   });
-  mocks.state = baseStore({ hosts: [sampleHost] });
+  mocks.state = baseStore({ hosts: [sampleHost], ...overrides });
   return renderPage();
 }
 
@@ -216,7 +219,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("HostsPage", () => {
-  it("renders the top menu bar, host sidebar, terminal tabs and a collapsed file browser", async () => {
+  it("renders the top toolbar, host sidebar, terminal tabs and a collapsed file browser", async () => {
     const user = userEvent.setup();
     mocks.hostList.mockResolvedValue({
       items: [sampleHost],
@@ -242,19 +245,24 @@ describe("HostsPage", () => {
       within(sidebar).getByRole("button", { name: "连接" }),
     ).toBeInTheDocument();
 
-    const banner = screen.getByRole("banner");
+    const toolbar = screen
+      .getByRole("heading", { name: "SSH 连接", level: 1 })
+      .closest(".ssh-topbar") as HTMLElement;
     expect(
-      within(banner).getByRole("heading", { name: "SSH 连接", level: 1 }),
+      within(toolbar).getByRole("heading", { name: "SSH 连接", level: 1 }),
     ).toBeInTheDocument();
-    expect(within(banner).getByText(/上次全量刷新/)).toBeInTheDocument();
+    expect(within(toolbar).getByText(/上次全量刷新/)).toBeInTheDocument();
     expect(
-      within(banner).getByRole("button", { name: "管理" }),
+      within(toolbar).getByRole("button", { name: "本机 shell" }),
     ).toBeInTheDocument();
     expect(
-      within(banner).getByRole("button", { name: "刷新" }),
+      within(toolbar).getByRole("button", { name: "管理" }),
     ).toBeInTheDocument();
     expect(
-      within(banner).getByRole("button", { name: "新建 SSH 连接" }),
+      within(toolbar).getByRole("button", { name: "刷新" }),
+    ).toBeInTheDocument();
+    expect(
+      within(toolbar).getByRole("button", { name: "新建 SSH 连接" }),
     ).toBeInTheDocument();
 
     expect(
@@ -285,7 +293,7 @@ describe("HostsPage", () => {
     expect(
       screen.queryByText("分组、标签与导入导出"),
     ).not.toBeInTheDocument();
-    await user.click(within(banner).getByRole("button", { name: "管理" }));
+    await user.click(within(toolbar).getByRole("button", { name: "管理" }));
     expect(
       screen.getByText("分组、标签与导入导出"),
     ).toBeInTheDocument();
@@ -311,7 +319,7 @@ describe("HostsPage", () => {
     );
     expect(screen.queryByText("远端目录")).not.toBeInTheDocument();
 
-    await user.click(within(banner).getByRole("button", { name: "刷新" }));
+    await user.click(within(toolbar).getByRole("button", { name: "刷新" }));
     expect(mocks.state.refreshAll).toHaveBeenCalled();
   });
 
@@ -496,7 +504,7 @@ describe("HostsPage", () => {
     );
   });
 
-  it("shows an empty-state guide and opens the wizard from the top menu bar", async () => {
+  it("shows an empty-state guide and opens the wizard from the top toolbar", async () => {
     const user = userEvent.setup();
     mocks.hostList.mockResolvedValue({
       items: [],
@@ -515,14 +523,67 @@ describe("HostsPage", () => {
       within(sidebar).getAllByRole("button", { name: "新建 SSH 连接" }).length,
     ).toBeGreaterThan(0);
 
-    const banner = screen.getByRole("banner");
+    const toolbar = screen
+      .getByRole("heading", { name: "SSH 连接", level: 1 })
+      .closest(".ssh-topbar") as HTMLElement;
     await user.click(
-      within(banner).getByRole("button", { name: "新建 SSH 连接" }),
+      within(toolbar).getByRole("button", { name: "新建 SSH 连接" }),
     );
 
     expect(
       screen.getByRole("heading", { name: "新建 SSH 连接" }),
     ).toBeInTheDocument();
     expect(screen.getByText("连接到哪台服务器？")).toBeInTheDocument();
+  });
+
+  it("opens a new local shell from the SSH top toolbar", async () => {
+    const user = userEvent.setup();
+    const openLocalSession = vi.fn().mockResolvedValue(null);
+    renderWithDefaultHost({ openLocalSession });
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "本机 shell" }),
+    );
+    expect(openLocalSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the host actions menu from a row context menu and blocks the default menu", async () => {
+    const user = userEvent.setup();
+    renderWithDefaultHost();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    const row = within(sidebar).getByRole("listitem");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    expect(
+      fireEvent.contextMenu(row, { clientX: 160, clientY: 120 }),
+    ).toBe(false);
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveStyle({ top: "120px", left: "160px" });
+    for (const label of [
+      "连接",
+      "编辑",
+      "复制地址",
+      "测试连接",
+      "一键部署 Agent",
+      "一键部署中继服务器",
+      "文件传输",
+      "删除",
+    ]) {
+      expect(
+        screen.getByRole("menuitem", { name: label }),
+      ).toBeInTheDocument();
+    }
+
+    await user.click(
+      screen.getByRole("menuitem", { name: "文件传输" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "收起文件浏览" }),
+    ).toHaveAttribute("aria-expanded", "true");
   });
 });

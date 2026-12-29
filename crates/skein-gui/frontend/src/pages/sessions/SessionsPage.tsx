@@ -49,6 +49,7 @@ export function SessionsPage({
   const { resolved: theme } = useTheme();
   const {
     sessions,
+    sessionsBootstrapping,
     activeSessionId,
     selectSession,
     hosts,
@@ -323,6 +324,17 @@ export function SessionsPage({
             {activeBanner}
           </div>
         </>
+      ) : sessionsBootstrapping ? (
+        <div
+          className="session-empty-wrap"
+          role="status"
+          aria-label={t("sessions.openingLocal")}
+        >
+          <div className="session-opening-state">
+            <span className="spinner" />
+            <span>{t("sessions.openingLocal")}</span>
+          </div>
+        </div>
       ) : (
         <div className="session-empty-wrap">
           <EmptyState

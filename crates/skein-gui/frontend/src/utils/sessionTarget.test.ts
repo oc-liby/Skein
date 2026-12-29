@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_LOCAL_SESSION,
+  defaultLocalSessionParams,
+  isLiveLocalSession,
   isLocalSession,
   localShellLabel,
   sessionTargetLabel,
@@ -30,5 +33,21 @@ describe("session target helpers", () => {
     };
     expect(isLocalSession(ssh)).toBe(false);
     expect(sessionTargetLabel(ssh)).toBe("root@example.test:2222");
+  });
+
+  it("builds the shared default local-session request and detects live local sessions", () => {
+    expect(defaultLocalSessionParams()).toEqual({
+      kind: "local",
+      ...DEFAULT_LOCAL_SESSION,
+    });
+    expect(
+      isLiveLocalSession({ kind: "local", status: "connected" }),
+    ).toBe(true);
+    expect(
+      isLiveLocalSession({ kind: "local", status: "closed" }),
+    ).toBe(false);
+    expect(
+      isLiveLocalSession({ kind: "ssh", status: "connected" }),
+    ).toBe(false);
   });
 });

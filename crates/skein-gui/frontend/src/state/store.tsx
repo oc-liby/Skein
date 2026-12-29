@@ -65,13 +65,16 @@ import {
   parseServiceProxyStatusFromEvent,
 } from "../utils/serviceProxyState";
 import {
-  locationStorageValue,
   resolveNavigation,
   resolveStoredLocation,
   type HostsSection,
   type SettingsSection,
   type ViewId,
 } from "../utils/navigation";
+import {
+  defaultLocalSessionParams,
+  isLiveLocalSession,
+} from "../utils/sessionTarget";
 import { sessionOutputHub } from "./sessionOutputHub";
 
 export type { HostsSection, SettingsSection, ViewId } from "../utils/navigation";
@@ -85,13 +88,8 @@ export interface ToastMessage {
   message?: string;
 }
 
-const VIEW_STORAGE_KEY = "skein.view";
-
 function initialLocation() {
-  if (typeof window === "undefined") {
-    return resolveStoredLocation(null);
-  }
-  return resolveStoredLocation(window.localStorage.getItem(VIEW_STORAGE_KEY));
+  return resolveStoredLocation(null);
 }
 
 const initialBridgeStatus: BridgeStatus = {
@@ -120,6 +118,7 @@ interface AppStoreValue {
   credentialStatus: CredentialStatus | null;
   sessions: Session[];
   sessionsLoaded: boolean;
+  sessionsBootstrapping: boolean;
   activeSessionId: string | null;
   operations: Operation[];
   operationsTotal: number;
@@ -147,6 +146,7 @@ interface AppStoreValue {
   openHostSession: (
     host: Pick<Host, "id" | "encoding">,
   ) => Promise<boolean>;
+  openLocalSession: () => Promise<Session | null>;
   clearIntent: () => void;
   refreshAll: () => Promise<void>;
   refreshHealth: () => Promise<void>;
@@ -232,7 +232,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [startupSessionResolved, setStartupSessionResolved] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const sessionsRef = useRef<Session[]>([]);
+  const sessionsRefreshRef = useRef<Promise<void> | null>(null);
+  const startupLocalSessionRef = useRef(false);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [operationsTotal, setOperationsTotal] = useState(0);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
@@ -342,9 +346,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshSessions = useCallback(async () => {
-    const result = await daemonApi.sessionList();
-    setSessions(result.items);
-    setSessionsLoaded(true);
+    if (sessionsRefreshRef.current) return sessionsRefreshRef.current;
+    const request = (async () => {
+      const result = await daemonApi.sessionList();
+      sessionsRef.current = result.items;
+      setSessions(result.items);
+      setSessionsLoaded(true);
+    })();
+    sessionsRefreshRef.current = request;
+    try {
+      await request;
+    } finally {
+      if (sessionsRefreshRef.current === request) {
+        sessionsRefreshRef.current = null;
+      }
+    }
   }, []);
 
   const refreshOperations = useCallback(async () => {
@@ -440,7 +456,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const upsertSession = useCallback((session: Session) => {
-    setSessions((current) => upsertById(current, session));
+    setSessions((current) => {
+      const next = upsertById(current, session);
+      sessionsRef.current = next;
+      return next;
+    });
     setSessionsLoaded(true);
   }, []);
 
@@ -449,7 +469,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const removeSession = useCallback((id: string) => {
-    setSessions((current) => removeById(current, id));
+    setSessions((current) => {
+      const next = removeById(current, id);
+      sessionsRef.current = next;
+      return next;
+    });
     setActiveSessionId((current) => (current === id ? null : current));
   }, []);
 
@@ -786,13 +810,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [bridgeStatus.daemon_connected, refreshCredentials]);
 
-  useEffect(() => {
-    window.localStorage.setItem(
-      VIEW_STORAGE_KEY,
-      locationStorageValue({ view: activeView, hostsSection, settingsSection }),
-    );
-  }, [activeView, hostsSection, settingsSection]);
-
   const navigate = useCallback(
     (view: ViewId, nextIntent?: string) => {
       const target = resolveNavigation(view, nextIntent, {
@@ -864,6 +881,63 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     },
     [navigate, sessions, showToast, t, upsertSession],
   );
+
+  const createLocalSession = useCallback(
+    async (announce: boolean): Promise<Session | null> => {
+      try {
+        const session = await daemonApi.sessionOpen(
+          defaultLocalSessionParams(),
+          { idempotency_key: newIdempotencyKey("gui-local-session-open") },
+        );
+        upsertSession(session);
+        setActiveSessionId(session.id);
+        if (announce) {
+          showToast({ tone: "success", title: t("sessions.opened") });
+          navigate("hosts");
+        }
+        return session;
+      } catch (error) {
+        showToast({
+          tone: "error",
+          title: t("sessions.openFailed"),
+          message: errorMessage(error),
+        });
+        return null;
+      }
+    },
+    [navigate, showToast, t, upsertSession],
+  );
+
+  const openLocalSession = useCallback(
+    () => createLocalSession(true),
+    [createLocalSession],
+  );
+
+  useEffect(() => {
+    if (!bridgeStatus.daemon_connected || startupLocalSessionRef.current) {
+      return;
+    }
+    startupLocalSessionRef.current = true;
+    void (async () => {
+      try {
+        await refreshSessions();
+      } catch {
+        // 列表读取失败时仍尝试打开默认本机 shell，由打开动作统一提示错误。
+      }
+      const existing = sessionsRef.current.find(isLiveLocalSession);
+      if (existing) {
+        setActiveSessionId(existing.id);
+        setStartupSessionResolved(true);
+        return;
+      }
+      await createLocalSession(false);
+      setStartupSessionResolved(true);
+    })();
+  }, [
+    bridgeStatus.daemon_connected,
+    createLocalSession,
+    refreshSessions,
+  ]);
 
   const clearIntent = useCallback(() => setIntent(null), []);
 
@@ -966,6 +1040,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       credentialStatus,
       sessions,
       sessionsLoaded,
+      sessionsBootstrapping:
+        !startupSessionResolved &&
+        (!bridgeStatusKnown || bridgeStatus.daemon_connected),
       activeSessionId,
       operations,
       operationsTotal,
@@ -991,6 +1068,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setHostsSection,
       setSettingsSection,
       openHostSession,
+      openLocalSession,
       clearIntent,
       refreshAll,
       refreshHealth,
@@ -1045,6 +1123,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       lastRefreshAt,
       navigate,
       openHostSession,
+      openLocalSession,
       forwards,
       forwardSeq,
       serviceProxies,
@@ -1078,6 +1157,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       setSettingsSection,
       sftpProgress,
       showToast,
+      startupSessionResolved,
       startDaemon,
       toasts,
       setAutostart,

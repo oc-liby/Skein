@@ -60,6 +60,7 @@ const stageSession = makeSession("sess_2", "Stage");
 function baseStore(overrides: Record<string, unknown> = {}) {
   return {
     sessions: [] as Session[],
+    sessionsBootstrapping: false,
     activeSessionId: null as string | null,
     selectSession: vi.fn(),
     hosts: [],
@@ -135,5 +136,16 @@ describe("SessionsPage", () => {
     expect(
       await screen.findByRole("heading", { name: "打开会话" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the startup local-shell state instead of the empty guide", () => {
+    mocks.state = baseStore({ sessionsBootstrapping: true });
+    renderPage();
+
+    expect(
+      screen.getByRole("status", { name: "正在打开本机 shell…" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("正在打开本机 shell…")).toBeInTheDocument();
+    expect(screen.queryByText("没有打开的会话")).not.toBeInTheDocument();
   });
 });

@@ -58,6 +58,21 @@ import { HostTransferDialog } from "./HostTransferDialog";
 import { HostWizard } from "./HostWizard";
 
 const PAGE_SIZE = 200;
+const HOST_MENU_WIDTH = 200;
+const HOST_MENU_HEIGHT = 340;
+
+function clampHostMenuPosition(left: number, top: number) {
+  return {
+    left: Math.max(
+      8,
+      Math.min(left, window.innerWidth - HOST_MENU_WIDTH - 8),
+    ),
+    top: Math.max(
+      8,
+      Math.min(top, window.innerHeight - HOST_MENU_HEIGHT - 8),
+    ),
+  };
+}
 
 function statusDotClass(tone: HostStatusTone): string {
   if (tone === "success") return "online";
@@ -90,6 +105,7 @@ export function HostsPage() {
     upsertOperation,
     waitForOperation,
     openHostSession,
+    openLocalSession,
     reconnectBridge,
     showToast,
   } = useAppStore();
@@ -122,6 +138,7 @@ export function HostsPage() {
   );
   const [testingHostId, setTestingHostId] = useState<string | null>(null);
   const [openingHostId, setOpeningHostId] = useState<string | null>(null);
+  const [openingLocal, setOpeningLocal] = useState(false);
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [filesHostId, setFilesHostId] = useState<string | null>(null);
@@ -349,6 +366,15 @@ export function HostsPage() {
     void refreshAll().catch(() => {});
   };
 
+  const handleOpenLocalShell = async () => {
+    setOpeningLocal(true);
+    try {
+      await openLocalSession();
+    } finally {
+      setOpeningLocal(false);
+    }
+  };
+
   const handleHostSaved = (saved: Host) => {
     upsertHost(saved);
     setEditingHost(null);
@@ -376,17 +402,31 @@ export function HostsPage() {
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
-    const menuWidth = 200;
-    const menuHeight = 340;
     const left = Math.max(
       8,
-      Math.min(rect.left, window.innerWidth - menuWidth - 8),
+      Math.min(rect.left, window.innerWidth - HOST_MENU_WIDTH - 8),
     );
     const top =
-      window.innerHeight - rect.bottom >= menuHeight + 8
+      window.innerHeight - rect.bottom >= HOST_MENU_HEIGHT + 8
         ? rect.bottom + 4
-        : Math.max(8, rect.top - menuHeight - 4);
-    setMenuPosition({ top, left });
+        : Math.max(8, rect.top - HOST_MENU_HEIGHT - 4);
+    setMenuPosition(clampHostMenuPosition(left, top));
+    setMenuHostId(hostId);
+  };
+
+  const handleHostContextMenu = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    hostId: string,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.target;
+    if (target instanceof Element && target.closest(".ssh-host-menu")) {
+      return;
+    }
+    setMenuPosition(
+      clampHostMenuPosition(event.clientX, event.clientY),
+    );
     setMenuHostId(hostId);
   };
 
@@ -487,7 +527,7 @@ export function HostsPage() {
 
   return (
     <div className="ssh-workspace">
-      <header className="topbar ssh-topbar">
+      <div className="topbar ssh-topbar">
         <div className="topbar-title">
           <h1>{t("nav.hosts")}</h1>
           <p className="topbar-subtitle">{t("nav.hosts.subtitle")}</p>
@@ -506,6 +546,20 @@ export function HostsPage() {
               {t("connection.reconnect")}
             </button>
           ) : null}
+          <button
+            type="button"
+            className="btn secondary sm"
+            onClick={() => void handleOpenLocalShell()}
+            disabled={openingLocal || !bridgeStatus.daemon_connected}
+            title={t("hosts.localShellHint")}
+          >
+            {openingLocal ? (
+              <span className="spinner small" />
+            ) : (
+              <SquareTerminal size={14} />
+            )}
+            {t("hosts.localShell")}
+          </button>
           <button
             type="button"
             className={`btn secondary sm${manageOpen ? " active" : ""}`}
@@ -538,7 +592,7 @@ export function HostsPage() {
             {t("hosts.newHost")}
           </button>
         </div>
-      </header>
+      </div>
 
       <div className="ssh-workspace-body">
         <aside
@@ -832,6 +886,9 @@ export function HostsPage() {
                       key={host.id}
                       className={`ssh-host-row${selected ? " selected" : ""}`}
                       role="listitem"
+                      onContextMenu={(event) =>
+                        handleHostContextMenu(event, host.id)
+                      }
                     >
                       <button
                         type="button"

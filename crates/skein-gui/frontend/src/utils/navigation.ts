@@ -46,7 +46,7 @@ const DEFAULT_SECTIONS: SectionState = {
  * 将 localStorage 中的视图标识还原为一级入口 + 二级子页，
  * 同时兼容重构前保存的 sessions/files/operations/credentials 旧值。
  * SSH 页面已合并为单一工作区（左主机列表、右终端与折叠文件浏览），
- * 旧 sessions/files 值统一回到 hosts。
+ * 旧 sessions/files 值统一回到 hosts；无存储或未知值默认进入 hosts。
  */
 export function resolveStoredLocation(stored: string | null): AppLocation {
   switch (stored) {
@@ -67,8 +67,9 @@ export function resolveStoredLocation(stored: string | null): AppLocation {
     case "settings":
       return { view: "settings", hostsSection: "list", settingsSection: "settings" };
     case "overview":
-    default:
       return { view: "overview", hostsSection: "list", settingsSection: "settings" };
+    default:
+      return { view: "hosts", hostsSection: "list", settingsSection: "settings" };
   }
 }
 
@@ -116,9 +117,7 @@ export function resolveNavigation(
   };
 }
 
-/**
- * 将当前二级子页映射为兼容旧版的 skein.view 存储值，刷新后保持所在页面。
- */
+/** 将当前二级子页映射为兼容旧版的 skein.view 存储值。 */
 export function locationStorageValue(location: AppLocation): string {
   if (location.view === "settings" && location.settingsSection === "operations") {
     return "operations";

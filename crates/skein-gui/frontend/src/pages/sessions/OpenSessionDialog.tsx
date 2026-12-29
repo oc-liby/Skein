@@ -12,6 +12,10 @@ import {
 import { useI18n } from "../../i18n";
 import { ENCODINGS } from "../../utils/hostForm";
 import { newIdempotencyKey } from "../../utils/ids";
+import {
+  DEFAULT_LOCAL_SESSION,
+  defaultLocalSessionParams,
+} from "../../utils/sessionTarget";
 
 const BUFFER_OPTIONS = [
   { label: "64 KiB", value: 65_536 },
@@ -47,9 +51,11 @@ export function OpenSessionDialog({
   const [shell, setShell] = useState("");
   const [cwd, setCwd] = useState("");
   const [encoding, setEncoding] = useState("host");
-  const [cols, setCols] = useState("120");
-  const [rows, setRows] = useState("32");
-  const [bufferBytes, setBufferBytes] = useState("262144");
+  const [cols, setCols] = useState(String(DEFAULT_LOCAL_SESSION.cols));
+  const [rows, setRows] = useState(String(DEFAULT_LOCAL_SESSION.rows));
+  const [bufferBytes, setBufferBytes] = useState(
+    String(DEFAULT_LOCAL_SESSION.output_buffer_bytes),
+  );
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
@@ -103,10 +109,9 @@ export function OpenSessionDialog({
         targetKind === "local"
           ? await daemonApi.sessionOpen(
               {
-                kind: "local",
+                ...defaultLocalSessionParams(),
                 cols: parsedCols,
                 rows: parsedRows,
-                term: "xterm-256color",
                 encoding: encoding === "host" ? "utf-8" : encoding,
                 output_buffer_bytes: Number(bufferBytes),
                 ...(trimmedShell ? { shell: trimmedShell } : {}),
