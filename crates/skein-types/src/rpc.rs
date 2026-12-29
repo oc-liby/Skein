@@ -76,6 +76,7 @@ pub mod methods {
     pub const NETWORK_SERVER_CREATE: &str = "network.server.create";
     pub const NETWORK_SERVER_UPDATE: &str = "network.server.update";
     pub const NETWORK_SERVER_DELETE: &str = "network.server.delete";
+    pub const NETWORK_SERVER_DEPLOY: &str = "network.server.deploy";
     pub const NETWORK_SERVER_NODES: &str = "network.server.nodes";
     pub const NETWORK_GROUP_CREATE: &str = "network.group.create";
     pub const NETWORK_GROUP_LIST: &str = "network.group.list";
@@ -166,6 +167,7 @@ pub mod methods {
         NETWORK_SERVER_CREATE,
         NETWORK_SERVER_UPDATE,
         NETWORK_SERVER_DELETE,
+        NETWORK_SERVER_DEPLOY,
         NETWORK_SERVER_NODES,
         NETWORK_GROUP_CREATE,
         NETWORK_GROUP_LIST,

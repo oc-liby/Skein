@@ -44,11 +44,11 @@ use skein_types::{
     ForwardCreate, ForwardDeleteParams, ForwardIdParams, ForwardList, ForwardStatusParams,
     ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams,
     NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupListParams,
-    NetworkGroupUpdateParams, NetworkNodeList, NetworkServerCreateParams, NetworkServerIdParams,
-    NetworkServerNodesParams, NetworkServerUpdateParams, NetworkTestParams,
-    NetworkTokenCreateParams, NodeAgentExportParams, NodeDeployParams, NodeEnrollParams,
-    NodeInstallCommandParams, NodeListQuery, NodeRevokeParams, ServiceCreate, ServiceDeleteParams,
-    ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
+    NetworkGroupUpdateParams, NetworkNodeList, NetworkServerCreateParams,
+    NetworkServerDeployParams, NetworkServerIdParams, NetworkServerNodesParams,
+    NetworkServerUpdateParams, NetworkTestParams, NetworkTokenCreateParams, NodeAgentExportParams,
+    NodeDeployParams, NodeEnrollParams, NodeInstallCommandParams, NodeListQuery, NodeRevokeParams,
+    ServiceCreate, ServiceDeleteParams, ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
 };
 use zeroize::Zeroizing;
 
@@ -104,6 +104,7 @@ pub const CAPABILITIES: &[&str] = &[
     "network.node.list",
     "network.server",
     "network.server.crud",
+    "network.server.deploy",
     "network.server.nodes",
     "network.group",
     "network.token.create",
@@ -659,6 +660,7 @@ impl Dispatcher {
                 methods::NETWORK_SERVER_CREATE => self.network_server_create(request, ctx),
                 methods::NETWORK_SERVER_UPDATE => self.network_server_update(request, ctx),
                 methods::NETWORK_SERVER_DELETE => self.network_server_delete(request, ctx),
+                methods::NETWORK_SERVER_DEPLOY => self.network_server_deploy(request, ctx),
                 methods::NETWORK_SERVER_NODES => self.network_server_nodes(request, ctx).await,
                 methods::NETWORK_GROUP_CREATE => self.network_group_create(request, ctx).await,
                 methods::NETWORK_GROUP_LIST => self.network_group_list(request, ctx).await,
@@ -2382,6 +2384,103 @@ impl Dispatcher {
         })
     }
 
+    fn network_server_deploy(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkServerDeployParams = parse_params(&request.method, &request.params)?;
+        let host = self.hosts.get(&params.host_id)?;
+        let cached: Option<Operation> = self.lookup_cached(request)?;
+        if let Some(cached) = cached {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("operation"),
+                Some(cached.id.as_str()),
+                AuditOutcome::Replayed,
+                None,
+            );
+            return Ok(DispatchOutcome {
+                operation_id: Some(cached.id.clone()),
+                result: to_value("operation", &cached)?,
+                replayed: true,
+            });
+        }
+        let metadata = crate::server_deploy::validate_server_deploy_request(&params)?;
+        let full_preview = if request.dry_run {
+            Some(crate::server_deploy::validate_server_deploy_params(
+                &params,
+            )?)
+        } else {
+            None
+        };
+        let network_name = crate::server_deploy::normalized_network_name(&params);
+        let details = json!({
+            "host_id": host.id,
+            "name": params.name.trim(),
+            "public_host": params.public_host.trim(),
+            "network_name": network_name,
+            "port": params.port,
+            "relay_port": params.relay_port,
+            "force": params.force,
+            "binary_bytes": metadata.binary_bytes,
+            "binary_arch": metadata.binary_arch,
+            "binary_sha256": full_preview.as_ref().map(|preview| preview.binary_sha256.clone()),
+        });
+        if request.dry_run {
+            let preview = full_preview.expect("dry-run preview was computed");
+            self.audit_simple(
+                request,
+                ctx,
+                Some("host"),
+                Some(host.id.as_str()),
+                AuditOutcome::DryRun,
+                Some(details),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.server.deploy",
+                    "host_id": host.id,
+                    "name": params.name.trim(),
+                    "public_host": params.public_host.trim(),
+                    "network_name": network_name,
+                    "port": params.port,
+                    "relay_port": params.relay_port,
+                    "force": params.force,
+                    "binary_bytes": preview.binary_bytes,
+                    "binary_sha256": preview.binary_sha256,
+                    "binary_arch": preview.binary_arch,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let operation = self.operations.start_network_server_deploy(
+            host.clone(),
+            params,
+            request.id.clone(),
+            Arc::clone(&self.network),
+        )?;
+        let operation_id = operation.id.clone();
+        let value = to_value("operation", &operation)?;
+        self.save_cached(request, &operation)?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("operation"),
+            Some(operation_id.as_str()),
+            AuditOutcome::Success,
+            Some(details),
+        );
+        Ok(DispatchOutcome {
+            result: value,
+            operation_id: Some(operation_id),
+            replayed: false,
+        })
+    }
+
     async fn network_group_create(
         &self,
         request: &Request,
@@ -3051,6 +3150,7 @@ impl Dispatcher {
                     | methods::NETWORK_SERVER_CREATE
                     | methods::NETWORK_SERVER_UPDATE
                     | methods::NETWORK_SERVER_DELETE
+                    | methods::NETWORK_SERVER_DEPLOY
                     | methods::NETWORK_SERVER_NODES
                     | methods::NETWORK_GROUP_CREATE
                     | methods::NETWORK_GROUP_LIST
@@ -3357,6 +3457,7 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::NETWORK_SERVER_CREATE
             | methods::NETWORK_SERVER_UPDATE
             | methods::NETWORK_SERVER_DELETE
+            | methods::NETWORK_SERVER_DEPLOY
             | methods::NETWORK_TOKEN_CREATE
             | methods::NETWORK_GROUP_CREATE
             | methods::NETWORK_GROUP_UPDATE
@@ -3404,6 +3505,7 @@ fn allows_idempotency(method: &str) -> bool {
             | methods::NETWORK_CONNECT
             | methods::NETWORK_SET_DIRECT_MODE
             | methods::NODE_DEPLOY
+            | methods::NETWORK_SERVER_DEPLOY
             | methods::NODE_REVOKE
             | methods::SERVICE_CREATE
             | methods::SERVICE_UPDATE

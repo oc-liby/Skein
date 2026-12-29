@@ -95,7 +95,7 @@ async fn daemon_metrics_endpoint_and_forward_history_contract() {
     assert!(metrics.starts_with("HTTP/1.1 200 OK"), "{metrics}");
     assert!(metrics.contains("text/plain; version=0.0.4"), "{metrics}");
     assert!(metrics.contains("skein_daemon_build_info{version="));
-    assert!(metrics.contains("skein_daemon_schema_version 11"));
+    assert!(metrics.contains("skein_daemon_schema_version 12"));
     assert!(metrics.contains("skein_daemon_forward_traffic_samples 0"));
     assert!(
         metrics

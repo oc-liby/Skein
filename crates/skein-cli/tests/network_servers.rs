@@ -168,3 +168,93 @@ async fn saved_network_server_crud_is_audited_without_credential_paths_or_conten
     let empty = call_ok(&client, "network.server.list", json!({})).await;
     assert!(empty["items"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_deploy_dry_run_validates_linux_elf_without_writing_the_server_list() {
+    let data = TempDir::new().unwrap();
+    let keys = TempDir::new().unwrap();
+    let _daemon = start_daemon(&data, None).await;
+    let paths = AppPaths::resolve(Some(data.path()), None).unwrap();
+    let client = IpcClient::connect(&paths, "server-deploy-test")
+        .await
+        .unwrap();
+
+    let host = call_ok(
+        &client,
+        "host.create",
+        json!({
+            "name": "vps",
+            "hostname": "203.0.113.10",
+            "username": "ops"
+        }),
+    )
+    .await;
+    let host_id = host["id"].as_str().unwrap().to_owned();
+
+    let linux_binary = keys.path().join("skein-server-x86_64");
+    let mut elf = vec![0_u8; 64];
+    elf[..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[6] = 1;
+    elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    std::fs::write(&linux_binary, elf).unwrap();
+    let windows_binary = keys.path().join("skein-server.exe");
+    std::fs::write(&windows_binary, b"MZfake-windows-binary").unwrap();
+
+    let params = json!({
+        "host_id": host_id,
+        "name": "edge",
+        "public_host": "vpn.example.com",
+        "network_name": "office",
+        "server_binary_path": linux_binary.display().to_string(),
+        "remote_data_dir": "/var/lib/skein-server",
+        "port": 7443,
+        "relay_port": 7444,
+    });
+    let preview = call(&client, "network.server.deploy", params.clone(), true).await;
+    assert!(
+        preview.ok,
+        "dry-run failed: {}",
+        preview.error.map(|error| error.message).unwrap_or_default()
+    );
+    let result = preview.result.unwrap();
+    assert_eq!(result["dry_run"], true);
+    assert_eq!(result["action"], "network.server.deploy");
+    assert_eq!(result["public_host"], "vpn.example.com");
+    assert_eq!(result["binary_arch"], "x86_64");
+    assert_eq!(result["binary_bytes"], 64);
+    assert_eq!(result["binary_sha256"].as_str().unwrap().len(), 64);
+
+    let mut bad_platform = params.clone();
+    bad_platform["server_binary_path"] = json!(windows_binary.display().to_string());
+    let rejected = call(&client, "network.server.deploy", bad_platform, false).await;
+    assert!(!rejected.ok);
+    assert_eq!(rejected.error.unwrap().code, ErrorCode::ValidationFailed);
+
+    let rejected_batch = call(
+        &client,
+        "batch.execute",
+        json!({
+            "operations": [{
+                "method": "network.server.deploy",
+                "params": params
+            }],
+            "stop_on_error": false
+        }),
+        false,
+    )
+    .await;
+    assert!(!rejected_batch.ok);
+    assert_eq!(
+        rejected_batch.error.unwrap().code,
+        ErrorCode::ValidationFailed
+    );
+
+    let listed = call_ok(&client, "network.server.list", json!({})).await;
+    assert!(listed["items"].as_array().unwrap().is_empty());
+    let audit = call_ok(&client, "audit.list", json!({ "limit": 100 })).await;
+    let audit_text = serde_json::to_string(&audit).unwrap();
+    assert!(!audit_text.contains(&linux_binary.display().to_string()));
+    assert!(!audit_text.contains("fake-windows-binary"));
+}

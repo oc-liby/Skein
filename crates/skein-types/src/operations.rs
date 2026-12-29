@@ -15,6 +15,7 @@ pub mod kinds {
     pub const SFTP_GET: &str = "sftp.get";
     pub const NETWORK_CONNECT: &str = "network.connect";
     pub const NODE_DEPLOY: &str = "node.deploy";
+    pub const NETWORK_SERVER_DEPLOY: &str = "network.server.deploy";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -131,7 +131,7 @@ const PUBLISHED_SKEIN_MIGRATION_CHECKSUMS: [(&str, &str); 2] = [
     ),
     (
         "network_servers",
-        "cf5132c32ab5156415f7f0850d0d8625947f32db484f19d1515bebf059f391be",
+        "0fba55c1145ce88974757b8f51d9494979a6ed3ab92da395429960d17dba3cf6",
     ),
 ];
 

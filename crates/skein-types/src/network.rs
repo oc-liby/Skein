@@ -1337,6 +1337,58 @@ pub struct NetworkServerList {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NetworkServerDeployParams {
+    pub host_id: HostId,
+    pub name: String,
+    /// Public hostname/IP written into advertised QUIC URLs and TLS SANs.
+    pub public_host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    /// Local path to a Linux `skein-server` binary. When omitted the daemon
+    /// searches its bundled directories, PATH and SKEIN_SERVER_BIN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_binary_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_data_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_port: Option<u16>,
+    #[serde(default)]
+    pub force: bool,
+    #[serde(default)]
+    pub wait: bool,
+    #[serde(default = "default_wait_timeout")]
+    pub wait_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkServerDeployResult {
+    pub host_id: HostId,
+    pub server: NetworkServer,
+    pub public_host: String,
+    pub network_id: NetworkId,
+    pub network_name: String,
+    pub coordination_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    pub admin_url: String,
+    pub ca_file: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub remote_binary_path: String,
+    pub remote_data_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NetworkGroupListParams {
     pub server_url: String,
     pub admin_cert_file: String,
@@ -1550,6 +1602,11 @@ pub struct NodeAgentExportParams {
     pub ca_cert_pem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_binary_path: Option<String>,
+    /// Optional target platform (`linux`, `windows`, `macos`). It selects the
+    /// matching bundled/`PATH` binary during export; the exported platform is
+    /// always detected from the binary file header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<String>,
     #[serde(default)]

@@ -75,9 +75,20 @@ fn export_args<'a>(
 }
 
 fn fake_agent_binary() -> Vec<u8> {
-    let mut bytes = b"SKEIN-WINTUN-EMBEDDED-V1\n".to_vec();
-    bytes.extend_from_slice(b"MZ");
-    bytes.extend_from_slice(b"fake-single-binary-payload");
+    let mut bytes = if cfg!(windows) {
+        b"MZ".to_vec()
+    } else if cfg!(target_os = "macos") {
+        vec![0xCF, 0xFA, 0xED, 0xFE]
+    } else {
+        let mut elf = vec![0_u8; 20];
+        elf[..4].copy_from_slice(b"\x7FELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        elf
+    };
+    bytes.extend_from_slice(b"SKEIN-WINTUN-EMBEDDED-V1\nMZfake-single-binary-payload");
     bytes
 }
 

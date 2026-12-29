@@ -11,6 +11,7 @@ pub mod metrics;
 pub mod network;
 pub mod operations;
 pub mod server;
+pub mod server_deploy;
 pub mod sessions;
 pub mod vault;
 
@@ -177,6 +178,8 @@ pub async fn spawn_daemon(config: DaemonConfig) -> SkeinResult<RunningDaemon> {
             .with_settings(settings_repository.clone())
             .with_network_resolver(network.clone()),
     );
+    network.attach_ssh_engine(engine.clone());
+    network.restore_server_tunnels();
     let operation_repository: Arc<dyn OperationRepository> = store.clone();
     let sessions = Arc::new(SessionManager::new(
         engine.clone(),

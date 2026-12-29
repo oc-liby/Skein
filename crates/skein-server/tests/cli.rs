@@ -208,6 +208,7 @@ fn quickstart_cli_json_reuses_state_and_force_rebuilds() {
         .find(|step| step.contains("skein network connect"))
         .expect("quickstart report must include a network connect next step");
     let network_id = first_result["network_id"].as_str().unwrap();
+    assert_eq!(first_result["network_name"], "default");
     assert!(
         connect_step.contains(&format!("--network-id {network_id}")),
         "connect step missing network id: {connect_step}"

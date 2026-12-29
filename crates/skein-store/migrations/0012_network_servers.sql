@@ -15,6 +15,10 @@ CREATE TABLE network_servers (
     admin_cert_file TEXT,
     admin_key_file TEXT,
     admin_ca_file TEXT,
+    ssh_host_id TEXT,
+    admin_remote_host TEXT,
+    admin_remote_port INTEGER,
+    tunnel_local_port INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

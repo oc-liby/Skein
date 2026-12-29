@@ -21,11 +21,12 @@ use skein_core::{
 };
 use skein_types::{
     ErrorCode, EventEnvelope, EventId, ExecResult, ExecStartParams, Host, HostId,
-    NetworkConnectParams, NodeDeployParams, NodeDeployResult, Operation, OperationId,
-    OperationList, OperationListQuery, OperationStatus, RequestId, SessionId, SessionKind,
-    SessionStatus, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult, SftpProgress,
-    SftpPutParams, SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult,
-    TransferDirection, TransferVerifyMode,
+    NetworkConnectParams, NetworkServerDeployParams, NetworkServerDeployResult, NetworkServerId,
+    NodeDeployParams, NodeDeployResult, Operation, OperationId, OperationList, OperationListQuery,
+    OperationStatus, RequestId, SessionId, SessionKind, SessionStatus, SftpGetParams,
+    SftpListParams, SftpListPreview, SftpListResult, SftpProgress, SftpPutParams,
+    SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult, TransferDirection,
+    TransferVerifyMode,
     events::topics,
     operations::kinds,
     version::{
@@ -612,6 +613,64 @@ impl OperationManager {
         Ok(operation)
     }
 
+    pub fn start_network_server_deploy(
+        self: &Arc<Self>,
+        host: Host,
+        params: NetworkServerDeployParams,
+        request_id: RequestId,
+        network: Arc<NetworkManager>,
+    ) -> SkeinResult<Operation> {
+        if self.exec.is_none() {
+            return Err(SkeinError::internal(
+                "SSH runtime is not configured for server deployment",
+            ));
+        }
+        crate::server_deploy::validate_server_deploy_request(&params)?;
+        let now = Utc::now();
+        let operation = Operation {
+            id: OperationId::new(),
+            kind: kinds::NETWORK_SERVER_DEPLOY.to_owned(),
+            status: OperationStatus::Queued,
+            resource_id: Some(host.id.to_string()),
+            progress: Some(0.0),
+            message: Some("queued".to_owned()),
+            result: None,
+            error: None,
+            request_id: Some(request_id.clone()),
+            created_at: now,
+            started_at: None,
+            finished_at: None,
+        };
+        self.repository.create_operation(operation.clone())?;
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        if let Ok(mut running) = self.running.lock()
+            && let Some(previous) = running.insert(operation.id.clone(), cancel_tx)
+        {
+            let _ = previous.send(());
+        }
+        self.publish_event(
+            topics::OPERATION_QUEUED,
+            operation.id.as_str(),
+            Some(&request_id),
+            &operation,
+        );
+        let manager = Arc::clone(self);
+        let operation_id = operation.id.clone();
+        tokio::spawn(async move {
+            manager
+                .execute_network_server_deploy(
+                    operation_id,
+                    request_id,
+                    host,
+                    params,
+                    network,
+                    cancel_rx,
+                )
+                .await;
+        });
+        Ok(operation)
+    }
+
     async fn execute_network_connect(
         self: Arc<Self>,
         operation_id: OperationId,
@@ -697,6 +756,120 @@ impl OperationManager {
                 .map_err(|error| SkeinError::internal(format!("serialize deploy result: {error}")))
         });
         self.finish_generic_operation(operation, &request_id, started, value, "deployed");
+    }
+
+    async fn execute_network_server_deploy(
+        self: Arc<Self>,
+        operation_id: OperationId,
+        request_id: RequestId,
+        host: Host,
+        params: NetworkServerDeployParams,
+        network: Arc<NetworkManager>,
+        mut cancel_rx: oneshot::Receiver<()>,
+    ) {
+        let started = Instant::now();
+        let mut operation = match self.repository.get_operation(&operation_id) {
+            Ok(operation) => operation,
+            Err(error) => {
+                tracing::error!(%error, "failed to load server deploy operation");
+                self.remove_running(&operation_id);
+                return;
+            }
+        };
+        operation.status = OperationStatus::Running;
+        operation.started_at = Some(Utc::now());
+        operation.progress = Some(0.05);
+        operation.message = Some("connecting".to_owned());
+        if let Err(error) = self.repository.update_operation(&operation) {
+            tracing::error!(%error, "failed to mark server deploy running");
+            self.remove_running(&operation_id);
+            return;
+        }
+        self.publish_event(
+            topics::OPERATION_UPDATED,
+            operation.id.as_str(),
+            Some(&request_id),
+            &operation,
+        );
+        let result = async {
+            let Some(runtime) = self.exec.as_ref() else {
+                return Err(SkeinError::internal("SSH runtime is not configured"));
+            };
+            let engine = runtime.engine.clone();
+            let server_id = NetworkServerId::new();
+            let local_dir = network.server_data_dir(&server_id);
+            let files = crate::server_deploy::deploy_server(
+                &engine,
+                &host,
+                &params,
+                &local_dir,
+                &mut cancel_rx,
+            )
+            .await?;
+            let (admin_remote_host, admin_remote_port) =
+                match crate::server_deploy::admin_endpoint_from_report(&files.report) {
+                    Ok(endpoint) => endpoint,
+                    Err(error) => {
+                        let _ = std::fs::remove_dir_all(&local_dir);
+                        return Err(error);
+                    }
+                };
+            let (local_port, task) = match network
+                .open_server_tunnel(&host.id, &admin_remote_host, admin_remote_port, None)
+                .await
+            {
+                Ok(tunnel) => tunnel,
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&local_dir);
+                    return Err(error);
+                }
+            };
+            let admin_url = format!("https://127.0.0.1:{local_port}");
+            let server = match network.register_deployed_server(
+                server_id.clone(),
+                host.id.clone(),
+                &params,
+                &files,
+                admin_url.clone(),
+                admin_remote_host,
+                admin_remote_port,
+                local_port,
+            ) {
+                Ok(server) => server,
+                Err(error) => {
+                    task.abort();
+                    let _ = std::fs::remove_dir_all(&local_dir);
+                    return Err(error);
+                }
+            };
+            network.keep_server_tunnel(server_id, task);
+            Ok(NetworkServerDeployResult {
+                host_id: host.id.clone(),
+                server,
+                public_host: params.public_host.trim().to_owned(),
+                network_id: files.network_id,
+                network_name: files.network_name,
+                coordination_url: files.report.coordination_url,
+                relay_url: files.report.relay_url,
+                admin_url,
+                ca_file: files.local_ca_file,
+                admin_cert_file: files.local_admin_cert_file,
+                admin_key_file: files.local_admin_key_file,
+                admin_ca_file: files.local_admin_ca_file,
+                remote_binary_path: files.remote_binary_path,
+                remote_data_dir: files.report.data_dir,
+                log_file: files.report.log_file,
+                pid: files.report.pid,
+                ready: files.report.ready,
+            })
+        }
+        .await;
+        let value = result.and_then(|deployed: NetworkServerDeployResult| {
+            serde_json::to_value(deployed).map_err(|error| {
+                SkeinError::internal(format!("serialize server deploy result: {error}"))
+            })
+        });
+        self.finish_generic_operation(operation, &request_id, started, value, "server deployed");
     }
 
     fn finish_generic_operation(

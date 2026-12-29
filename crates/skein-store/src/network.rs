@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use skein_types::{
-    DirectMode, LoopbackServiceProxy, NetworkGroupId, NetworkId, NetworkServer, NetworkServerId,
-    NodeId, SkeinError, SkeinResult,
+    DirectMode, HostId, LoopbackServiceProxy, NetworkGroupId, NetworkId, NetworkServer,
+    NetworkServerId, NodeId, SkeinError, SkeinResult,
 };
 
 use crate::sqlite::{SqliteStore, format_timestamp, parse_timestamp};
@@ -45,6 +45,15 @@ pub struct StoredMeshGroup {
     #[serde(default)]
     pub all_nodes: bool,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredNetworkServerTunnel {
+    pub server_id: NetworkServerId,
+    pub ssh_host_id: HostId,
+    pub admin_remote_host: String,
+    pub admin_remote_port: u16,
+    pub tunnel_local_port: u16,
 }
 
 impl SqliteStore {
@@ -93,35 +102,101 @@ impl SqliteStore {
     }
 
     pub fn insert_network_server(&self, server: &NetworkServer) -> SkeinResult<()> {
-        let encoded = encode_network_server(server)?;
         let connection = self.lock_connection()?;
-        connection
+        insert_network_server_row(&connection, server, None)
+    }
+
+    pub fn insert_network_server_with_tunnel(
+        &self,
+        server: &NetworkServer,
+        tunnel: &StoredNetworkServerTunnel,
+    ) -> SkeinResult<()> {
+        if tunnel.server_id != server.id {
+            return Err(SkeinError::internal(
+                "network server tunnel metadata does not match server id",
+            ));
+        }
+        let connection = self.lock_connection()?;
+        insert_network_server_row(&connection, server, Some(tunnel))
+    }
+
+    pub fn list_network_server_tunnels(&self) -> SkeinResult<Vec<StoredNetworkServerTunnel>> {
+        let connection = self.lock_connection()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, ssh_host_id, admin_remote_host, admin_remote_port,
+                        tunnel_local_port
+                 FROM network_servers
+                 WHERE ssh_host_id IS NOT NULL
+                   AND admin_remote_host IS NOT NULL
+                   AND admin_remote_port IS NOT NULL
+                   AND tunnel_local_port IS NOT NULL
+                 ORDER BY id",
+            )
+            .map_err(|error| {
+                SkeinError::internal(format!("prepare server tunnels list: {error}"))
+            })?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|error| SkeinError::internal(format!("query server tunnels: {error}")))?;
+        let mut tunnels = Vec::new();
+        for row in rows {
+            let (server_id, host_id, remote_host, remote_port, local_port) =
+                row.map_err(|error| {
+                    SkeinError::internal(format!("read server tunnel row: {error}"))
+                })?;
+            tunnels.push(StoredNetworkServerTunnel {
+                server_id: NetworkServerId::parse(&server_id)
+                    .map_err(|error| SkeinError::internal(error.to_string()))?,
+                ssh_host_id: HostId::parse(&host_id)
+                    .map_err(|error| SkeinError::internal(error.to_string()))?,
+                admin_remote_host: remote_host,
+                admin_remote_port: u16::try_from(remote_port).map_err(|_| {
+                    SkeinError::internal(format!(
+                        "stored server admin_remote_port is out of range: {remote_port}"
+                    ))
+                })?,
+                tunnel_local_port: u16::try_from(local_port).map_err(|_| {
+                    SkeinError::internal(format!(
+                        "stored server tunnel_local_port is out of range: {local_port}"
+                    ))
+                })?,
+            });
+        }
+        Ok(tunnels)
+    }
+
+    pub fn update_network_server_tunnel_local_port(
+        &self,
+        id: &NetworkServerId,
+        local_port: u16,
+        admin_url: &str,
+    ) -> SkeinResult<bool> {
+        let connection = self.lock_connection()?;
+        let changed = connection
             .execute(
-                "INSERT INTO network_servers
-                    (id, name, coordination_url, relay_url, failover_coordination_urls_json,
-                     failover_relay_urls_json, ca_file, network_id, network_name, admin_url,
-                     admin_cert_file, admin_key_file, admin_ca_file, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                "UPDATE network_servers
+                 SET tunnel_local_port = ?2, admin_url = ?3, updated_at = ?4
+                 WHERE id = ?1",
                 params![
-                    server.id.as_str(),
-                    encoded.name,
-                    encoded.coordination_url,
-                    encoded.relay_url,
-                    encoded.failover_coordination_urls_json,
-                    encoded.failover_relay_urls_json,
-                    encoded.ca_file,
-                    encoded.network_id,
-                    encoded.network_name,
-                    encoded.admin_url,
-                    encoded.admin_cert_file,
-                    encoded.admin_key_file,
-                    encoded.admin_ca_file,
-                    encoded.created_at,
-                    encoded.updated_at,
+                    id.as_str(),
+                    i64::from(local_port),
+                    admin_url,
+                    format_timestamp(Utc::now()),
                 ],
             )
-            .map_err(|error| SkeinError::internal(format!("insert network server: {error}")))?;
-        Ok(())
+            .map_err(|error| {
+                SkeinError::internal(format!("update network server tunnel port: {error}"))
+            })?;
+        Ok(changed > 0)
     }
 
     pub fn update_network_server(&self, server: &NetworkServer) -> SkeinResult<bool> {
@@ -525,6 +600,48 @@ fn encode_network_server(server: &NetworkServer) -> SkeinResult<EncodedNetworkSe
     })
 }
 
+fn insert_network_server_row(
+    connection: &rusqlite::Connection,
+    server: &NetworkServer,
+    tunnel: Option<&StoredNetworkServerTunnel>,
+) -> SkeinResult<()> {
+    let encoded = encode_network_server(server)?;
+    connection
+        .execute(
+            "INSERT INTO network_servers
+                (id, name, coordination_url, relay_url, failover_coordination_urls_json,
+                 failover_relay_urls_json, ca_file, network_id, network_name, admin_url,
+                 admin_cert_file, admin_key_file, admin_ca_file, ssh_host_id,
+                 admin_remote_host, admin_remote_port, tunnel_local_port, created_at,
+                 updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                     ?16, ?17, ?18, ?19)",
+            params![
+                server.id.as_str(),
+                encoded.name,
+                encoded.coordination_url,
+                encoded.relay_url,
+                encoded.failover_coordination_urls_json,
+                encoded.failover_relay_urls_json,
+                encoded.ca_file,
+                encoded.network_id,
+                encoded.network_name,
+                encoded.admin_url,
+                encoded.admin_cert_file,
+                encoded.admin_key_file,
+                encoded.admin_ca_file,
+                tunnel.map(|value| value.ssh_host_id.as_str()),
+                tunnel.map(|value| value.admin_remote_host.as_str()),
+                tunnel.map(|value| i64::from(value.admin_remote_port)),
+                tunnel.map(|value| i64::from(value.tunnel_local_port)),
+                encoded.created_at,
+                encoded.updated_at,
+            ],
+        )
+        .map_err(|error| SkeinError::internal(format!("insert network server: {error}")))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,5 +777,62 @@ mod tests {
         assert!(store.delete_network_server(&server.id).unwrap());
         assert!(!store.delete_network_server(&server.id).unwrap());
         assert!(store.get_network_server(&server.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn network_server_tunnel_metadata_round_trips_and_clears_with_server() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let now = Utc::now();
+        let server = NetworkServer {
+            id: NetworkServerId::new(),
+            name: "managed".to_owned(),
+            coordination_url: "quic://public.example:7443".to_owned(),
+            relay_url: Some("quic://public.example:7444".to_owned()),
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+            ca_file: Some("/data/servers/x/ca.crt".to_owned()),
+            network_id: Some(NetworkId::new()),
+            network_name: Some("default".to_owned()),
+            admin_url: Some("https://127.0.0.1:40000".to_owned()),
+            admin_cert_file: Some("/data/servers/x/admin.crt".to_owned()),
+            admin_key_file: Some("/data/servers/x/admin.key".to_owned()),
+            admin_ca_file: Some("/data/servers/x/admin-ca.crt".to_owned()),
+            created_at: now,
+            updated_at: now,
+        };
+        let tunnel = StoredNetworkServerTunnel {
+            server_id: server.id.clone(),
+            ssh_host_id: HostId::new(),
+            admin_remote_host: "127.0.0.1".to_owned(),
+            admin_remote_port: 7445,
+            tunnel_local_port: 40000,
+        };
+        store
+            .insert_network_server_with_tunnel(&server, &tunnel)
+            .unwrap();
+        assert_eq!(
+            store.list_network_server_tunnels().unwrap(),
+            vec![tunnel.clone()]
+        );
+        assert!(
+            store
+                .update_network_server_tunnel_local_port(
+                    &server.id,
+                    40001,
+                    "https://127.0.0.1:40001",
+                )
+                .unwrap()
+        );
+        let updated = store.get_network_server(&server.id).unwrap().unwrap();
+        assert_eq!(
+            updated.admin_url.as_deref(),
+            Some("https://127.0.0.1:40001")
+        );
+        assert_eq!(
+            store.list_network_server_tunnels().unwrap()[0].tunnel_local_port,
+            40001
+        );
+        assert!(store.delete_network_server(&server.id).unwrap());
+        assert!(store.list_network_server_tunnels().unwrap().is_empty());
     }
 }

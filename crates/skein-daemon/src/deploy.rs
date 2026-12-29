@@ -84,57 +84,201 @@ pub(crate) fn resolve_deploy_ca_pem(params: &NodeDeployParams) -> SkeinResult<St
     Ok(pem)
 }
 
-pub(crate) fn locate_agent_binary(explicit: Option<&str>) -> SkeinResult<PathBuf> {
-    if let Some(raw) = explicit.map(str::trim).filter(|value| !value.is_empty()) {
-        return validate_agent_binary(Path::new(raw));
+#[derive(Clone, Copy)]
+pub(crate) struct BinaryLookup<'a> {
+    pub label: &'a str,
+    pub env_vars: &'a [&'a str],
+    pub stem: &'a str,
+    pub target_platform: Option<&'a str>,
+    pub explicit: Option<&'a str>,
+    pub param_name: &'a str,
+    pub validate_size: fn(&Path) -> SkeinResult<PathBuf>,
+}
+
+pub(crate) fn normalize_binary_target_platform(
+    value: Option<&str>,
+) -> SkeinResult<Option<&'static str>> {
+    match value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok(None),
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "linux" => Ok(Some("linux")),
+            "windows" | "win32" => Ok(Some("windows")),
+            "macos" | "darwin" | "osx" => Ok(Some("macos")),
+            _ => Err(SkeinError::validation(format!(
+                "unsupported target platform `{raw}`; expected linux, windows or macos"
+            ))),
+        },
     }
-    for variable in ["SKEIN_AGENT_BIN", "VELA_AGENT_BIN"] {
-        if let Some(value) = std::env::var_os(variable).filter(|value| !value.is_empty()) {
-            let path = PathBuf::from(value);
-            if path.is_file() {
-                return validate_agent_binary(&path);
-            }
-        }
+}
+
+fn binary_candidates(stem: &str, platform: Option<&str>) -> Vec<String> {
+    match platform {
+        Some("windows") => vec![format!("{stem}.exe"), stem.to_owned()],
+        Some(_) => vec![stem.to_owned()],
+        None if cfg!(windows) => vec![format!("{stem}.exe"), stem.to_owned()],
+        None => vec![stem.to_owned()],
     }
-    let names: &[&str] = if cfg!(windows) {
-        &["skein-agent.exe", "skein-agent"]
-    } else {
-        &["skein-agent"]
-    };
+}
+
+pub(crate) fn bundled_binary_directories() -> Vec<PathBuf> {
     let mut directories = Vec::new();
     if let Ok(current) = std::env::current_exe()
         && let Some(parent) = current.parent()
     {
         directories.push(parent.to_path_buf());
+        directories.push(parent.join("linux"));
+        directories.push(parent.join("resources"));
+        directories.push(parent.join("resources").join("linux"));
         if let Some(prefix) = parent.parent() {
             directories.push(prefix.join("bin"));
+            directories.push(prefix.join("bin").join("linux"));
+            directories.push(prefix.join("resources"));
+            directories.push(prefix.join("resources").join("linux"));
             if cfg!(target_os = "macos") {
                 directories.push(prefix.join("Resources"));
+                directories.push(prefix.join("Resources").join("linux"));
                 directories.push(prefix.join("Helpers"));
-            }
-        }
-    }
-    for directory in &directories {
-        for name in names {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return validate_agent_binary(&candidate);
+                directories.push(prefix.join("Helpers").join("linux"));
             }
         }
     }
     if let Some(path_var) = std::env::var_os("PATH") {
-        for directory in std::env::split_paths(&path_var) {
-            for name in names {
-                let candidate = directory.join(name);
-                if candidate.is_file() {
-                    return validate_agent_binary(&candidate);
+        directories.extend(std::env::split_paths(&path_var));
+    }
+    let mut seen = std::collections::HashSet::new();
+    directories
+        .into_iter()
+        .filter(|directory| seen.insert(directory.clone()))
+        .collect()
+}
+
+pub(crate) fn locate_platform_binary(lookup: &BinaryLookup<'_>) -> SkeinResult<PathBuf> {
+    let env_values = lookup
+        .env_vars
+        .iter()
+        .map(|variable| {
+            std::env::var_os(variable)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .collect::<Vec<_>>();
+    let directories = bundled_binary_directories();
+    locate_platform_binary_in(lookup, &env_values, &directories)
+}
+
+pub(crate) fn locate_platform_binary_in(
+    lookup: &BinaryLookup<'_>,
+    env_values: &[Option<PathBuf>],
+    directories: &[PathBuf],
+) -> SkeinResult<PathBuf> {
+    let requested_platform = normalize_binary_target_platform(lookup.target_platform)?;
+    if let Some(raw) = lookup
+        .explicit
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = (lookup.validate_size)(Path::new(raw))?;
+        return ensure_binary_platform(path, requested_platform, lookup.label);
+    }
+    for value in env_values.iter().flatten() {
+        if value.is_file() {
+            let path = (lookup.validate_size)(value)?;
+            return ensure_binary_platform(path, requested_platform, lookup.label);
+        }
+    }
+    let names = binary_candidates(lookup.stem, requested_platform);
+    let (found, incompatible) = search_binary_in_directories(
+        directories,
+        &names,
+        requested_platform,
+        lookup.validate_size,
+    )?;
+    if let Some(path) = found {
+        return Ok(path);
+    }
+    let env_hint = lookup
+        .env_vars
+        .first()
+        .map(|variable| format!(" or set {variable}"))
+        .unwrap_or_default();
+    let mut message = format!(
+        "cannot locate a {} {} binary; pass {}{}; searched bundled directories and PATH",
+        requested_platform.unwrap_or(std::env::consts::OS),
+        lookup.label,
+        lookup.param_name,
+        env_hint
+    );
+    if !incompatible.is_empty() {
+        message.push_str("; found matching names for another platform: ");
+        message.push_str(&incompatible.join(", "));
+    }
+    Err(SkeinError::validation(message))
+}
+
+fn search_binary_in_directories(
+    directories: &[PathBuf],
+    names: &[String],
+    expected_platform: Option<&str>,
+    validate_size: fn(&Path) -> SkeinResult<PathBuf>,
+) -> SkeinResult<(Option<PathBuf>, Vec<String>)> {
+    let mut incompatible = Vec::new();
+    for directory in directories {
+        for name in names {
+            let candidate = directory.join(name);
+            if !candidate.is_file() {
+                continue;
+            }
+            let candidate = validate_size(&candidate)?;
+            match detect_agent_binary_platform(&candidate) {
+                Ok(platform) if expected_platform.is_none_or(|expected| expected == platform) => {
+                    return Ok((Some(candidate), incompatible));
+                }
+                Ok(platform) => incompatible.push(format!("{} ({platform})", candidate.display())),
+                Err(_) => {
+                    incompatible.push(format!("{} (unrecognized header)", candidate.display()))
                 }
             }
         }
     }
-    Err(SkeinError::validation(
-        "cannot locate skein-agent; pass agent_binary_path or set SKEIN_AGENT_BIN",
-    ))
+    Ok((None, incompatible))
+}
+
+fn ensure_binary_platform(
+    path: PathBuf,
+    expected_platform: Option<&str>,
+    label: &str,
+) -> SkeinResult<PathBuf> {
+    let actual = detect_agent_binary_platform(&path)?;
+    if let Some(expected_platform) = expected_platform
+        && actual != expected_platform
+    {
+        let detail = match actual {
+            "windows" => "a Windows PE executable",
+            "macos" => "a macOS Mach-O executable",
+            "linux" => "a Linux ELF executable",
+            _ => "an unsupported executable",
+        };
+        return Err(SkeinError::validation(format!(
+            "{label} binary {} is {detail}, but target platform is {expected_platform}",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+pub(crate) fn locate_agent_binary(
+    explicit: Option<&str>,
+    target_platform: Option<&str>,
+) -> SkeinResult<PathBuf> {
+    locate_platform_binary(&BinaryLookup {
+        label: "Agent",
+        env_vars: &["SKEIN_AGENT_BIN", "VELA_AGENT_BIN"],
+        stem: "skein-agent",
+        target_platform,
+        explicit,
+        param_name: "agent_binary_path",
+        validate_size: validate_agent_binary,
+    })
 }
 
 fn validate_agent_binary(path: &Path) -> SkeinResult<PathBuf> {
@@ -162,17 +306,11 @@ fn validate_agent_binary(path: &Path) -> SkeinResult<PathBuf> {
 pub(crate) fn detect_agent_binary_platform(path: &Path) -> SkeinResult<&'static str> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path).map_err(|error| {
-        SkeinError::validation(format!(
-            "cannot read agent binary {}: {error}",
-            path.display()
-        ))
+        SkeinError::validation(format!("cannot read binary {}: {error}", path.display()))
     })?;
     let mut magic = [0_u8; 4];
     let read = file.read(&mut magic).map_err(|error| {
-        SkeinError::validation(format!(
-            "cannot read agent binary {}: {error}",
-            path.display()
-        ))
+        SkeinError::validation(format!("cannot read binary {}: {error}", path.display()))
     })?;
     let head = &magic[..read];
     if head.starts_with(b"MZ") {
@@ -193,7 +331,7 @@ pub(crate) fn detect_agent_binary_platform(path: &Path) -> SkeinResult<&'static 
         return Ok("macos");
     }
     Err(SkeinError::validation(format!(
-        "cannot determine platform of agent binary {} from its file header",
+        "cannot determine platform of binary {} from its file header",
         path.display()
     )))
 }
@@ -1029,7 +1167,7 @@ async fn deploy_steps(
     })
 }
 
-async fn upload(
+pub(crate) async fn upload(
     connection: &SshConnection,
     local_path: &Path,
     remote_path: &str,
@@ -1064,7 +1202,7 @@ async fn upload(
     Ok(())
 }
 
-async fn run_checked(
+pub(crate) async fn run_checked(
     connection: &SshConnection,
     command: &str,
     cancel: Option<&mut oneshot::Receiver<()>>,
@@ -1074,7 +1212,7 @@ async fn run_checked(
     require_success(&outcome, label)
 }
 
-async fn remote_exec(
+pub(crate) async fn remote_exec(
     connection: &SshConnection,
     command: &str,
     cancel: Option<&mut oneshot::Receiver<()>>,
@@ -1119,7 +1257,10 @@ async fn remote_exec_with_stdin(
     }
 }
 
-fn require_success(outcome: &skein_core::ssh::ExecOutcome, label: &str) -> SkeinResult<()> {
+pub(crate) fn require_success(
+    outcome: &skein_core::ssh::ExecOutcome,
+    label: &str,
+) -> SkeinResult<()> {
     if outcome.exit_status == Some(0) {
         return Ok(());
     }
@@ -1170,7 +1311,7 @@ pub(crate) fn sha256_file(path: &Path) -> SkeinResult<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn shq(value: &str) -> String {
+pub(crate) fn shq(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
@@ -1259,10 +1400,76 @@ mod tests {
         let binary = directory.path().join("skein-agent");
         std::fs::write(&binary, b"\x7FELFfake-agent-binary").unwrap();
         assert_eq!(
-            locate_agent_binary(Some(binary.to_str().unwrap())).unwrap(),
+            locate_agent_binary(Some(binary.to_str().unwrap()), None).unwrap(),
             binary
         );
-        assert!(locate_agent_binary(Some("definitely-missing-skein-agent")).is_err());
+        assert!(
+            locate_agent_binary(Some("definitely-missing-skein-agent"), Some("linux")).is_err()
+        );
+    }
+
+    #[test]
+    fn locate_agent_binary_finds_bundled_linux_binary_and_rejects_wrong_platform() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let linux_dir = root.join("linux");
+        std::fs::create_dir_all(&linux_dir).unwrap();
+        let linux_agent = linux_dir.join("skein-agent");
+        std::fs::write(&linux_agent, b"\x7FELFlinux-agent").unwrap();
+        let windows_agent = root.join("skein-agent.exe");
+        std::fs::write(&windows_agent, b"MZwindows-agent").unwrap();
+
+        let lookup = BinaryLookup {
+            label: "Agent",
+            env_vars: &["SKEIN_AGENT_BIN"],
+            stem: "skein-agent",
+            target_platform: Some("linux"),
+            explicit: None,
+            param_name: "agent_binary_path",
+            validate_size: validate_agent_binary,
+        };
+        let found =
+            locate_platform_binary_in(&lookup, &[None], &[root.to_path_buf(), linux_dir.clone()])
+                .unwrap();
+        assert_eq!(found, linux_agent);
+
+        let from_env =
+            locate_platform_binary_in(&lookup, &[Some(linux_agent.clone())], &[root.to_path_buf()])
+                .unwrap();
+        assert_eq!(from_env, linux_agent);
+
+        let mismatch = locate_platform_binary_in(
+            &BinaryLookup {
+                explicit: Some(windows_agent.to_str().unwrap()),
+                ..lookup
+            },
+            &[None],
+            &[root.to_path_buf()],
+        )
+        .unwrap_err();
+        assert!(
+            mismatch.message.contains("Windows PE"),
+            "{}",
+            mismatch.message
+        );
+        assert!(
+            mismatch.message.contains("target platform is linux"),
+            "{}",
+            mismatch.message
+        );
+
+        let wrong_named = root.join("skein-agent");
+        std::fs::write(&wrong_named, b"MZwindows-agent").unwrap();
+        let missing =
+            locate_platform_binary_in(&lookup, &[None], &[root.to_path_buf()]).unwrap_err();
+        assert!(
+            missing
+                .message
+                .contains("cannot locate a linux Agent binary"),
+            "{}",
+            missing.message
+        );
+        assert!(missing.message.contains("(windows)"), "{}", missing.message);
     }
 
     #[test]

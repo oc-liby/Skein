@@ -1,9 +1,9 @@
 //! Daemon-owned local virtual-LAN node runtime, status snapshots, event
 //! forwarding, and deployment/admin entrypoints.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -17,19 +17,20 @@ use skein_agent::{
     NodeEvent, NodeRuntimeConfig, RunningNode, enroll_agent, render_install_command, start_node,
     validate_agent_config,
 };
-use skein_core::{HealthRepository, OperationRepository};
+use skein_core::ssh::SshEngine;
+use skein_core::{HealthRepository, HostRepository, OperationRepository};
 use skein_network::crypto::parse_certificates_pem;
 use skein_network::protocol::ClientRuntimeConfig;
 use skein_server::AdminClient;
-use skein_store::{SqliteStore, StoredMeshGroup, StoredNetworkConfig};
+use skein_store::{SqliteStore, StoredMeshGroup, StoredNetworkConfig, StoredNetworkServerTunnel};
 use skein_types::{
-    AgentConfig, DirectMode, ErrorCode, EventEnvelope, NetworkConfig, NetworkConnectParams,
+    AgentConfig, DirectMode, ErrorCode, EventEnvelope, HostId, NetworkConfig, NetworkConnectParams,
     NetworkGroup, NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupDeleteResult,
     NetworkGroupList, NetworkGroupListParams, NetworkGroupUpdateParams, NetworkMeshGroup,
     NetworkNodeList, NetworkRuntimeState, NetworkServer, NetworkServerCreateParams,
-    NetworkServerDeleteResult, NetworkServerId, NetworkServerList, NetworkServerNode,
-    NetworkServerNodeList, NetworkServerNodesParams, NetworkServerUpdateParams, NetworkStatus,
-    NetworkSummary, NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams,
+    NetworkServerDeleteResult, NetworkServerDeployParams, NetworkServerId, NetworkServerList,
+    NetworkServerNode, NetworkServerNodeList, NetworkServerNodesParams, NetworkServerUpdateParams,
+    NetworkStatus, NetworkSummary, NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams,
     NetworkTokenCreateResult, NodeAgentExportParams, NodeAgentExportResult, NodeEnrollParams,
     NodeEnrollResult, NodeId, NodeInstallCommandParams, NodeInstallCommandResult, NodeRevokeParams,
     NodeRevokeResult, NodeState, PathKind, PeerPathState, ServerEndpoints, SkeinError, SkeinResult,
@@ -51,13 +52,20 @@ struct NetworkManagerState {
     last_error: Option<SkeinError>,
 }
 
+struct ServerTunnelEntry {
+    task: JoinHandle<()>,
+}
+
 pub struct NetworkManager {
     store: Arc<SqliteStore>,
     events: EventBus,
     node_dir: PathBuf,
     state: Mutex<NetworkManagerState>,
+    ssh_engine: Mutex<Option<Weak<SshEngine>>>,
+    server_tunnels: Mutex<HashMap<NetworkServerId, ServerTunnelEntry>>,
 }
 
+#[derive(Debug)]
 pub struct AgentExportPlan {
     pub platform: String,
     pub source_binary_path: PathBuf,
@@ -82,6 +90,8 @@ impl NetworkManager {
             events,
             node_dir: data_dir.join("network"),
             state: Mutex::new(NetworkManagerState::default()),
+            ssh_engine: Mutex::new(None),
+            server_tunnels: Mutex::new(HashMap::new()),
         })
     }
 
@@ -91,6 +101,158 @@ impl NetworkManager {
 
     fn data_dir(&self) -> &Path {
         self.node_dir.parent().unwrap_or(&self.node_dir)
+    }
+
+    pub(crate) fn server_data_dir(&self, server_id: &NetworkServerId) -> PathBuf {
+        self.data_dir().join("servers").join(server_id.as_str())
+    }
+
+    pub fn attach_ssh_engine(&self, engine: Arc<SshEngine>) {
+        if let Ok(mut state) = self.ssh_engine.lock() {
+            *state = Some(Arc::downgrade(&engine));
+        }
+    }
+
+    pub fn restore_server_tunnels(self: &Arc<Self>) {
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let tunnels = match manager.store.list_network_server_tunnels() {
+                Ok(tunnels) => tunnels,
+                Err(error) => {
+                    tracing::warn!(
+                        code = %error.code,
+                        "failed to list saved server admin tunnels"
+                    );
+                    return;
+                }
+            };
+            for tunnel in tunnels {
+                let already_open = manager
+                    .server_tunnels
+                    .lock()
+                    .map(|entries| entries.contains_key(&tunnel.server_id))
+                    .unwrap_or(false);
+                if already_open {
+                    continue;
+                }
+                match manager
+                    .open_server_tunnel(
+                        &tunnel.ssh_host_id,
+                        &tunnel.admin_remote_host,
+                        tunnel.admin_remote_port,
+                        Some(tunnel.tunnel_local_port),
+                    )
+                    .await
+                {
+                    Ok((local_port, task)) => {
+                        let admin_url = format!("https://127.0.0.1:{local_port}");
+                        if local_port != tunnel.tunnel_local_port
+                            && let Err(error) =
+                                manager.store.update_network_server_tunnel_local_port(
+                                    &tunnel.server_id,
+                                    local_port,
+                                    &admin_url,
+                                )
+                        {
+                            tracing::warn!(
+                                code = %error.code,
+                                server_id = %tunnel.server_id,
+                                "failed to persist restored server tunnel port"
+                            );
+                        }
+                        manager.keep_server_tunnel(tunnel.server_id, task);
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            code = %error.code,
+                            server_id = %tunnel.server_id,
+                            "failed to restore server admin tunnel"
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    pub(crate) async fn open_server_tunnel(
+        &self,
+        host_id: &HostId,
+        remote_host: &str,
+        remote_port: u16,
+        preferred_local_port: Option<u16>,
+    ) -> SkeinResult<(u16, JoinHandle<()>)> {
+        let engine = self
+            .ssh_engine
+            .lock()
+            .ok()
+            .and_then(|state| state.as_ref().and_then(Weak::upgrade))
+            .ok_or_else(|| SkeinError::internal("SSH engine is not attached for server tunnel"))?;
+        let host = self.store.get_host(host_id)?;
+        let connection = Arc::new(engine.connect(&host).await?);
+        crate::server_deploy::start_local_admin_tunnel(
+            connection,
+            remote_host,
+            remote_port,
+            preferred_local_port,
+        )
+        .await
+    }
+
+    pub(crate) fn keep_server_tunnel(&self, server_id: NetworkServerId, task: JoinHandle<()>) {
+        if let Ok(mut tunnels) = self.server_tunnels.lock()
+            && let Some(previous) = tunnels.insert(server_id, ServerTunnelEntry { task })
+        {
+            previous.task.abort();
+        }
+    }
+
+    pub fn close_server_tunnel(&self, server_id: &NetworkServerId) {
+        if let Ok(mut tunnels) = self.server_tunnels.lock()
+            && let Some(entry) = tunnels.remove(server_id)
+        {
+            entry.task.abort();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_deployed_server(
+        &self,
+        server_id: NetworkServerId,
+        host_id: HostId,
+        params: &NetworkServerDeployParams,
+        files: &crate::server_deploy::DeployedServerFiles,
+        admin_url: String,
+        admin_remote_host: String,
+        admin_remote_port: u16,
+        tunnel_local_port: u16,
+    ) -> SkeinResult<NetworkServer> {
+        let input = NetworkServerCreateParams {
+            name: params.name.clone(),
+            coordination_url: files.report.coordination_url.clone(),
+            relay_url: files.report.relay_url.clone(),
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+            ca_file: Some(files.local_ca_file.clone()),
+            network_id: Some(files.network_id.clone()),
+            network_name: Some(files.network_name.clone()),
+            admin_url: Some(admin_url),
+            admin_cert_file: Some(files.local_admin_cert_file.clone()),
+            admin_key_file: Some(files.local_admin_key_file.clone()),
+            admin_ca_file: Some(files.local_admin_ca_file.clone()),
+        };
+        let normalized = normalize_network_server_config(&input)?;
+        let now = Utc::now();
+        let server = normalized.into_server(server_id.clone(), now, now);
+        let tunnel = StoredNetworkServerTunnel {
+            server_id,
+            ssh_host_id: host_id,
+            admin_remote_host,
+            admin_remote_port,
+            tunnel_local_port,
+        };
+        self.store
+            .insert_network_server_with_tunnel(&server, &tunnel)?;
+        Ok(server)
     }
 
     pub fn stored_config(&self) -> SkeinResult<Option<StoredNetworkConfig>> {
@@ -234,6 +396,7 @@ impl NetworkManager {
         &self,
         id: &NetworkServerId,
     ) -> SkeinResult<NetworkServerDeleteResult> {
+        self.close_server_tunnel(id);
         if !self.store.delete_network_server(id)? {
             return Err(SkeinError::not_found(format!(
                 "network server {id} not found"
@@ -935,7 +1098,11 @@ impl NetworkManager {
             params.ca_file.as_deref(),
         )?;
         parse_certificates_pem(&ca_pem)?;
-        let platform = std::env::consts::OS.to_owned();
+        let source_binary_path = crate::deploy::locate_agent_binary(
+            params.agent_binary_path.as_deref(),
+            params.platform.as_deref(),
+        )?;
+        let platform = crate::deploy::detect_agent_binary_platform(&source_binary_path)?.to_owned();
         let default_data_dir = agent_default_data_dir(&platform).to_owned();
         let relay_url = params
             .relay_url
@@ -975,8 +1142,6 @@ impl NetworkManager {
                 "service_proxies require the virtual network interface; enable TUN or remove them",
             ));
         }
-        let source_binary_path =
-            crate::deploy::locate_agent_binary(params.agent_binary_path.as_deref())?;
         if platform == "windows" && !crate::deploy::binary_embeds_wintun(&source_binary_path)? {
             return Err(SkeinError::validation(format!(
                 "skein-agent binary {} does not embed wintun.dll; Windows single-file export requires a self-contained build (run scripts/fetch-wintun.ps1 or set SKEIN_WINTUN_DLL before building skein-agent)",
@@ -1011,7 +1176,7 @@ impl NetworkManager {
             .len();
         let binary_sha256 = crate::deploy::sha256_file(&source_binary_path)?;
         let output_dir = resolve_export_dir(params.output_dir.as_deref(), self.data_dir())?;
-        let default_file_name = if cfg!(windows) {
+        let default_file_name = if platform == "windows" {
             "skein-agent.exe"
         } else {
             "skein-agent"
@@ -2006,6 +2171,97 @@ mod tests {
             resolve_export_target(&absolute, "skein-agent", &sha, &source).unwrap();
         assert_eq!(name, "skein-agent-2");
         assert_eq!(reused, absolute.join("skein-agent-2"));
+    }
+
+    fn export_params(binary: &Path, platform: Option<&str>, ca_pem: &str) -> NodeAgentExportParams {
+        NodeAgentExportParams {
+            network_id: NetworkId::parse("net_00000000000000000000000000000001").unwrap(),
+            node_name: "office-node".to_owned(),
+            coordination_url: "quic://coord.example:7443".to_owned(),
+            relay_url: Some("quic://relay.example:7444".to_owned()),
+            failover_coordination_urls: Vec::new(),
+            failover_relay_urls: Vec::new(),
+            enrollment_token: "skein_enroll_export_secret".to_owned(),
+            ca_file: None,
+            ca_cert_pem: Some(ca_pem.to_owned()),
+            agent_binary_path: Some(binary.display().to_string()),
+            platform: platform.map(str::to_owned),
+            output_dir: None,
+            direct_mode: DirectMode::Auto,
+            enable_tun: true,
+            service_proxies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn export_platform_follows_binary_header_instead_of_host_os() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SqliteStore::open(&directory.path().join("skein.db")).unwrap());
+        let manager = NetworkManager::new(store, EventBus::new(), directory.path().to_path_buf());
+        let ca = skein_network::crypto::CertificateAuthority::generate("export-test-ca").unwrap();
+        let ca_pem = ca.cert_pem().to_owned();
+
+        let linux_binary = directory.path().join("skein-agent-linux");
+        let mut elf = vec![0_u8; 64];
+        elf[..4].copy_from_slice(b"\x7FELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        std::fs::write(&linux_binary, elf).unwrap();
+        let plan = manager
+            .plan_agent_export(&export_params(&linux_binary, None, &ca_pem))
+            .unwrap();
+        assert_eq!(plan.platform, "linux");
+        assert_eq!(plan.default_data_dir, "~/.local/share/skein-agent");
+        assert_eq!(
+            plan.log_file_hint,
+            "~/.local/share/skein-agent/logs/agent.log"
+        );
+        assert_eq!(plan.stop_command_hint, "./skein-agent stop");
+        assert_eq!(plan.file_name, "skein-agent");
+
+        let mismatch = manager
+            .plan_agent_export(&export_params(&linux_binary, Some("windows"), &ca_pem))
+            .unwrap_err();
+        assert!(
+            mismatch.message.contains("target platform is windows"),
+            "{}",
+            mismatch.message
+        );
+
+        let windows_binary = directory.path().join("skein-agent-windows.exe");
+        let mut pe = b"MZ".to_vec();
+        pe.extend_from_slice(b"SKEIN-WINTUN-EMBEDDED-V1\nMZfake-payload");
+        std::fs::write(&windows_binary, pe).unwrap();
+        let plan = manager
+            .plan_agent_export(&export_params(&windows_binary, Some("windows"), &ca_pem))
+            .unwrap();
+        assert_eq!(plan.platform, "windows");
+        assert_eq!(plan.default_data_dir, r"C:\ProgramData\Skein\Agent");
+        assert_eq!(
+            plan.log_file_hint,
+            r"C:\ProgramData\Skein\Agent\logs\agent.log"
+        );
+        assert_eq!(plan.stop_command_hint, "skein-agent.exe stop");
+        assert_eq!(plan.file_name, "skein-agent.exe");
+
+        let macho_binary = directory.path().join("skein-agent-macos");
+        std::fs::write(&macho_binary, [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]).unwrap();
+        let plan = manager
+            .plan_agent_export(&export_params(&macho_binary, Some("macos"), &ca_pem))
+            .unwrap();
+        assert_eq!(plan.platform, "macos");
+        assert_eq!(
+            plan.default_data_dir,
+            "~/Library/Application Support/Skein/Agent"
+        );
+        assert_eq!(
+            plan.log_file_hint,
+            "~/Library/Application Support/Skein/Agent/logs/agent.log"
+        );
+        assert_eq!(plan.stop_command_hint, "./skein-agent stop");
+        assert_eq!(plan.file_name, "skein-agent");
     }
 
     fn server_params() -> NetworkServerCreateParams {
