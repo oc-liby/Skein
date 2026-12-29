@@ -23,12 +23,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential pkg-config libssl-dev \
+            build-essential pkg-config libssl-dev musl-tools \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev libxdo-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: x86_64-unknown-linux-musl
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -53,12 +54,28 @@ jobs:
           python3 scripts/generate-supply-chain.py --check
       - name: Build Linux packages
         run: ./scripts/package-linux.sh
+      - name: Build Linux sidecars for Windows packages
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-musl \
+            -p skein-agent -p skein-server -p skein-daemon -p skein-cli
+          mkdir -p dist/linux-sidecars
+          for binary in skein-agent skein-server skein-daemon skein; do
+            install -m 0755 "target/x86_64-unknown-linux-musl/release/${binary}" \
+              "dist/linux-sidecars/${binary}"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
           path: dist/linux/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-sidecars
+          path: dist/linux-sidecars/*
+          if-no-files-found: error
 
   windows:
+    needs: linux
     runs-on: windows-latest
     env:
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
@@ -90,13 +107,23 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
           $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
           "SKEIN_WINDOWS_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-sidecars
+          path: linux-sidecars
       - name: Build Windows installers and portable archive
         shell: pwsh
-        run: ./scripts/package-windows.ps1
+        run: |
+          ./scripts/package-windows.ps1 `
+            -LinuxAgentBinary "$env:GITHUB_WORKSPACE\linux-sidecars\skein-agent" `
+            -LinuxServerBinary "$env:GITHUB_WORKSPACE\linux-sidecars\skein-server" `
+            -LinuxDaemonBinary "$env:GITHUB_WORKSPACE\linux-sidecars\skein-daemon" `
+            -LinuxCliBinary "$env:GITHUB_WORKSPACE\linux-sidecars\skein"
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
           path: dist/windows/*
+          if-no-files-found: error
 
   macos:
     runs-on: macos-14
@@ -140,6 +167,7 @@ jobs:
         with:
           name: release-macos
           path: dist/macos/*
+          if-no-files-found: error
 
   publish:
     needs: [linux, windows, macos]
@@ -148,7 +176,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          path: downloaded
+          name: release-linux
+          path: downloaded/release-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: downloaded/release-windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: downloaded/release-macos
       - name: Assemble release directory
         run: |
           set -euo pipefail
@@ -204,6 +241,7 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_INPUT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -212,15 +250,19 @@ jobs:
             VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
             TAG="v${VERSION}-draft-${GITHUB_RUN_NUMBER}"
           fi
-          DRAFT_FLAG="--draft"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${{ github.event_name }}" == "push" ]]; then
-            DRAFT_FLAG=""
+          DRAFT_ARGS=()
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DRAFT_INPUT}" == "true" ]]; then
+            DRAFT_ARGS=(--draft)
+          fi
+          NOTES_ARGS=(--generate-notes)
+          if [[ -f dist/release/RELEASE_NOTES.md ]]; then
+            NOTES_ARGS=(--notes-file dist/release/RELEASE_NOTES.md)
           fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/release/* --clobber
           else
             gh release create "${TAG}" dist/release/* \
               --title "Skein ${TAG}" \
-              --notes-file dist/release/RELEASE_NOTES.md \
-              ${DRAFT_FLAG}
+              "${NOTES_ARGS[@]}" \
+              "${DRAFT_ARGS[@]}"
           fi
