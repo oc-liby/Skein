@@ -120,6 +120,7 @@ interface AppStoreValue {
   credentialStatus: CredentialStatus | null;
   sessions: Session[];
   sessionsLoaded: boolean;
+  activeSessionId: string | null;
   operations: Operation[];
   operationsTotal: number;
   networkStatus: NetworkStatus | null;
@@ -162,6 +163,7 @@ interface AppStoreValue {
   refreshSettings: () => Promise<void>;
   upsertHost: (host: Host) => void;
   upsertSession: (session: Session) => void;
+  selectSession: (id: string | null) => void;
   removeSession: (id: string) => void;
   upsertOperation: (operation: Operation) => void;
   upsertSetting: (item: SettingItem) => void;
@@ -230,6 +232,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [operationsTotal, setOperationsTotal] = useState(0);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
@@ -441,8 +444,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setSessionsLoaded(true);
   }, []);
 
+  const selectSession = useCallback((id: string | null) => {
+    setActiveSessionId(id);
+  }, []);
+
   const removeSession = useCallback((id: string) => {
     setSessions((current) => removeById(current, id));
+    setActiveSessionId((current) => (current === id ? null : current));
   }, []);
 
   const upsertOperation = useCallback((operation: Operation) => {
@@ -811,6 +819,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const openHostSession = useCallback(
     async (host: Pick<Host, "id" | "encoding">): Promise<boolean> => {
+      const existing =
+        sessions.find(
+          (session) =>
+            session.kind === "ssh" &&
+            session.host_id === host.id &&
+            session.status === "connected",
+        ) ??
+        sessions.find(
+          (session) =>
+            session.kind === "ssh" &&
+            session.host_id === host.id &&
+            session.status !== "closed" &&
+            session.status !== "failed",
+        );
+      if (existing) {
+        setActiveSessionId(existing.id);
+        navigate("hosts");
+        return true;
+      }
       try {
         const session = await daemonApi.sessionOpen(
           {
@@ -822,8 +849,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           { idempotency_key: newIdempotencyKey("gui-session-open") },
         );
         upsertSession(session);
+        setActiveSessionId(session.id);
         showToast({ tone: "success", title: t("sessions.opened") });
-        navigate("hosts", "sessions");
+        navigate("hosts");
         return true;
       } catch (error) {
         showToast({
@@ -834,7 +862,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [navigate, showToast, t, upsertSession],
+    [navigate, sessions, showToast, t, upsertSession],
   );
 
   const clearIntent = useCallback(() => setIntent(null), []);
@@ -938,6 +966,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       credentialStatus,
       sessions,
       sessionsLoaded,
+      activeSessionId,
       operations,
       operationsTotal,
       networkStatus,
@@ -978,6 +1007,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       refreshSettings,
       upsertHost,
       upsertSession,
+      selectSession,
       removeSession,
       upsertOperation,
       upsertSetting,
@@ -992,6 +1022,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }),
     [
       activeView,
+      activeSessionId,
       autostartBusy,
       bridgeStatus,
       bridgeStatusKnown,
@@ -1040,6 +1071,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       removeSession,
       sessions,
       sessionsLoaded,
+      selectSession,
       settings,
       settingsSection,
       setHostsSection,

@@ -38,11 +38,19 @@ function sessionDotClass(status: Session["status"]): string {
   return "offline";
 }
 
-export function SessionsPage({ active }: { active: boolean }) {
+export function SessionsPage({
+  active,
+  embedded = false,
+}: {
+  active: boolean;
+  embedded?: boolean;
+}) {
   const { t } = useI18n();
   const { resolved: theme } = useTheme();
   const {
     sessions,
+    activeSessionId,
+    selectSession,
     hosts,
     bridgeStatus,
     intent,
@@ -54,7 +62,6 @@ export function SessionsPage({ active }: { active: boolean }) {
     navigate,
   } = useAppStore();
 
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState(false);
   const [closeTarget, setCloseTarget] = useState<Session | null>(null);
   const [closing, setClosing] = useState(false);
@@ -73,19 +80,20 @@ export function SessionsPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (sessions.length === 0) {
-      setActiveSessionId(null);
+      if (activeSessionId !== null) selectSession(null);
       return;
     }
-    setActiveSessionId((current) => {
-      if (current && sessions.some((session) => session.id === current)) {
-        return current;
-      }
-      const preferred =
-        sessions.find((session) => session.status === "connected") ??
-        sessions[0];
-      return preferred.id;
-    });
-  }, [sessions]);
+    if (
+      activeSessionId &&
+      sessions.some((session) => session.id === activeSessionId)
+    ) {
+      return;
+    }
+    const preferred =
+      sessions.find((session) => session.status === "connected") ??
+      sessions[0];
+    selectSession(preferred.id);
+  }, [activeSessionId, selectSession, sessions]);
 
   useEffect(() => {
     if (active && intent === "open-session") {
@@ -138,7 +146,7 @@ export function SessionsPage({ active }: { active: boolean }) {
       });
       removeSession(closeTarget.id);
       if (activeSessionId === closeTarget.id) {
-        setActiveSessionId(null);
+        selectSession(null);
       }
       setCloseTarget(null);
       showToast({ tone: "success", title: t("sessions.closed") });
@@ -182,7 +190,7 @@ export function SessionsPage({ active }: { active: boolean }) {
     ) : null;
 
   return (
-    <div className="page sessions-page">
+    <div className={embedded ? "ssh-terminal-pane" : "page sessions-page"}>
       <div className="session-tabs-bar" role="tablist" aria-label={t("sessions.tabs")}>
         {sessions.map((session) => (
           <button
@@ -191,7 +199,7 @@ export function SessionsPage({ active }: { active: boolean }) {
             role="tab"
             aria-selected={activeSession?.id === session.id}
             className={`session-tab${activeSession?.id === session.id ? " active" : ""}`}
-            onClick={() => setActiveSessionId(session.id)}
+            onClick={() => selectSession(session.id)}
             title={sessionTargetLabel(session)}
           >
             <span className={`bridge-dot ${sessionDotClass(session.status)}`} />
@@ -341,7 +349,7 @@ export function SessionsPage({ active }: { active: boolean }) {
           onClose={() => setOpenDialog(false)}
           onOpened={(session) => {
             upsertSession(session);
-            setActiveSessionId(session.id);
+            selectSession(session.id);
             setOpenDialog(false);
             showToast({ tone: "success", title: t("sessions.opened") });
           }}

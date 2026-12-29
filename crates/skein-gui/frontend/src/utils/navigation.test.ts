@@ -29,12 +29,12 @@ describe("navigation model", () => {
   it("maps legacy stored views onto the new primary views and sub-sections", () => {
     expect(resolveStoredLocation("sessions")).toEqual({
       view: "hosts",
-      hostsSection: "sessions",
+      hostsSection: "list",
       settingsSection: "settings",
     });
     expect(resolveStoredLocation("files")).toEqual({
       view: "hosts",
-      hostsSection: "files",
+      hostsSection: "list",
       settingsSection: "settings",
     });
     expect(resolveStoredLocation("operations")).toEqual({
@@ -58,11 +58,11 @@ describe("navigation model", () => {
     const current = { hostsSection: "list" as const, settingsSection: "updates" as const };
     expect(resolveNavigation("hosts", "sessions", current)).toMatchObject({
       view: "hosts",
-      hostsSection: "sessions",
+      hostsSection: "list",
     });
     expect(resolveNavigation("hosts", "host:host_abc", current)).toMatchObject({
       view: "hosts",
-      hostsSection: "files",
+      hostsSection: "list",
     });
     expect(resolveNavigation("hosts", "new-host", current)).toMatchObject({
       view: "hosts",
@@ -93,14 +93,14 @@ describe("navigation model", () => {
         hostsSection: "sessions",
         settingsSection: "settings",
       }),
-    ).toBe("sessions");
+    ).toBe("hosts");
     expect(
       locationStorageValue({
         view: "hosts",
         hostsSection: "files",
         settingsSection: "settings",
       }),
-    ).toBe("files");
+    ).toBe("hosts");
     expect(
       locationStorageValue({
         view: "settings",

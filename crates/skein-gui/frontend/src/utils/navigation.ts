@@ -45,13 +45,15 @@ const DEFAULT_SECTIONS: SectionState = {
 /**
  * 将 localStorage 中的视图标识还原为一级入口 + 二级子页，
  * 同时兼容重构前保存的 sessions/files/operations/credentials 旧值。
+ * SSH 页面已合并为单一工作区（左主机列表、右终端与折叠文件浏览），
+ * 旧 sessions/files 值统一回到 hosts。
  */
 export function resolveStoredLocation(stored: string | null): AppLocation {
   switch (stored) {
     case "sessions":
-      return { view: "hosts", hostsSection: "sessions", settingsSection: "settings" };
+      return { view: "hosts", hostsSection: "list", settingsSection: "settings" };
     case "files":
-      return { view: "hosts", hostsSection: "files", settingsSection: "settings" };
+      return { view: "hosts", hostsSection: "list", settingsSection: "settings" };
     case "operations":
       return { view: "settings", hostsSection: "list", settingsSection: "operations" };
     case "credentials":
@@ -80,27 +82,6 @@ export function resolveNavigation(
   current: SectionState = DEFAULT_SECTIONS,
 ): AppLocation {
   if (view === "hosts") {
-    if (!intent) {
-      return {
-        view,
-        hostsSection: "list",
-        settingsSection: current.settingsSection,
-      };
-    }
-    if (intent === "sessions" || intent === "open-session") {
-      return {
-        view,
-        hostsSection: "sessions",
-        settingsSection: current.settingsSection,
-      };
-    }
-    if (intent === "files" || intent.startsWith("host:")) {
-      return {
-        view,
-        hostsSection: "files",
-        settingsSection: current.settingsSection,
-      };
-    }
     return {
       view,
       hostsSection: "list",
@@ -139,12 +120,6 @@ export function resolveNavigation(
  * 将当前二级子页映射为兼容旧版的 skein.view 存储值，刷新后保持所在页面。
  */
 export function locationStorageValue(location: AppLocation): string {
-  if (location.view === "hosts" && location.hostsSection === "sessions") {
-    return "sessions";
-  }
-  if (location.view === "hosts" && location.hostsSection === "files") {
-    return "files";
-  }
   if (location.view === "settings" && location.settingsSection === "operations") {
     return "operations";
   }

@@ -2,7 +2,6 @@ import type { LucideIcon } from "lucide-react";
 import {
   AlertTriangle,
   ArrowLeftRight,
-  FileUp,
   Globe2,
   Languages,
   LayoutDashboard,
@@ -12,26 +11,19 @@ import {
   RefreshCw,
   Server,
   Settings,
-  SquareTerminal,
   Sun,
 } from "lucide-react";
 import { Toasts } from "./components/Toasts";
 import { useI18n, type MessageKey } from "./i18n";
-import { FilesPage } from "./pages/FilesPage";
 import { ForwardPage } from "./pages/ForwardPage";
 import { HostsPage } from "./pages/hosts/HostsPage";
 import { NetworkPage } from "./pages/NetworkPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { SessionsPage } from "./pages/sessions/SessionsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAppStore, type ViewId } from "./state/store";
 import { useTheme } from "./state/theme";
 import { formatDateTime } from "./utils/format";
-import {
-  SYSTEM_VIEWS,
-  WORKSPACE_VIEWS,
-  type HostsSection,
-} from "./utils/navigation";
+import { SYSTEM_VIEWS, WORKSPACE_VIEWS } from "./utils/navigation";
 
 interface ViewMeta {
   title: MessageKey;
@@ -78,11 +70,8 @@ export default function App() {
     health,
     versionInfo,
     hosts,
-    sessions,
     forwards,
     activeView,
-    hostsSection,
-    setHostsSection,
     navigate,
     refreshAll,
     refreshing,
@@ -92,9 +81,6 @@ export default function App() {
   } = useAppStore();
 
   const activeMeta = VIEW_META[activeView];
-  const openSessions = sessions.filter(
-    (session) => session.status !== "closed" && session.status !== "failed",
-  ).length;
   const dotClass = bridgeStatus.daemon_connected
     ? "online"
     : bridgeStatus.state === "connecting" ||
@@ -123,31 +109,6 @@ export default function App() {
     }
     return null;
   };
-
-  const hostsSubnavItems: Array<{
-    id: HostsSection;
-    label: MessageKey;
-    icon: LucideIcon;
-    count?: number | null;
-  }> = [
-    {
-      id: "list",
-      label: "nav.hosts.tabHosts",
-      icon: Server,
-      count: hosts.length > 0 ? hosts.length : null,
-    },
-    {
-      id: "sessions",
-      label: "nav.hosts.tabSessions",
-      icon: SquareTerminal,
-      count: openSessions > 0 ? openSessions : null,
-    },
-    {
-      id: "files",
-      label: "nav.hosts.tabFiles",
-      icon: FileUp,
-    },
-  ];
 
   const renderNavItem = (view: ViewId) => {
     const meta = VIEW_META[view];
@@ -236,39 +197,41 @@ export default function App() {
         </aside>
 
         <div className="workspace">
-          <header className="topbar">
-            <div className="topbar-title">
-              <h1>{t(activeMeta.title)}</h1>
-              <p className="topbar-subtitle">{t(activeMeta.subtitle)}</p>
-            </div>
-            <div className="topbar-actions">
-              <span className="updated-at">
-                {t("common.lastUpdated")}{" "}
-                {lastRefreshAt ? formatDateTime(lastRefreshAt, locale) : "—"}
-              </span>
-              {!bridgeStatus.daemon_connected && bridgeStatusKnown ? (
+          {activeView !== "hosts" ? (
+            <header className="topbar">
+              <div className="topbar-title">
+                <h1>{t(activeMeta.title)}</h1>
+                <p className="topbar-subtitle">{t(activeMeta.subtitle)}</p>
+              </div>
+              <div className="topbar-actions">
+                <span className="updated-at">
+                  {t("common.lastUpdated")}{" "}
+                  {lastRefreshAt ? formatDateTime(lastRefreshAt, locale) : "—"}
+                </span>
+                {!bridgeStatus.daemon_connected && bridgeStatusKnown ? (
+                  <button
+                    type="button"
+                    className="btn secondary sm"
+                    onClick={() => void reconnectBridge()}
+                  >
+                    {t("connection.reconnect")}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn secondary sm"
-                  onClick={() => void reconnectBridge()}
+                  onClick={() => void refreshAll()}
+                  disabled={refreshing || !bridgeStatus.daemon_connected}
                 >
-                  {t("connection.reconnect")}
+                  <RefreshCw
+                    size={14}
+                    className={refreshing ? "spin-icon" : undefined}
+                  />
+                  {t("common.refresh")}
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn secondary sm"
-                onClick={() => void refreshAll()}
-                disabled={refreshing || !bridgeStatus.daemon_connected}
-              >
-                <RefreshCw
-                  size={14}
-                  className={refreshing ? "spin-icon" : undefined}
-                />
-                {t("common.refresh")}
-              </button>
-            </div>
-          </header>
+              </div>
+            </header>
+          ) : null}
 
           {showConnectionBanner ? (
             <div className="connection-banner" role="alert">
@@ -334,59 +297,15 @@ export default function App() {
             </div>
           ) : null}
 
-          {activeView === "hosts" ? (
-            <div
-              className="view-subnav"
-              role="tablist"
-              aria-label={t("nav.hosts.tabsLabel")}
-            >
-              {hostsSubnavItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={hostsSection === item.id}
-                    className={`view-subtab${hostsSection === item.id ? " active" : ""}`}
-                    onClick={() => setHostsSection(item.id)}
-                  >
-                    <Icon size={14} />
-                    <span>{t(item.label)}</span>
-                    {item.count !== undefined && item.count !== null ? (
-                      <span className="tab-count">{item.count}</span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-
           <main className="content">
-            <div
-              className={
-                activeView === "hosts" && hostsSection === "sessions"
-                  ? "page-layer"
-                  : "page-layer hidden"
-              }
-            >
-              <SessionsPage
-                active={activeView === "hosts" && hostsSection === "sessions"}
-              />
-            </div>
-            {activeView === "overview" ? (
-              <div className="page-layer">
-                <OverviewPage />
-              </div>
-            ) : null}
-            {activeView === "hosts" && hostsSection === "list" ? (
+            {activeView === "hosts" ? (
               <div className="page-layer">
                 <HostsPage />
               </div>
             ) : null}
-            {activeView === "hosts" && hostsSection === "files" ? (
+            {activeView === "overview" ? (
               <div className="page-layer">
-                <FilesPage />
+                <OverviewPage />
               </div>
             ) : null}
             {activeView === "network" ? (

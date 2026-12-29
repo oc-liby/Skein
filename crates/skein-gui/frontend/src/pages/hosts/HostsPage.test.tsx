@@ -7,14 +7,16 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Host, NetworkServer } from "../../api/types";
+import type { Host, NetworkServer, Session } from "../../api/types";
 import { I18nProvider } from "../../i18n";
+import { ThemeProvider } from "../../state/theme";
 import { NETWORK_CONNECTED_SERVERS_STORAGE_KEY } from "../../utils/networkServers";
 import { HostsPage } from "./HostsPage";
 
 const mocks = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   hostList: vi.fn(),
+  sftpList: vi.fn(),
   networkServerList: vi.fn(),
   networkTest: vi.fn(),
   networkServerNodes: vi.fn(),
@@ -24,9 +26,14 @@ vi.mock("../../state/store", () => ({
   useAppStore: () => mocks.state,
 }));
 
+vi.mock("../sessions/TerminalView", () => ({
+  TerminalView: () => null,
+}));
+
 vi.mock("../../api/daemon", () => ({
   daemonApi: {
     hostList: mocks.hostList,
+    sftpList: mocks.sftpList,
     networkServerList: mocks.networkServerList,
     networkTest: mocks.networkTest,
     networkServerNodes: mocks.networkServerNodes,
@@ -38,10 +45,15 @@ vi.mock("../../api/daemon", () => ({
     credentialImport: vi.fn(),
     credentialDelete: vi.fn(),
     sessionOpen: vi.fn(),
+    sessionClose: vi.fn(),
+    sessionResize: vi.fn(),
     groupCreate: vi.fn(),
     groupUpdate: vi.fn(),
     hostExport: vi.fn(),
     hostImport: vi.fn(),
+    sftpPut: vi.fn(),
+    sftpGet: vi.fn(),
+    operationCancel: vi.fn(),
   },
 }));
 
@@ -55,6 +67,31 @@ const sampleHost = {
   tags: [],
   revision: 1,
 } as unknown as Host;
+
+const sampleSession = {
+  id: "sess_1",
+  kind: "ssh",
+  host_id: sampleHost.id,
+  host_name: sampleHost.name,
+  hostname: sampleHost.hostname,
+  port: sampleHost.port,
+  username: sampleHost.username,
+  title: "Prod",
+  status: "connected",
+  encoding: "utf-8",
+  term: "xterm-256color",
+  cols: 120,
+  rows: 32,
+  output_buffer_bytes: 0,
+  output_start_offset: 0,
+  output_end_offset: 0,
+  output_buffered_bytes: 0,
+  output_dropped_bytes: 0,
+  output_seq: 0,
+  reconnect_attempts: 0,
+  created_at: "2026-12-30T00:00:00Z",
+  updated_at: "2026-12-30T00:00:00Z",
+} as unknown as Session;
 
 const sampleServer: NetworkServer = {
   id: "nsrv_00000000000000000000000000000001",
@@ -80,7 +117,10 @@ function baseStore(overrides: Record<string, unknown> = {}) {
     groups: [],
     credentials: [],
     operations: [],
-    sessions: [],
+    sessions: [] as Session[],
+    activeSessionId: null as string | null,
+    selectSession: vi.fn(),
+    sftpProgress: {},
     dataRevision: 0,
     intent: null,
     clearIntent: vi.fn(),
@@ -93,23 +133,64 @@ function baseStore(overrides: Record<string, unknown> = {}) {
       reconnect_attempts: 0,
       last_event_seq: 0,
     },
+    bridgeStatusKnown: true,
+    lastRefreshAt: "2026-12-30T03:33:50Z",
+    refreshing: false,
+    refreshAll: vi.fn().mockResolvedValue(undefined),
     refreshHosts: vi.fn().mockResolvedValue(undefined),
     refreshGroups: vi.fn().mockResolvedValue(undefined),
     refreshCredentials: vi.fn().mockResolvedValue(undefined),
+    refreshOperations: vi.fn().mockResolvedValue(undefined),
+    refreshSessions: vi.fn().mockResolvedValue(undefined),
     upsertHost: vi.fn(),
+    upsertSession: vi.fn(),
+    removeSession: vi.fn(),
     upsertOperation: vi.fn(),
     waitForOperation: vi.fn().mockResolvedValue(null),
+    cancelOperation: vi.fn().mockResolvedValue(null),
     openHostSession: vi.fn().mockResolvedValue(true),
+    reconnectBridge: vi.fn().mockResolvedValue(undefined),
     navigate: vi.fn(),
     showToast: vi.fn(),
     ...overrides,
   };
 }
 
+function renderPage() {
+  return render(
+    <ThemeProvider>
+      <I18nProvider>
+        <HostsPage />
+      </I18nProvider>
+    </ThemeProvider>,
+  );
+}
+
+function renderWithDefaultHost() {
+  mocks.hostList.mockResolvedValue({
+    items: [sampleHost],
+    total: 1,
+    limit: 200,
+    offset: 0,
+  });
+  mocks.state = baseStore({ hosts: [sampleHost] });
+  return renderPage();
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem("skein.language", "zh");
   mocks.hostList.mockReset();
+  mocks.sftpList.mockReset().mockResolvedValue({
+    result: {
+      path: "/home/deploy",
+      entries: [],
+      total_entries: 0,
+      returned_entries: 0,
+      max_entries: 1000,
+      truncated: false,
+    },
+  });
   mocks.networkServerList.mockReset().mockResolvedValue({ items: [] });
   mocks.networkTest.mockReset().mockResolvedValue({
     ok: true,
@@ -135,7 +216,106 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("HostsPage", () => {
-  it("renders host cards with connect action and keeps management collapsed", async () => {
+  it("renders the top menu bar, host sidebar, terminal tabs and a collapsed file browser", async () => {
+    const user = userEvent.setup();
+    mocks.hostList.mockResolvedValue({
+      items: [sampleHost],
+      total: 1,
+      limit: 200,
+      offset: 0,
+    });
+    mocks.state = baseStore({
+      hosts: [sampleHost],
+      sessions: [sampleSession],
+      activeSessionId: sampleSession.id,
+    });
+
+    renderPage();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    expect(
+      within(sidebar).getByText("deploy@prod.example.com:22"),
+    ).toBeInTheDocument();
+    expect(within(sidebar).getByText("已连接")).toBeInTheDocument();
+    expect(
+      within(sidebar).getByRole("button", { name: "连接" }),
+    ).toBeInTheDocument();
+
+    const banner = screen.getByRole("banner");
+    expect(
+      within(banner).getByRole("heading", { name: "SSH 连接", level: 1 }),
+    ).toBeInTheDocument();
+    expect(within(banner).getByText(/上次全量刷新/)).toBeInTheDocument();
+    expect(
+      within(banner).getByRole("button", { name: "管理" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).getByRole("button", { name: "刷新" }),
+    ).toBeInTheDocument();
+    expect(
+      within(banner).getByRole("button", { name: "新建 SSH 连接" }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByRole("tablist", { name: "SSH 连接分区" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "文件传输" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "一键部署 Agent" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("请先在虚拟局域网连接服务器"),
+    ).not.toBeInTheDocument();
+
+    const sessionTabs = screen.getByRole("tablist", { name: "会话标签" });
+    expect(
+      within(sessionTabs).getByRole("tab", { name: /Prod/ }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    const expandButton = screen.getByRole("button", {
+      name: "展开文件浏览",
+    });
+    expect(expandButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("远端目录")).not.toBeInTheDocument();
+    expect(mocks.sftpList).not.toHaveBeenCalled();
+
+    expect(
+      screen.queryByText("分组、标签与导入导出"),
+    ).not.toBeInTheDocument();
+    await user.click(within(banner).getByRole("button", { name: "管理" }));
+    expect(
+      screen.getByText("分组、标签与导入导出"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导入" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "导出" })).toBeInTheDocument();
+
+    await user.click(expandButton);
+    expect(
+      await screen.findByRole("button", { name: "收起文件浏览" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("远端目录")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.sftpList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          host_id: sampleHost.id,
+          path: ".",
+        }),
+      ),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "收起文件浏览" }),
+    );
+    expect(screen.queryByText("远端目录")).not.toBeInTheDocument();
+
+    await user.click(within(banner).getByRole("button", { name: "刷新" }));
+    expect(mocks.state.refreshAll).toHaveBeenCalled();
+  });
+
+  it("opens deploy dialogs from the host menu while the top bar stays clean", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem(
       NETWORK_CONNECTED_SERVERS_STORAGE_KEY,
@@ -144,43 +324,20 @@ describe("HostsPage", () => {
       ]),
     );
     mocks.networkServerList.mockResolvedValue({ items: [sampleServer] });
-    mocks.hostList.mockResolvedValue({
-      items: [sampleHost],
-      total: 1,
-      limit: 200,
-      offset: 0,
-    });
-    mocks.state = baseStore({ hosts: [sampleHost] });
+    renderWithDefaultHost();
 
-    render(
-      <I18nProvider>
-        <HostsPage />
-      </I18nProvider>,
-    );
-
-    expect(await screen.findByText("Prod")).toBeInTheDocument();
-    expect(screen.getByText("deploy@prod.example.com:22")).toBeInTheDocument();
-    expect(screen.getByText("未测试")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "连接" })).toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "一键部署 Agent" }),
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "一键部署 Agent" }),
-      ).toBeEnabled(),
-    );
-    expect(
-      screen.queryByText("分组、标签与导入导出"),
+      screen.queryByRole("button", { name: "一键部署 Agent" }),
     ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "管理" }));
-    expect(screen.getByText("分组、标签与导入导出")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "导入" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "导出" })).toBeInTheDocument();
+    expect(
+      screen.queryByText("请先在虚拟局域网连接服务器"),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     for (const label of [
+      "连接",
       "编辑",
       "复制地址",
       "测试连接",
@@ -193,10 +350,12 @@ describe("HostsPage", () => {
         screen.getByRole("menuitem", { name: label }),
       ).toBeInTheDocument();
     }
+    const deployAgent = screen.getByRole("menuitem", {
+      name: "一键部署 Agent",
+    });
+    await waitFor(() => expect(deployAgent).toBeEnabled());
 
-    await user.click(
-      screen.getByRole("menuitem", { name: "一键部署 Agent" }),
-    );
+    await user.click(deployAgent);
     expect(
       await screen.findByRole("heading", { name: "一键部署 Agent" }),
     ).toBeInTheDocument();
@@ -216,81 +375,38 @@ describe("HostsPage", () => {
     await user.click(
       within(serverDialog).getByRole("button", { name: "取消" }),
     );
-
-    await user.click(screen.getByRole("button", { name: "连接" }));
-    expect(mocks.state.openHostSession).toHaveBeenCalledWith(sampleHost);
   });
 
-  it("shows an empty-state guide that opens the three-step wizard", async () => {
+  it("explains deploy Agent availability only inside the host menu", async () => {
     const user = userEvent.setup();
-    mocks.hostList.mockResolvedValue({
-      items: [],
-      total: 0,
-      limit: 200,
-      offset: 0,
-    });
-    mocks.state = baseStore();
+    renderWithDefaultHost();
 
-    render(
-      <I18nProvider>
-        <HostsPage />
-      </I18nProvider>,
-    );
-
-    expect(await screen.findByText("还没有 SSH 主机")).toBeInTheDocument();
-    const newButtons = screen.getAllByRole("button", {
-      name: "新建 SSH 连接",
-    });
-    await user.click(newButtons[newButtons.length - 1]);
-
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "新建 SSH 连接" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("连接到哪台服务器？")).toBeInTheDocument();
-  });
-
-  it("disables deploy Agent actions and explains how to connect a server", async () => {
-    const user = userEvent.setup();
-    mocks.hostList.mockResolvedValue({
-      items: [sampleHost],
-      total: 1,
-      limit: 200,
-      offset: 0,
-    });
-    mocks.state = baseStore({ hosts: [sampleHost] });
-
-    render(
-      <I18nProvider>
-        <HostsPage />
-      </I18nProvider>,
-    );
-
-    expect(await screen.findByText("Prod")).toBeInTheDocument();
-    const topDeploy = screen.getByRole("button", {
-      name: "一键部署 Agent",
-    });
-    await waitFor(() => expect(topDeploy).toBeDisabled());
-    expect(topDeploy).toHaveAttribute(
-      "title",
-      "请先在虚拟局域网连接服务器",
-    );
+      screen.queryByRole("button", { name: "一键部署 Agent" }),
+    ).not.toBeInTheDocument();
     expect(
-      await screen.findByText("请先在虚拟局域网连接服务器"),
-    ).toBeInTheDocument();
-    expect(mocks.networkTest).not.toHaveBeenCalled();
+      screen.queryByText("请先在虚拟局域网连接服务器"),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     const menuDeploy = screen.getByRole("menuitem", {
       name: "一键部署 Agent",
     });
-    expect(menuDeploy).toBeDisabled();
+    await waitFor(() => expect(menuDeploy).toBeDisabled());
     expect(menuDeploy).toHaveAttribute(
       "title",
       "请先在虚拟局域网连接服务器",
     );
+    expect(
+      screen.queryByText("请先在虚拟局域网连接服务器"),
+    ).not.toBeInTheDocument();
+    expect(mocks.networkTest).not.toHaveBeenCalled();
   });
 
   it("keeps deploy Agent disabled for a stale localStorage connection", async () => {
+    const user = userEvent.setup();
     window.localStorage.setItem(
       NETWORK_CONNECTED_SERVERS_STORAGE_KEY,
       JSON.stringify([
@@ -299,26 +415,19 @@ describe("HostsPage", () => {
     );
     mocks.networkServerList.mockResolvedValue({ items: [sampleServer] });
     mocks.networkTest.mockRejectedValue(new Error("coordination offline"));
-    mocks.hostList.mockResolvedValue({
-      items: [sampleHost],
-      total: 1,
-      limit: 200,
-      offset: 0,
+    renderWithDefaultHost();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    const menuDeploy = screen.getByRole("menuitem", {
+      name: "一键部署 Agent",
     });
-    mocks.state = baseStore({ hosts: [sampleHost] });
-
-    render(
-      <I18nProvider>
-        <HostsPage />
-      </I18nProvider>,
+    await waitFor(() => expect(menuDeploy).toBeDisabled());
+    expect(menuDeploy).toHaveAttribute(
+      "title",
+      "请先在虚拟局域网连接服务器",
     );
-
-    expect(
-      await screen.findByText("请先在虚拟局域网连接服务器"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "一键部署 Agent" }),
-    ).toBeDisabled();
     expect(mocks.networkTest).toHaveBeenCalledWith(
       expect.objectContaining({
         coordination_url: sampleServer.coordination_url,
@@ -328,5 +437,92 @@ describe("HostsPage", () => {
       }),
     );
     expect(mocks.networkServerNodes).not.toHaveBeenCalled();
+  });
+
+  it("opens or switches terminal sessions from the host row, connect button and tabs", async () => {
+    const user = userEvent.setup();
+    mocks.hostList.mockResolvedValue({
+      items: [sampleHost],
+      total: 1,
+      limit: 200,
+      offset: 0,
+    });
+    mocks.state = baseStore({
+      hosts: [sampleHost],
+      sessions: [sampleSession],
+      activeSessionId: sampleSession.id,
+    });
+    renderPage();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    const rowMain = within(sidebar).getByTitle(
+      "Prod · deploy@prod.example.com:22",
+    );
+    expect(rowMain).toHaveAttribute("aria-current", "true");
+
+    await user.click(rowMain);
+    expect(mocks.state.openHostSession).toHaveBeenCalledWith(sampleHost);
+
+    await user.click(
+      within(sidebar).getByRole("button", { name: "连接" }),
+    );
+    expect(mocks.state.openHostSession).toHaveBeenCalledTimes(2);
+
+    const sessionTabs = screen.getByRole("tablist", { name: "会话标签" });
+    await user.click(within(sessionTabs).getByRole("tab", { name: /Prod/ }));
+    expect(mocks.state.selectSession).toHaveBeenCalledWith(sampleSession.id);
+  });
+
+  it("opens the file browser for a host from its row menu", async () => {
+    const user = userEvent.setup();
+    renderWithDefaultHost();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(await within(sidebar).findByText("Prod")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "文件传输" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "收起文件浏览" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("远端目录")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mocks.sftpList).toHaveBeenCalledWith(
+        expect.objectContaining({ host_id: sampleHost.id }),
+      ),
+    );
+  });
+
+  it("shows an empty-state guide and opens the wizard from the top menu bar", async () => {
+    const user = userEvent.setup();
+    mocks.hostList.mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 200,
+      offset: 0,
+    });
+    mocks.state = baseStore();
+    renderPage();
+
+    const sidebar = screen.getByRole("complementary", { name: "SSH 主机" });
+    expect(
+      await within(sidebar).findByText("还没有 SSH 主机"),
+    ).toBeInTheDocument();
+    expect(
+      within(sidebar).getAllByRole("button", { name: "新建 SSH 连接" }).length,
+    ).toBeGreaterThan(0);
+
+    const banner = screen.getByRole("banner");
+    await user.click(
+      within(banner).getByRole("button", { name: "新建 SSH 连接" }),
+    );
+
+    expect(
+      screen.getByRole("heading", { name: "新建 SSH 连接" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("连接到哪台服务器？")).toBeInTheDocument();
   });
 });

@@ -55,7 +55,13 @@ function activeStatus(status: string): boolean {
   return status === "queued" || status === "running";
 }
 
-export function FilesPage() {
+export function FilesPage({
+  embedded = false,
+  initialHostId = null,
+}: {
+  embedded?: boolean;
+  initialHostId?: string | null;
+} = {}) {
   const { t, locale } = useI18n();
   const {
     hosts,
@@ -63,8 +69,6 @@ export function FilesPage() {
     operations,
     sftpProgress,
     bridgeStatus,
-    intent,
-    clearIntent,
     upsertOperation,
     waitForOperation,
     cancelOperation,
@@ -100,6 +104,7 @@ export function FilesPage() {
   const [directoryError, setDirectoryError] = useState<string | null>(null);
   const directoryRequest = useRef(0);
   const submitKey = useRef<{ signature: string; key: string } | null>(null);
+  const appliedInitialHost = useRef<string | null>(null);
   const browserTarget = useMemo(() => {
     if (targetMode === "host") {
       return hostId ? { host_id: hostId } : null;
@@ -119,6 +124,15 @@ export function FilesPage() {
   }, [hostId, hosts]);
 
   useEffect(() => {
+    if (!initialHostId || appliedInitialHost.current === initialHostId) return;
+    if (!hosts.some((host) => host.id === initialHostId)) return;
+    appliedInitialHost.current = initialHostId;
+    setTargetMode("host");
+    setHostId(initialHostId);
+    setPreview(null);
+  }, [hosts, initialHostId]);
+
+  useEffect(() => {
     if (!sessionId && connectedSessions.length > 0) {
       setSessionId(connectedSessions[0].id);
     }
@@ -130,17 +144,6 @@ export function FilesPage() {
       setTargetMode("host");
     }
   }, [connectedSessions, hostId, hosts.length, sessionId, targetMode]);
-
-  useEffect(() => {
-    if (intent?.startsWith("host:")) {
-      const id = intent.slice("host:".length);
-      if (hosts.some((host) => host.id === id)) {
-        setTargetMode("host");
-        setHostId(id);
-      }
-      clearIntent();
-    }
-  }, [clearIntent, hosts, intent]);
 
   const loadRemoteDirectory = async (
     path: string,
@@ -486,23 +489,25 @@ export function FilesPage() {
   const currentDirectory = listing?.path ?? remoteDirectory;
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h2>{t("files.title")}</h2>
-          <p>{t("files.desc")}</p>
+    <div className={embedded ? "files-page files-page-embedded" : "page"}>
+      {!embedded ? (
+        <div className="page-head">
+          <div>
+            <h2>{t("files.title")}</h2>
+            <p>{t("files.desc")}</p>
+          </div>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => void refreshOperations().catch(() => {})}
+          >
+            <RefreshCw size={14} />
+            {t("common.refresh")}
+          </button>
         </div>
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => void refreshOperations().catch(() => {})}
-        >
-          <RefreshCw size={14} />
-          {t("common.refresh")}
-        </button>
-      </div>
+      ) : null}
 
-      <section className="card" style={{ marginBottom: 14 }}>
+      <section className="card" style={{ marginBottom: embedded ? 10 : 14 }}>
         <div className="card-header">
           <div>
             <h3>{t("files.browserTitle")}</h3>
