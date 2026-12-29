@@ -98,6 +98,8 @@ export default function App() {
     preference === "system" ? Monitor : preference === "light" ? Sun : Moon;
   const version =
     versionInfo?.version ?? health?.version ?? bridgeStatus.daemon_version ?? "0.1.0";
+  const protocolVersion =
+    bridgeStatus.protocol_version ?? health?.protocol_version ?? 1;
 
   const badgeFor = (view: ViewId): number | null => {
     if (view === "hosts") return hosts.length;
@@ -114,13 +116,16 @@ export default function App() {
     const meta = VIEW_META[view];
     const Icon = meta.icon;
     const badge = badgeFor(view);
+    const active = activeView === view;
     return (
       <button
         key={view}
         type="button"
-        className={`nav-item${activeView === view ? " active" : ""}`}
+        className={`nav-item${active ? " active" : ""}`}
         onClick={() => navigate(view)}
         title={`${t(meta.title)} — ${t(meta.subtitle)}`}
+        aria-label={t(meta.title)}
+        aria-current={active ? "page" : undefined}
       >
         <span className="nav-icon">
           <Icon size={16} />
@@ -141,9 +146,12 @@ export default function App() {
 
   return (
     <>
-      <div className="app-shell">
-        <aside className="sidebar">
-          <div className="sidebar-brand">
+      <div
+        className="app-shell"
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        <header className="app-menubar">
+          <div className="menubar-brand">
             <div className="brand-mark" aria-hidden="true">
               S
             </div>
@@ -153,52 +161,58 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="sidebar-nav" aria-label="main navigation">
-            <div className="nav-group">
-              <div className="nav-section-label">{t("nav.section.manage")}</div>
-              {WORKSPACE_VIEWS.map(renderNavItem)}
-            </div>
-            <div className="nav-group">
-              <div className="nav-section-label">{t("nav.section.system")}</div>
-              {SYSTEM_VIEWS.map(renderNavItem)}
-            </div>
+          <nav className="menubar-nav" aria-label="main navigation">
+            {WORKSPACE_VIEWS.map(renderNavItem)}
+            <span className="menubar-separator" aria-hidden="true" />
+            {SYSTEM_VIEWS.map(renderNavItem)}
           </nav>
 
-          <div className="sidebar-footer">
-            <div className="bridge-pill" title={bridgeStatus.endpoint}>
-              <span className={`bridge-dot ${dotClass}`} />
+          <div className="menubar-actions">
+            <div
+              className="bridge-pill"
+              title={bridgeStatus.endpoint}
+              aria-label={bridgeLabel}
+            >
+              <span className={`bridge-dot ${dotClass}`} aria-hidden="true" />
               <span>{bridgeLabel}</span>
             </div>
-            <div className="sidebar-tools">
-              <button
-                type="button"
-                className="sidebar-tool"
-                onClick={cyclePreference}
-                title={`${t("theme.switch")}: ${t(`theme.${preference}`)}`}
-              >
-                <ThemeIcon size={14} />
-                <span>{t(`theme.${preference}`)}</span>
-              </button>
-              <button
-                type="button"
-                className="sidebar-tool"
-                onClick={toggleLanguage}
-                title={t("language.switch")}
-              >
-                <Languages size={14} />
-                <span>{language === "zh" ? t("language.en") : t("language.zh")}</span>
-              </button>
-            </div>
-            <div className="sidebar-version">
+            <button
+              type="button"
+              className="menubar-tool"
+              onClick={cyclePreference}
+              title={`${t("theme.switch")}: ${t(`theme.${preference}`)}`}
+              aria-label={`${t("theme.switch")}: ${t(`theme.${preference}`)}`}
+            >
+              <ThemeIcon size={14} />
+              <span>{t(`theme.${preference}`)}</span>
+            </button>
+            <button
+              type="button"
+              className="menubar-tool"
+              onClick={toggleLanguage}
+              title={t("language.switch")}
+              aria-label={`${t("language.switch")}: ${
+                language === "zh" ? t("language.en") : t("language.zh")
+              }`}
+            >
+              <Languages size={14} />
+              <span>
+                {language === "zh" ? t("language.en") : t("language.zh")}
+              </span>
+            </button>
+            <div
+              className="menubar-version"
+              title={`${t("app.version")} v${version} · IPC v${protocolVersion}`}
+            >
               <span>v{version}</span>
-              <span>IPC v{bridgeStatus.protocol_version ?? health?.protocol_version ?? 1}</span>
+              <span>IPC v{protocolVersion}</span>
             </div>
           </div>
-        </aside>
+        </header>
 
         <div className="workspace">
           {activeView !== "hosts" ? (
-            <header className="topbar">
+            <div className="topbar">
               <div className="topbar-title">
                 <h1>{t(activeMeta.title)}</h1>
                 <p className="topbar-subtitle">{t(activeMeta.subtitle)}</p>
@@ -230,7 +244,7 @@ export default function App() {
                   {t("common.refresh")}
                 </button>
               </div>
-            </header>
+            </div>
           ) : null}
 
           {showConnectionBanner ? (
