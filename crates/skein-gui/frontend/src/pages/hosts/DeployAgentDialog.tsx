@@ -21,6 +21,11 @@ import { useI18n } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { newIdempotencyKey } from "../../utils/ids";
 import {
+  hasNetworkServerAdminCredentials,
+  networkServerAdminParams,
+  verifyNetworkServerConnection,
+} from "../../utils/networkServerConnection";
+import {
   loadActiveServerId,
   loadConnectedServerRecords,
 } from "../../utils/networkServers";
@@ -48,15 +53,6 @@ interface DeployResultView {
 function defaultNodeName(host: Host): string {
   const raw = (host.name || host.hostname.split(".")[0] || "node").trim();
   return raw.slice(0, 64);
-}
-
-function hasAdminCredentials(server: NetworkServer): boolean {
-  return Boolean(
-    server.admin_url?.trim() &&
-      server.admin_cert_file?.trim() &&
-      server.admin_key_file?.trim() &&
-      server.admin_ca_file?.trim(),
-  );
 }
 
 export function DeployAgentDialog({
@@ -95,6 +91,10 @@ export function DeployAgentDialog({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DeployResultView | null>(null);
   const [refreshingDirectory, setRefreshingDirectory] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<
+    "idle" | "checking" | "connected" | "failed"
+  >("idle");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -117,6 +117,7 @@ export function DeployAgentDialog({
           const chosen =
             available.find((server) => server.id === preferredId) ??
             available[0];
+          setConnectionStatus("checking");
           setSelectedServerId(chosen.id);
           setCaFile(chosen.ca_file ?? "");
         }
@@ -141,6 +142,38 @@ export function DeployAgentDialog({
   const selectedServer =
     servers.find((server) => server.id === selectedServerId) ?? null;
 
+  useEffect(() => {
+    if (!selectedServer) {
+      setConnectionStatus("idle");
+      setConnectionError(null);
+      return;
+    }
+    if (!bridgeStatus.daemon_connected) {
+      setConnectionStatus("failed");
+      setConnectionError(t("deploy.daemonUnavailable"));
+      return;
+    }
+    let cancelled = false;
+    setConnectionStatus("checking");
+    setConnectionError(null);
+    void verifyNetworkServerConnection(selectedServer, {
+      missingAdmin: t("deploy.serverMissingAdmin"),
+      testFailed: t("deploy.connectionTestFailed"),
+    })
+      .then(() => {
+        if (!cancelled) setConnectionStatus("connected");
+      })
+      .catch((cause) => {
+        if (!cancelled) {
+          setConnectionError(errorMessage(cause));
+          setConnectionStatus("failed");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeStatus.daemon_connected, selectedServer, t]);
+
   const localAddressForNode = (nodeId: string | null) => {
     if (!nodeId) return null;
     const forward = (forwards ?? []).find(
@@ -150,6 +183,8 @@ export function DeployAgentDialog({
   };
 
   const handleSelectServer = (id: string) => {
+    setConnectionStatus("checking");
+    setConnectionError(null);
     setSelectedServerId(id);
     const server = servers.find((item) => item.id === id);
     setCaFile(server?.ca_file ?? "");
@@ -165,19 +200,11 @@ export function DeployAgentDialog({
     setError(null);
   };
 
-  const adminParams = (server: NetworkServer) => ({
-    server_url: server.admin_url?.trim() ?? "",
-    admin_cert_file: server.admin_cert_file?.trim() ?? "",
-    admin_key_file: server.admin_key_file?.trim() ?? "",
-    admin_ca_file: server.admin_ca_file?.trim() ?? "",
-    network_id: server.network_id?.trim() ?? "",
-  });
-
   const findDirectoryNode = async (
     server: NetworkServer,
     targetName: string,
   ): Promise<{ node?: NetworkServerNode; error?: string }> => {
-    const params = adminParams(server);
+    const params = networkServerAdminParams(server);
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         const listing = await daemonApi.networkServerNodes(params);
@@ -206,12 +233,19 @@ export function DeployAgentDialog({
       setError(t("deploy.noServersTitle"));
       return;
     }
+    if (connectionStatus !== "connected") {
+      setError(t("deploy.connectionFailedHint"));
+      return;
+    }
     const targetNodeName = nodeName.trim();
     if (!targetNodeName) {
       setError(t("deploy.nodeNameRequired"));
       return;
     }
-    if (!hasAdminCredentials(selectedServer) || !selectedServer.network_id?.trim()) {
+    if (
+      !hasNetworkServerAdminCredentials(selectedServer) ||
+      !selectedServer.network_id?.trim()
+    ) {
       setError(t("deploy.serverMissingAdmin"));
       return;
     }
@@ -224,7 +258,7 @@ export function DeployAgentDialog({
     const networkId = selectedServer.network_id.trim();
     setBusy("token");
     try {
-      const admin = adminParams(selectedServer);
+      const admin = networkServerAdminParams(selectedServer);
       const tokenResult = await daemonApi.networkTokenCreate({
         server_url: admin.server_url,
         admin_cert_file: admin.admin_cert_file,
@@ -378,6 +412,7 @@ export function DeployAgentDialog({
 
   const deployDisabled =
     busy !== null ||
+    connectionStatus !== "connected" ||
     !bridgeStatus.daemon_connected ||
     !selectedHost ||
     !selectedServer ||
@@ -507,10 +542,34 @@ export function DeployAgentDialog({
           </Field>
         )}
 
-        {selectedServer && !hasAdminCredentials(selectedServer) ? (
+        {selectedServer && !hasNetworkServerAdminCredentials(selectedServer) ? (
           <div className="inline-warning">
             {t("deploy.serverMissingAdmin")}
           </div>
+        ) : null}
+
+        {selectedServer ? (
+          connectionStatus === "checking" ? (
+            <div className="inline-info" role="status">
+              <span className="spinner small" />{" "}
+              {t("deploy.checkingConnection")}
+            </div>
+          ) : connectionStatus === "connected" ? (
+            <div className="inline-info" role="status">
+              <StatusBadge tone="success" dot>
+                {t("deploy.serverConnected")}
+              </StatusBadge>
+            </div>
+          ) : connectionStatus === "failed" ? (
+            <InlineError
+              title={t("deploy.connectionFailedTitle")}
+              message={
+                connectionError
+                  ? `${connectionError} · ${t("deploy.connectionFailedHint")}`
+                  : t("deploy.connectionFailedHint")
+              }
+            />
+          ) : null
         ) : null}
 
         <div className="form-grid">
@@ -538,6 +597,19 @@ export function DeployAgentDialog({
             </div>
           </div>
         </div>
+
+        <label
+          className="checkbox-row"
+          style={{ marginTop: 12, marginBottom: 12 }}
+        >
+          <input
+            type="checkbox"
+            checked={forceInstall}
+            disabled={busy !== null}
+            onChange={(event) => setForceInstall(event.target.checked)}
+          />
+          <span>{t("deploy.forceInstall")}</span>
+        </label>
 
         <details className="wizard-advanced network-advanced">
           <summary>
@@ -585,17 +657,6 @@ export function DeployAgentDialog({
                   onChange={(event) => setAgentBinaryPath(event.target.value)}
                 />
               </Field>
-              <div className="span-2 checkbox-row">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={forceInstall}
-                    disabled={busy !== null}
-                    onChange={(event) => setForceInstall(event.target.checked)}
-                  />
-                  <span>{t("deploy.forceInstall")}</span>
-                </label>
-              </div>
             </div>
           </div>
         </details>

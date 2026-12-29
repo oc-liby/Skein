@@ -393,6 +393,19 @@ export function DeployServerDialog({
             </Field>
           </div>
 
+          <label
+            className="checkbox-row"
+            style={{ marginTop: 12, marginBottom: 12 }}
+          >
+            <input
+              type="checkbox"
+              checked={force}
+              disabled={busy}
+              onChange={(event) => setForce(event.target.checked)}
+            />
+            <span>{t("deployServer.force")}</span>
+          </label>
+
           <details className="wizard-advanced network-advanced">
             <summary>
               <span>{t("deployServer.advanced")}</span>
@@ -454,17 +467,6 @@ export function DeployServerDialog({
                     onChange={(event) => setRelayPort(event.target.value)}
                   />
                 </Field>
-                <div className="span-2 checkbox-row">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={force}
-                      disabled={busy}
-                      onChange={(event) => setForce(event.target.checked)}
-                    />
-                    <span>{t("deployServer.force")}</span>
-                  </label>
-                </div>
               </div>
             </div>
           </details>

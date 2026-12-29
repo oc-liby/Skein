@@ -154,6 +154,13 @@ describe("DeployServerDialog", () => {
     expect(publicHostInput).toHaveValue("203.0.113.10");
     await user.clear(publicHostInput);
     await user.type(publicHostInput, "vpn.example.com");
+    const forceCheckbox = screen.getByRole("checkbox", {
+      name: /覆盖远端已安装的服务器/,
+    });
+    expect(forceCheckbox.closest("details")).toBeNull();
+    expect(forceCheckbox).toBeEnabled();
+    expect(forceCheckbox).not.toBeChecked();
+    await user.click(forceCheckbox);
     await user.click(
       screen.getByRole("button", { name: "一键部署中继服务器" }),
     );
@@ -167,7 +174,7 @@ describe("DeployServerDialog", () => {
           network_name: "default",
           server_binary_path: null,
           remote_data_dir: null,
-          force: false,
+          force: true,
         }),
         expect.objectContaining({ idempotency_key: expect.any(String) }),
       ),

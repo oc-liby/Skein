@@ -275,6 +275,8 @@ export const zh = {
   "hosts.activeFilters": "已选筛选",
   "hosts.moreActions": "更多操作",
   "hosts.deployAgent": "一键部署 Agent",
+  "hosts.deployAgentNeedsServer": "请先在虚拟局域网连接服务器",
+  "hosts.deployAgentChecking": "正在检查虚拟局域网服务器连接…",
   "hosts.deployServer": "一键部署中继服务器",
   "hosts.copyAddress": "复制地址",
   "hosts.copyAddressDone": "已复制连接地址",
@@ -1232,11 +1234,17 @@ export const zh = {
   "deploy.noServersBody":
     "请先在「虚拟局域网」连接服务器并加载节点目录，再回来一键部署 Agent。",
   "deploy.goNetwork": "前往虚拟局域网",
+  "deploy.checkingConnection": "正在检查服务器连接…",
+  "deploy.serverConnected": "服务器已连接",
+  "deploy.connectionFailedTitle": "服务器未连接",
+  "deploy.connectionFailedHint": "请先在虚拟局域网重新连接服务器。",
+  "deploy.connectionTestFailed": "服务器连通性测试未通过。",
+  "deploy.daemonUnavailable": "守护进程未连接，无法校验服务器。",
   "deploy.nodeName": "节点名称",
   "deploy.nodeNameHint": "注册到所选服务器时使用，默认取主机名。",
   "deploy.nodeNameRequired": "请填写节点名称",
   "deploy.advanced": "高级选项",
-  "deploy.advancedHint": "启动方式、CA 文件、Agent 二进制路径与覆盖安装",
+  "deploy.advancedHint": "启动方式、CA 文件与 Agent 二进制路径",
   "deploy.serviceMode": "启动方式",
   "deploy.modeBackground": "后台进程（推荐）",
   "deploy.modeSystem": "系统级后台（sudo）",
@@ -1293,8 +1301,7 @@ export const zh = {
   "deployServer.publicHostHint":
     "写入协调/中继广告地址与 TLS SAN；默认取 SSH 主机地址，可编辑。",
   "deployServer.advanced": "高级选项",
-  "deployServer.advancedHint":
-    "Linux skein-server 二进制、数据目录、端口与强制重建",
+  "deployServer.advancedHint": "Linux skein-server 二进制、数据目录与端口",
   "deployServer.binaryPath": "Linux skein-server 二进制路径（可选）",
   "deployServer.binaryPathHint":
     "留空自动查找随包/ PATH 中的 Linux ELF（优先 linux/ 目录）；自动查找失败时可在此手动填写 skein-server 路径。",
@@ -1303,7 +1310,8 @@ export const zh = {
     "留空使用 quickstart 默认目录；填写时必须是绝对 POSIX 路径。",
   "deployServer.port": "协调端口（可选）",
   "deployServer.relayPort": "中继端口（可选）",
-  "deployServer.force": "强制重建现有配置与密钥（会使旧节点失效）",
+  "deployServer.force":
+    "覆盖远端已安装的服务器（重建配置与密钥，会使旧节点失效）",
   "deployServer.submit": "一键部署中继服务器",
   "deployServer.working": "正在部署中继服务器…",
   "deployServer.note":
@@ -1986,6 +1994,8 @@ export const en: Record<MessageKey, string> = {
   "hosts.activeFilters": "Active filters",
   "hosts.moreActions": "More actions",
   "hosts.deployAgent": "Deploy Agent",
+  "hosts.deployAgentNeedsServer": "Connect a server under Virtual LAN first",
+  "hosts.deployAgentChecking": "Checking virtual-LAN server connection…",
   "hosts.deployServer": "Deploy relay server",
   "hosts.copyAddress": "Copy address",
   "hosts.copyAddressDone": "Connection address copied",
@@ -3008,13 +3018,20 @@ export const en: Record<MessageKey, string> = {
   "deploy.noServersBody":
     "Connect a server and load its node directory under Virtual LAN first, then return to deploy an Agent.",
   "deploy.goNetwork": "Open Virtual LAN",
+  "deploy.checkingConnection": "Checking server connection…",
+  "deploy.serverConnected": "Server connected",
+  "deploy.connectionFailedTitle": "Server not connected",
+  "deploy.connectionFailedHint":
+    "Reconnect the server under Virtual LAN first.",
+  "deploy.connectionTestFailed": "The server connectivity test did not pass.",
+  "deploy.daemonUnavailable":
+    "The daemon is disconnected, so the server cannot be verified.",
   "deploy.nodeName": "Node name",
   "deploy.nodeNameHint":
     "Used when registering on the selected server; defaults to the host name.",
   "deploy.nodeNameRequired": "Enter a node name",
   "deploy.advanced": "Advanced options",
-  "deploy.advancedHint":
-    "Startup mode, CA file, Agent binary path and overwrite policy",
+  "deploy.advancedHint": "Startup mode, CA file and Agent binary path",
   "deploy.serviceMode": "Startup mode",
   "deploy.modeBackground": "Background process (recommended)",
   "deploy.modeSystem": "System background (sudo)",
@@ -3073,7 +3090,7 @@ export const en: Record<MessageKey, string> = {
     "Used in advertised coordination/relay URLs and TLS SANs; defaults to the SSH host address and is editable.",
   "deployServer.advanced": "Advanced options",
   "deployServer.advancedHint":
-    "Linux skein-server binary, data directory, ports and force rebuild",
+    "Linux skein-server binary, data directory and ports",
   "deployServer.binaryPath": "Linux skein-server binary path (optional)",
   "deployServer.binaryPathHint":
     "Leave empty to auto-detect a bundled or PATH Linux ELF (linux/ is preferred); enter a skein-server path here if auto-detection fails.",
@@ -3083,7 +3100,7 @@ export const en: Record<MessageKey, string> = {
   "deployServer.port": "Coordination port (optional)",
   "deployServer.relayPort": "Relay port (optional)",
   "deployServer.force":
-    "Force rebuild existing config and keys (invalidates existing nodes)",
+    "Overwrite the installed remote server (rebuilds config/keys and invalidates existing nodes)",
   "deployServer.submit": "Deploy relay server",
   "deployServer.working": "Deploying relay server…",
   "deployServer.note":

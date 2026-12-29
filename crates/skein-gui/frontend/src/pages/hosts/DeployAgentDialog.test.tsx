@@ -6,6 +6,7 @@ import type {
   Host,
   NetworkServer,
   NetworkStatus,
+  NetworkTestResult,
 } from "../../api/types";
 import { I18nProvider } from "../../i18n";
 import {
@@ -21,6 +22,7 @@ const TOKEN = "skein_enroll_secret_token_value";
 const mocks = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   networkServerList: vi.fn(),
+  networkTest: vi.fn(),
   networkTokenCreate: vi.fn(),
   nodeAgentExport: vi.fn(),
   nodeDeploy: vi.fn(),
@@ -35,6 +37,7 @@ vi.mock("../../state/store", () => ({
 vi.mock("../../api/daemon", () => ({
   daemonApi: {
     networkServerList: mocks.networkServerList,
+    networkTest: mocks.networkTest,
     networkTokenCreate: mocks.networkTokenCreate,
     nodeAgentExport: mocks.nodeAgentExport,
     nodeDeploy: mocks.nodeDeploy,
@@ -77,6 +80,23 @@ function makeHost(): Host {
     hostname: "10.0.0.5",
     port: 22,
   } as Host;
+}
+
+function makeTestResult(server: NetworkServer): NetworkTestResult {
+  return {
+    ok: true,
+    coordination_url: server.coordination_url,
+    relay_url: server.relay_url,
+    network_id: server.network_id ?? NETWORK_ID_A,
+    network_name: server.network_name ?? "Office",
+    server_role: "signaling_and_relay",
+    server_version: "0.1.0",
+    protocol_min: 1,
+    protocol_max: 1,
+    latency_ms: 12,
+    checked_at: "2026-12-30T00:00:00Z",
+    note: "",
+  };
 }
 
 function makeStatus(peerPath: "direct" | "relayed" = "direct"): NetworkStatus {
@@ -162,6 +182,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem("skein.language", "zh");
   mocks.networkServerList.mockReset().mockResolvedValue({ items: [] });
+  mocks.networkTest.mockReset().mockResolvedValue(makeTestResult(makeServer()));
   mocks.networkTokenCreate.mockReset();
   mocks.nodeAgentExport.mockReset();
   mocks.nodeDeploy.mockReset();
@@ -187,6 +208,11 @@ describe("DeployAgentDialog", () => {
     expect(
       screen.getByRole("button", { name: "一键部署并启动" }),
     ).toBeDisabled();
+    const forceInstall = screen.getByRole("checkbox", {
+      name: "覆盖远端已有 Agent",
+    });
+    expect(forceInstall.closest("details")).toBeNull();
+    expect(forceInstall).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "前往虚拟局域网" }));
     expect(onClose).toHaveBeenCalled();
     expect(mocks.state.navigate).toHaveBeenCalledWith("network");
@@ -280,10 +306,41 @@ describe("DeployAgentDialog", () => {
       name: "部署到哪个服务器",
     });
     await user.selectOptions(serverSelect, serverB.id);
-    expect(screen.getByPlaceholderText("office-node")).toHaveValue("prod");
-    await user.click(
-      screen.getByRole("button", { name: "一键部署并启动" }),
+    const submit = screen.getByRole("button", {
+      name: "一键部署并启动",
+    });
+    await waitFor(() =>
+      expect(mocks.networkTest).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          coordination_url: serverB.coordination_url,
+          relay_url: serverB.relay_url,
+          ca_file: serverB.ca_file,
+          network_id: NETWORK_ID_B,
+        }),
+      ),
     );
+    await waitFor(() =>
+      expect(mocks.networkServerNodes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          server_url: serverB.admin_url,
+          admin_cert_file: serverB.admin_cert_file,
+          admin_key_file: serverB.admin_key_file,
+          admin_ca_file: serverB.admin_ca_file,
+          network_id: NETWORK_ID_B,
+        }),
+      ),
+    );
+    expect(await screen.findByText("服务器已连接")).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    expect(screen.getByPlaceholderText("office-node")).toHaveValue("prod");
+    const forceInstall = screen.getByRole("checkbox", {
+      name: "覆盖远端已有 Agent",
+    });
+    expect(forceInstall.closest("details")).toBeNull();
+    expect(forceInstall).toBeEnabled();
+    expect(forceInstall).not.toBeChecked();
+    await user.click(forceInstall);
+    await user.click(submit);
 
     await waitFor(() =>
       expect(mocks.networkTokenCreate).toHaveBeenCalledWith(
@@ -323,6 +380,7 @@ describe("DeployAgentDialog", () => {
           agent_binary_path: "/tmp/skein-agent",
           single_binary: true,
           service_mode: "user_process",
+          force_install: true,
         }),
         expect.objectContaining({ idempotency_key: expect.any(String) }),
       ),
@@ -395,8 +453,12 @@ describe("DeployAgentDialog", () => {
     renderDialog(host);
 
     await screen.findByRole("combobox", { name: "部署到哪个服务器" });
+    const submit = screen.getByRole("button", {
+      name: "一键部署并启动",
+    });
+    await waitFor(() => expect(submit).toBeEnabled());
     await user.click(
-      screen.getByRole("button", { name: "一键部署并启动" }),
+      submit,
     );
 
     expect(
@@ -471,8 +533,12 @@ describe("DeployAgentDialog", () => {
     renderDialog(host);
 
     await screen.findByRole("combobox", { name: "部署到哪个服务器" });
+    const submit = screen.getByRole("button", {
+      name: "一键部署并启动",
+    });
+    await waitFor(() => expect(submit).toBeEnabled());
     await user.click(
-      screen.getByRole("button", { name: "一键部署并启动" }),
+      submit,
     );
     expect(
       await screen.findByText(/cannot locate a linux Agent binary/),
@@ -484,9 +550,7 @@ describe("DeployAgentDialog", () => {
       screen.getByPlaceholderText("skein-agent"),
       "/opt/skein-agent-linux",
     );
-    await user.click(
-      screen.getByRole("button", { name: "一键部署并启动" }),
-    );
+    await user.click(submit);
 
     await waitFor(() =>
       expect(mocks.nodeAgentExport).toHaveBeenLastCalledWith(
@@ -500,5 +564,55 @@ describe("DeployAgentDialog", () => {
     expect(
       await screen.findByRole("region", { name: "连接参数" }),
     ).toBeInTheDocument();
+  });
+
+  it("keeps deployment disabled while server connectivity is being checked", async () => {
+    const server = makeServer();
+    const host = makeHost();
+    window.localStorage.setItem(
+      NETWORK_CONNECTED_SERVERS_STORAGE_KEY,
+      JSON.stringify([
+        { id: server.id, connected_at: "2026-12-30T00:00:00Z" },
+      ]),
+    );
+    mocks.networkServerList.mockResolvedValue({ items: [server] });
+    mocks.networkTest.mockImplementation(
+      () => new Promise<NetworkTestResult>(() => {}),
+    );
+    renderDialog(host);
+
+    expect(
+      await screen.findByText("正在检查服务器连接…"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "一键部署并启动" }),
+    ).toBeDisabled();
+    expect(mocks.networkTokenCreate).not.toHaveBeenCalled();
+  });
+
+  it("blocks deployment when a localStorage server connection is stale", async () => {
+    const server = makeServer();
+    const host = makeHost();
+    window.localStorage.setItem(
+      NETWORK_CONNECTED_SERVERS_STORAGE_KEY,
+      JSON.stringify([
+        { id: server.id, connected_at: "2026-12-30T00:00:00Z" },
+      ]),
+    );
+    mocks.networkServerList.mockResolvedValue({ items: [server] });
+    mocks.networkTest.mockRejectedValue(
+      new Error("coordination server offline"),
+    );
+    renderDialog(host);
+
+    expect(await screen.findByText("服务器未连接")).toBeInTheDocument();
+    expect(
+      screen.getByText(/coordination server offline/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "一键部署并启动" }),
+    ).toBeDisabled();
+    expect(mocks.networkServerNodes).not.toHaveBeenCalled();
+    expect(mocks.networkTokenCreate).not.toHaveBeenCalled();
   });
 });

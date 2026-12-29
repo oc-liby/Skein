@@ -50,6 +50,7 @@ export function HostDetail({
   onDeployServer,
   onTransfer,
   onCancelOperation,
+  deployAgentDisabled = false,
 }: {
   host: Host;
   credentials: CredentialMetadata[];
@@ -64,6 +65,7 @@ export function HostDetail({
   onDeployServer: () => void;
   onTransfer: () => void;
   onCancelOperation: (id: string) => void;
+  deployAgentDisabled?: boolean;
 }) {
   const { t, locale } = useI18n();
   const { showToast } = useAppStore();
@@ -125,7 +127,17 @@ export function HostDetail({
           <SquareTerminal size={14} />
           {t("hosts.openTerminal")}
         </button>
-        <button type="button" className="btn secondary sm" onClick={onDeployAgent}>
+        <button
+          type="button"
+          className="btn secondary sm"
+          disabled={deployAgentDisabled}
+          title={
+            deployAgentDisabled
+              ? t("hosts.deployAgentNeedsServer")
+              : undefined
+          }
+          onClick={onDeployAgent}
+        >
           <Rocket size={14} />
           {t("hosts.deployAgent")}
         </button>
@@ -159,6 +171,11 @@ export function HostDetail({
           {t("common.delete")}
         </button>
       </div>
+      {deployAgentDisabled ? (
+        <div className="inline-warning" role="status" style={{ marginTop: 10 }}>
+          {t("hosts.deployAgentNeedsServer")}
+        </div>
+      ) : null}
 
       {testing || testOperation ? (
         <div className="test-panel">

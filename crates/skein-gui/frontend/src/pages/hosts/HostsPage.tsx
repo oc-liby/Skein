@@ -34,6 +34,8 @@ import { copyTextToClipboard } from "../../utils/clipboard";
 import { formatNumber } from "../../utils/format";
 import { hostConnectionStatus } from "../../utils/hostStatus";
 import { newIdempotencyKey } from "../../utils/ids";
+import { verifyNetworkServerConnection } from "../../utils/networkServerConnection";
+import { loadConnectedServerRecords } from "../../utils/networkServers";
 import { GroupDialog } from "./GroupDialog";
 import { HostEditor } from "./HostEditor";
 import { HostTransferDialog } from "./HostTransferDialog";
@@ -96,6 +98,9 @@ export function HostsPage() {
   const [deployServerHost, setDeployServerHost] = useState<
     Host | null | undefined
   >(undefined);
+  const [agentDeployAvailability, setAgentDeployAvailability] = useState<
+    "checking" | "available" | "unavailable"
+  >("checking");
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -108,6 +113,53 @@ export function HostsPage() {
     refreshGroups,
     refreshHosts,
   ]);
+
+  useEffect(() => {
+    if (!bridgeStatus.daemon_connected) {
+      setAgentDeployAvailability("unavailable");
+      return;
+    }
+    const connectedIds = new Set(
+      loadConnectedServerRecords().map((record) => record.id),
+    );
+    if (connectedIds.size === 0) {
+      setAgentDeployAvailability("unavailable");
+      return;
+    }
+    let cancelled = false;
+    setAgentDeployAvailability("checking");
+    const messages = {
+      missingAdmin: t("deploy.serverMissingAdmin"),
+      testFailed: t("deploy.connectionTestFailed"),
+    };
+    void daemonApi
+      .networkServerList()
+      .then(async (listing) => {
+        const candidates = listing.items.filter((server) =>
+          connectedIds.has(server.id),
+        );
+        if (candidates.length === 0) return false;
+        const checks = await Promise.allSettled(
+          candidates.map((server) =>
+            verifyNetworkServerConnection(server, messages),
+          ),
+        );
+        return checks.some((check) => check.status === "fulfilled");
+      })
+      .then((connected) => {
+        if (!cancelled) {
+          setAgentDeployAvailability(
+            connected ? "available" : "unavailable",
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAgentDeployAvailability("unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeStatus.daemon_connected, t]);
 
   useEffect(() => {
     if (intent === "new-host") {
@@ -325,6 +377,12 @@ export function HostsPage() {
     }
   };
 
+  const canDeployAgent = agentDeployAvailability === "available";
+  const deployAgentUnavailableHint =
+    agentDeployAvailability === "checking"
+      ? t("hosts.deployAgentChecking")
+      : t("hosts.deployAgentNeedsServer");
+
   return (
     <div className="page hosts-page">
       <div className="page-head">
@@ -345,7 +403,11 @@ export function HostsPage() {
           <button
             type="button"
             className="btn secondary"
-            onClick={() => setDeployHost(null)}
+            disabled={!canDeployAgent}
+            title={!canDeployAgent ? deployAgentUnavailableHint : undefined}
+            onClick={() => {
+              if (canDeployAgent) setDeployHost(null);
+            }}
           >
             <Rocket size={14} />
             {t("hosts.deployAgent")}
@@ -360,6 +422,20 @@ export function HostsPage() {
           </button>
         </div>
       </div>
+
+      {agentDeployAvailability === "checking" ? (
+        <div className="inline-info" role="status" style={{ marginBottom: 12 }}>
+          {t("hosts.deployAgentChecking")}
+        </div>
+      ) : agentDeployAvailability === "unavailable" ? (
+        <div
+          className="inline-warning"
+          role="status"
+          style={{ marginBottom: 12 }}
+        >
+          {t("hosts.deployAgentNeedsServer")}
+        </div>
+      ) : null}
 
       <div className="hosts-toolbar">
         <div className="search-box hosts-search">
@@ -719,7 +795,14 @@ export function HostsPage() {
                           <button
                             type="button"
                             role="menuitem"
+                            disabled={!canDeployAgent}
+                            title={
+                              !canDeployAgent
+                                ? deployAgentUnavailableHint
+                                : undefined
+                            }
                             onClick={() => {
+                              if (!canDeployAgent) return;
                               setMenuHostId(null);
                               setDeployHost(host);
                             }}
