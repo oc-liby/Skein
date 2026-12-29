@@ -4,8 +4,8 @@
 
 1. **凭据引用与秘密分离**：主机配置、IPC、CLI JSON、审计、事件和日志中只出现 `credential_ref`，永不出现明文密码、私钥或口令。
 2. **AI/CLI 只使用引用**：外部 AI 可以触发“使用某凭据建立 SSH 连接”，但不能读取秘密内容。`HostCreate`/`HostPatch` 使用 `#[serde(deny_unknown_fields)]`，任何 `password`、`private_key`、`passphrase` 等未知字段都会被拒绝为 `invalid_request`。
-3. **秘密只在 daemon 内部流转**：从保险库到 SSH 引擎（M2）的内存路径不经过 IPC 返回通道；不存在“读取秘密”的 RPC。
-4. **默认不导出**：主机/设置导出只含 `credential_ref` 与元数据，不包含秘密。需要迁移凭据时必须显式进行独立的加密凭据迁移流程（M2+）。
+3. **秘密只在 daemon 内部流转**：从保险库到 SSH 引擎的内存路径不经过 IPC 返回通道；不存在“读取秘密”的 RPC。
+4. **默认不导出**：主机/设置导出只含 `credential_ref` 与元数据，不包含秘密。需要迁移凭据时必须显式进行独立的加密凭据迁移流程。
 5. **拒绝明文降级**：OS Keychain 不可用时仅允许回退到**信封加密**的本地文件后备（`<data_dir>/vault/credentials.json` + 0600 主密钥文件），绝不回退到明文文件或 SQLite 明文列。
 
 ## 2. `credential_ref` 格式
@@ -15,7 +15,7 @@
 - 示例：`cred_0193c5e0d4b27f3a8b1c5e9f6a2d4b70`。
 - 引用本身不是秘密，可安全出现在主机配置、审计、日志与 AI 上下文中；但它是指向受保护秘密的**能力句柄**，应按敏感标识管理访问与审计。
 
-当前状态（M2 阶段二）：
+当前状态：
 
 - `CredentialRef`、`CredentialKind`、`CredentialMetadata` 等契约位于 `skein-types::credential`。
 - SQLite `credentials` 表保存元数据（`id`、`kind`、`label`、`fingerprint`、时间戳），不包含秘密字节。
@@ -33,7 +33,7 @@
 - `ssh_private_key`：OpenSSH/PEM 私钥；
 - `ssh_key_passphrase`：私钥口令；
 - `proxy_password`：SOCKS5/HTTP 代理密码；
-- 后续可扩展：`ssh_certificate`（OpenSSH 用户证书）、`host_key_pin`（固定主机密钥指纹）。节点一次性注册令牌由 `skein-server` 在服务器侧以 SHA-256 哈希存储并原子消费（M3 已实现），不进入本地凭据保险库；中继票据为短期签名凭据，也不落本地凭据库。
+- 后续可扩展：`ssh_certificate`（OpenSSH 用户证书）、`host_key_pin`（固定主机密钥指纹）。节点一次性注册令牌由 `skein-server` 在服务器侧以 SHA-256 哈希存储并原子消费，不进入本地凭据保险库；中继票据为短期签名凭据，也不落本地凭据库。
 
 ### 3.2 元数据与秘密分离
 
@@ -56,7 +56,7 @@ SQLite `credentials` 表只保存：
   - macOS Keychain
   - Linux Secret Service（zbus/Secret Service；无会话总线或不可用时走明确后备）
 - 后备：`<data_dir>/vault/master.key` 保存 256 位 `KEK`（Unix 强制 `0600`，目录 `0700`；读取时拒绝组/其他权限）。轮换后改为版本化文件 `<data_dir>/vault/master.key.<16 hex kek_id>`，`credentials.json` 记录当前 `kek_id`；新密钥文件先落盘、再原子替换密文文件，最后清理旧密钥，崩溃时可确定恢复点。`SKEIN_VAULT_BACKEND=file|os_keychain|auto` 可显式选择（`auto` 默认；旧 `VELA_VAULT_BACKEND` 为 deprecated 回退）。
-- OS Keychain 服务名为 `dev.skein.Skein`；若从 Vela 升级且新服务名下无条目，会回退读取旧 `dev.vela.Vela` 并回写新服务名，保证既有保险库主密钥可用。
+- OS Keychain 服务名为 `dev.skein.Skein`；若从旧版本升级且新服务名下无条目，会回退读取旧 `dev.vela.Vela` 并回写新服务名，保证既有保险库主密钥可用。
 - 密文文件记录 `key_backend`。已有 vault 的 `auto` 模式沿用原后端；显式切换到另一后端会返回 `conflict` 而不是静默重加密/生成新密钥，防止既有凭据不可解密。
 - 每个凭据生成随机 256 位数据密钥 `DEK`；秘密用 **XChaCha20-Poly1305**（192 位随机 nonce）加密：
   - 秘密 AAD：`"vela-credential-v1\0" + credential_ref + "\0" + kind`；
@@ -66,7 +66,7 @@ SQLite `credentials` 表只保存：
 - SQLite 备份即使泄露也不包含明文；复制 `skein.db` 不能恢复秘密。复制整个数据目录时加密文件与后备主密钥同为受保护资产。
 - 指纹：私钥为公钥 `SHA256:` 指纹（来自解析后的公钥）；密码类为 `HMAC-SHA256(KEK, "vela-credential-fingerprint-v1\0" + ref + "\0" + kind + "\0" + secret)` 截断 16 字节的 `hmac-sha256:<hex>`，不暴露可离线验证的明文哈希。
 
-> 兼容说明：`vela-credential-*` AAD/指纹域是 v1 密文格式的一部分；改名后继续沿用这些常量，以保证已有 `credentials.json` 密文可直接解密。新凭据包使用 `skein.credentials.v1`，读取端同时兼容旧 `vela.credentials.v1`。
+> 兼容说明：`vela-credential-*` AAD/指纹域是 v1 密文格式的一部分；当前版本继续沿用这些常量，以保证已有 `credentials.json` 密文可直接解密。新凭据包使用 `skein.credentials.v1`，读取端同时兼容旧 `vela.credentials.v1`。
 
 **禁止**：SQLite 明文列、`~/.ssh/config` 自动解析改写、环境变量明文密码、日志/调试打印秘密。
 
@@ -75,7 +75,7 @@ SQLite `credentials` 表只保存：
 - 解密后的秘密只存在于短生命周期缓冲（`Zeroizing<Vec<u8>>` 或等价包装），使用后立即清零。
 - 不把秘密复制到 `String` 或可被日志宏格式化的结构；整体认证对象实现自定义 `Debug`，仅打印 `credential_ref` 与类型。
 - SSH 引擎完成认证握手后尽快释放秘密；重连时重新按引用获取（用户可设置会话级缓存策略，默认不长期缓存密码）。
-- 进程崩溃转储/交换分区属于平台层风险：生产构建启用最小权限、禁止明文落盘，M6 评估 `mlock`/凭据缓存超时与崩溃转储限制。
+- 进程崩溃转储/交换分区属于平台层风险：生产构建启用最小权限、禁止明文落盘，并应评估 `mlock`、凭据缓存超时与崩溃转储限制。
 
 ### 3.4 写入与删除
 
@@ -101,7 +101,7 @@ SQLite `credentials` 表只保存：
 
 - 读取主机配置，获取其中的 `credential_ref`；
 - 在创建/更新主机时引用已存在的 `credential_ref`；
-- 触发使用该引用的连接、命令、文件传输或连通性测试（M2+），前提是用户已授权并受策略约束；
+- 触发使用该引用的连接、命令、文件传输或连通性测试，前提是用户已授权并受策略约束；
 - 查看凭据元数据（`label`、`kind`、`fingerprint`）与保险库状态：`skein credential list/get/status`。
 
 ### 4.2 AI 不能做什么
@@ -128,7 +128,7 @@ SQLite `credentials` 表只保存：
 | 凭据引用被误删导致连接失败 | 删除前引用计数检查；运行中会话持有已解析引用并审计 |
 | OS Keychain 不可用 | `auto` 回退到 0600 主密钥 + 信封加密文件并记录状态；显式 `SKEIN_VAULT_BACKEND=os_keychain`（旧 `VELA_VAULT_BACKEND` 为 deprecated 回退）时返回 `unavailable`，绝不降级为明文 |
 | 内存转储/交换泄露 | 短生命周期 `Zeroizing`、尽快释放、生产环境限制转储与评估 `mlock` |
-| 主机密钥伪造（MITM） | 已实现 known_hosts 校验（默认 TOFU）+ `host_key_pin` + strict/insecure 策略；M6 已实现 `@cert-authority`/`@revoked` 主机证书 CA 校验（主体/有效期/CA 签名/critical options） |
+| 主机密钥伪造（MITM） | 已实现 known_hosts 校验（默认 TOFU）+ `host_key_pin` + strict/insecure 策略；已实现 `@cert-authority`/`@revoked` 主机证书 CA 校验（主体/有效期/CA 签名/critical options） |
 
 ## 6. 接口与代码映射
 

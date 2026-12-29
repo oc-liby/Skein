@@ -9,7 +9,7 @@
 - 明确排除 `run/`（IPC token/socket）、`daemon.lock`、`gui.lock`、`gui.activate`、WAL/SHM 文件及终端输出缓冲；
 - 为每个文件生成 SHA-256 清单，恢复前验证归档路径、大小、哈希与 SQLite `integrity_check`；
 - 恢复前自动备份现有数据目录（如已存在数据库），避免误操作导致不可逆覆盖。
-- 兼容旧 Vela 归档：读取/恢复同时接受 `vela-backup/`、`vela.backup.v1` 与 `data/vela.db`，恢复后统一写入 `skein.db`；新归档使用 `skein-backup/`、`skein.backup.v1` 与 `skein.db`。
+- 兼容旧版本归档：读取/恢复同时接受 `vela-backup/`、`vela.backup.v1` 与 `data/vela.db`，恢复后统一写入 `skein.db`；新归档使用 `skein-backup/`、`skein.backup.v1` 与 `skein.db`。
 
 脚本位于 Linux 包 `/usr/lib/skein/backup-data.py`、源码 `scripts/backup-data.py`；需要 Python 3.10+（Windows 可选安装 Python，或参照第 5 节手动离线备份）。
 
@@ -21,7 +21,7 @@
 skein --json diagnose | jq -r .result.database.path
 ```
 
-未显式传 `--data-dir` 时，若新默认目录不存在且旧 Vela 默认目录存在，脚本会使用旧目录。
+未显式传 `--data-dir` 时，若新默认目录不存在且旧版本默认目录存在，脚本会使用旧目录。
 
 ```bash
 python3 scripts/backup-data.py backup \
@@ -53,7 +53,7 @@ skein --json session list
 `restore` 的守卫行为：
 
 - 若 Unix IPC socket 可连接，拒绝恢复（避免在线覆盖数据库）；
-- 若目标 `skein.db`（或旧 `vela.db`）已存在且未传 `--force`，拒绝覆盖；
+- 若目标 `skein.db`（或旧版本 `vela.db`）已存在且未传 `--force`，拒绝覆盖；
 - 恢复前在数据目录旁生成 `<data-dir-name>-pre-restore-<UTC>.tar.gz`；
 - 归档中若出现绝对路径、`..`、符号链接/硬链接/设备文件会直接拒绝；
 - 恢复后会保留原有 `run/ipc.token`（若存在），否则 daemon 启动时重新生成；`run/` 中的 socket/锁会被 daemon 自行清理/重建。
@@ -73,7 +73,7 @@ Windows 恢复前必须先退出 GUI 托盘、停止 `SkeinDaemon` 服务并确�
 
 在完全停止 daemon 后，可复制以下内容：
 
-1. `skein.db`（旧 Vela 目录中为 `vela.db`）以及同目录的 `skein.db-wal`/`skein.db-shm`（旧目录为 `vela.db-wal`/`vela.db-shm`），如果存在；在线复制可能不一致，优先使用脚本；
+1. `skein.db`（旧版本目录中为 `vela.db`）以及同目录的 `skein.db-wal`/`skein.db-shm`（旧目录为 `vela.db-wal`/`vela.db-shm`），如果存在；在线复制可能不一致，优先使用脚本；
 2. `vault/` 整个目录；
 3. `network/` 整个目录（排除 `node.lock`）；
 4. `known_hosts`；

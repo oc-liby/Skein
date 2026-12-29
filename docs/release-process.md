@@ -48,7 +48,7 @@ skein-daemon --version
 xvfb-run -a timeout 8s skein-gui || true
 ```
 
-本机实际安装/启动结果记录在 `docs/operations/m6-acceptance.md`。
+实际安装与启动结果应在发布前按本文流程重新记录，并对未通过项在发布说明中明示。
 
 ## 4. Windows 打包
 
@@ -86,7 +86,7 @@ $env:SKEIN_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 6. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`；
 7. 生成便携 zip 与 `dist/windows/SHA256SUMS.txt`。
 
-Windows 原生已实际执行并验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell（`portable-pty`/ConPTY，3 项端到端测试）、SFTP 目录列表契约/前端目录浏览与目标侧代理引擎/服务绑定契约，以及当前基线 201 项可运行 Rust / 16 个文件 / 53 项前端测试（见 `docs/operations/windows-acceptance.md`）；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP，见该文档第 15 节）；WSL Kali Linux（root）补充验证了真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理。仍未在 Windows 实机验证：Windows 真实 Wintun 跨机数据面/代理路径、WebView2 引导器真实下载安装（本机已预装 WebView2）以及 Authenticode 验签（无签名证书）。
+Windows 原生已验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell、SFTP 目录列表、目标侧代理引擎与服务绑定，以及单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载。仍未在 Windows 实机验证：Wintun 跨机数据面/代理路径、WebView2 引导器真实下载安装以及 Authenticode 验签（无签名证书）。
 
 ## 5. macOS 打包
 
@@ -143,7 +143,7 @@ SKEIN_UPDATE_SIGNING_KEY_PEM
 SKEIN_GPG_PRIVATE_KEY / SKEIN_GPG_KEY_ID
 ```
 
-> 更名说明：GitHub Actions 与发布脚本中的签名相关变量统一改为 `SKEIN_*`；发布前需在仓库 Secrets 配置新名称，旧 `VELA_*` secret 不再被流水线读取。
+> GitHub Actions 与发布脚本中的签名相关变量使用 `SKEIN_*` 命名；发布前需在仓库 Secrets 配置对应名称，旧 `VELA_*` 变量不再被流水线读取。
 
 ## 7. 发布前验收
 
@@ -158,4 +158,4 @@ SKEIN_GPG_PRIVATE_KEY / SKEIN_GPG_KEY_ID
 9. `verify-update.py` 正/负向测试（签名通过、篡改资产拒绝）
 10. 签名密钥/证书未混入产物；更新清单与 `SHA256SUMS` 校验通过
 
-未通过或有条件通过的项目必须在 `docs/operations/m6-acceptance.md` 和发布说明中明示。
+未通过或有条件通过的项目必须在发布说明中明示。

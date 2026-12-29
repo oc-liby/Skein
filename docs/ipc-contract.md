@@ -20,7 +20,7 @@ IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配�
 - 服务端使用显式仅当前用户 SID 的 DACL，并启用 `PIPE_REJECT_REMOTE_CLIENTS` 与 `first_pipe_instance(true)`；首个及后续管道实例均使用该安全属性。
 - 每个连接完成后预先创建下一个管道实例；客户端使用 `ClientOptions::new().open(name)` 连接。
 - 共享令牌 + HMAC 握手始终生效。
-- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE（`docs/operations/windows-acceptance.md`）。跨用户拒绝访问自动化测试、数据库文件 ACL 与 CI 三平台矩阵仍属后续项。
+- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE。跨用户拒绝访问自动化测试、数据库文件 ACL 与三平台完整运行时验证仍属后续项。
 
 ### 1.3 Loopback TCP（WSL Linux daemon）
 
@@ -36,7 +36,7 @@ IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配�
 1. 数据目录：`--data-dir` > 环境变量 `SKEIN_DATA_DIR` > 系统 `ProjectDirs`（qualifier=`dev`, organization=`Skein`, application=`Skein`）。
 2. IPC 端点：`--ipc` > 环境变量 `SKEIN_IPC_ENDPOINT` > 默认端点。
 
-> 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退。首次以默认目录启动且新目录无 `skein.db` 时，会从旧 Vela 默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。显式指定数据目录不跨目录迁移，但若该目录内只有 `vela.db` 而无 `skein.db`，会在同目录就地迁移 `vela.db`（含 WAL/SHM）→ `skein.db`（保留旧文件、不覆盖已有 `skein.db`、锁保护、幂等）。
+> 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退。首次以默认目录启动且新目录无 `skein.db` 时，会从旧版本默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。显式指定数据目录不跨目录迁移，但若该目录内只有 `vela.db` 而无 `skein.db`，会在同目录就地迁移 `vela.db`（含 WAL/SHM）→ `skein.db`（保留旧文件、不覆盖已有 `skein.db`、锁保护、幂等）。
 
 数据目录内布局：
 
@@ -385,7 +385,7 @@ selected_protocol_version_be16
 | `not_found` | 资源或操作不存在 | 否 | 3 |
 | `conflict` | 版本冲突/单实例冲突/名称冲突/服务被引用/本机转发端口冲突（`details.reason=local_port_conflict\|local_port_in_use\|service_name_conflict\|service_in_use\|forward_name_conflict`） | 否 | 5 |
 | `idempotency_conflict` | 幂等键被不同请求复用 | 否 | 5 |
-| `credential_not_found` | 凭据引用不存在（M2 启用） | 否 | 3 |
+| `credential_not_found` | 凭据引用不存在 | 否 | 3 |
 | `operation_not_cancellable` | 操作已处于不可取消终态 | 否 | 5 |
 | `timeout` | 请求或等待超时 | 是 | 7 |
 | `cancelled` | 操作被取消 | 否 | 8 |

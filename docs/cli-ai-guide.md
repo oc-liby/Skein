@@ -275,4 +275,4 @@ python3 scripts/backup-data.py backup --data-dir <dir> --output backup.tar.gz
 5. **事件**：长任务订阅具体 topic；处理 `resync_required` 时重新拉取权威快照；输出流按 `offset` 断点读取。
 6. **危险操作**：非回环绑定、覆盖导入、删除、设备/转发变更先 `--dry-run`，再结合 `--json` 的 `details`/审计确认。
 7. **不要**依赖 GUI 点击、屏幕坐标、本地 SQLite 文件或未声明的内部路径。
-8. **平台**：Linux 已验证；Windows 原生已实测 CLI/会话（含本机 PTY）/GUI/NSIS/命名管道 ACL，并于 2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows 真实 Wintun 跨机数据面/转发尚未实机验证；macOS 尚未原生验证。
+8. **平台**：Linux 已完整验证；Windows 已验证 CLI、会话（含本机 PTY）、GUI、NSIS/MSI、命名管道权限与 Wintun 单机网卡流程，真实跨机 Wintun 数据面仍待实机验证；macOS 目前提供构建、打包与 CI 入口，尚未完成原生运行验证。详见 [跨平台兼容性](platform-compatibility.md)。

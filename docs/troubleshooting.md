@@ -28,9 +28,9 @@ tail -n 100 ~/.local/share/skein/run/daemon-launch.log
    - Windows：named pipe 名称由数据目录 SHA-256 派生，位于 `\\.\pipe\skein-<16hex>`；
 5. 若出现 `IPC socket ... is already in use`：确认没有残留 daemon 进程；daemon 单实例锁会阻止同目录双开。
 
-### 从 Vela 升级后数据未迁移
+### 旧版本数据未迁移
 
-- 默认数据目录：若新目录无 `skein.db` 且旧 Vela 默认目录存在，首次启动会自动跨目录复制 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`。
+- 默认数据目录：若新目录无 `skein.db` 且旧版本默认目录存在，首次启动会自动跨目录复制 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`。
 - 显式目录（`--data-dir`、`SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR`）：只在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`，保留旧文件备份，不跨目录复制旧默认目录的 `vault/` 与 `gui-window-state.json`；若新目录已有 `skein.db` 则不覆盖。
 - 若仍看不到数据，先确认 GUI/daemon 实际使用的是哪个数据目录（`SKEIN_DATA_DIR` 与 `--data-dir` 优先于默认目录）；显式目录不会跨目录复制旧默认目录的 `vault/` 与 `gui-window-state.json`。
 

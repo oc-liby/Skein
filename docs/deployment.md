@@ -1,4 +1,4 @@
-# 自部署、运维与发布手册（M5）
+# 自部署、运维与发布手册
 
 本文档描述 Skein 自托管协调服务器（Coordination / Signaling）与中继服务器（Relay）的生产化部署、多实例/多区域、热加载、证书轮换、灰度升级、排水、备份恢复与可观测性。客户端不内置任何官方服务器地址；所有地址均由用户显式填写。
 
@@ -283,7 +283,7 @@ systemd 单元停止超时大于默认 `drain_timeout_s`。单机服务器默认
 
 - `shared_state.url` 必填，必须显式带 scheme，且不得在 URL 中内嵌 `user:pass@`；账号写入 `shared_state.username`，密码只从 `shared_state.password_file` 读取（启动时读取，不写入日志/状态/指标）。
 - `rediss://` 与 `https://` 必须配置 `shared_state.ca_file`（PEM 证书包），使用 TLS 1.2/1.3。
-- `shared_state.key_prefix` 默认 `skein/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。从 Vela 滚动升级时旧实例使用 `vela/shared/`；若需混部共享弱状态，可临时显式设置 `shared_state.key_prefix: "vela/shared/"`，全部升级后再改回 `skein/shared/`。
+- `shared_state.key_prefix` 默认 `skein/shared/`，多套集群共用同一 Redis/etcd 时必须使用不同前缀。从旧版本滚动升级时旧实例使用 `vela/shared/`；若需混部共享弱状态，可临时显式设置 `shared_state.key_prefix: "vela/shared/"`，全部升级后再改回 `skein/shared/`。
 - `shared_state.request_timeout_ms` 是单次弱状态操作的**全往返预算**：覆盖有界通道排队（满队列时 `try_send` 截止感知重试，不在计时器之外阻塞）、连接/握手、请求写入与响应读取；`connect_timeout_ms` 只作为其中连接阶段的子预算，实际总耗时仍受 `request_timeout_ms` 限制。每个外部适配器使用独立工作线程与有界通道，不会在异步运行时内死锁阻塞；超时后丢弃连接，避免半读响应污染后续请求。
 - API 采用自实现的最小协议客户端（Redis RESP2 的 `AUTH/SELECT/PING/HGET/HSET/HDEL/HGETALL/HINCRBY/HMGET`；etcd `/v3/kv/put|range|deleterange|txn`），没有引入额外 Redis/etcd 依赖。
 
@@ -485,7 +485,7 @@ deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind ticket --r
 
 ### 10.2 Prometheus 指标
 
-在 M3 指标基础上 M5 新增/扩展：
+服务器暴露并扩展以下指标：
 
 - 协调：`skein_coordination_requests_total{method}`、`skein_coordination_request_duration_seconds`（直方图）、`skein_coordination_rpc_errors_total{method,code}`、`hello_total`、`heartbeats_total`、`peer_updates_total`、`address_updates_total`、`goodbye_total`、`canary_rejections_total`、`connections_active`、`event_subscribers`；
 - 中继：`skein_relay_pending_sessions`、`skein_relay_capacity_sessions`、`skein_relay_rejections_total{reason}`、`skein_relay_session_duration_seconds`（直方图）、`skein_relay_session_bytes_total`、`skein_relay_quota_rejections_total`、`skein_relay_rate_limit_rejections_total`；可选 `skein_relay_node_usage_bytes{node_id}`（仅 `observability.metrics_per_node_labels=true`，默认关闭防止高基数）；
@@ -554,5 +554,5 @@ deploy/scripts/load-test.sh   > /tmp/skein-load.json
 - **CA 自动切换的多实例分发**：自动双信任/提升/清理与节点确认已在单实例 + 真实 agent 端到端测试通过；多实例若不共享数据目录，仍需人工保证 rollover CA 文件与状态一致。
 - **OTLP**：仅支持 OTLP/HTTP JSON，不支持 gRPC；HTTPS 需自备 CA 文件。
 - **cargo audit**：CI 已集成 `cargo audit`；本次本地环境因 crates.io 镜像（rsproxy）返回 502/504 且 GitHub Release 下载超时，未能在本机完成真实 advisory 扫描（详见 `docs/operations/benchmarks.md` 的“未验证项”）。
-- **Windows / macOS 运行时**：CI 配置执行跨平台 `cargo check` 与单测；Windows 10 原生非管理员已验证 `skein-server init/run`、健康/指标/令牌、`skein-agent` 入网与 daemon `--no-tun` 双节点直连（`docs/operations/windows-acceptance.md`），但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。
+- **Windows / macOS 运行时**：CI 执行跨平台检查与单测；Windows 已验证 `skein-server init/run`、健康/指标/令牌、`skein-agent` 入网与 daemon `--no-tun` 双节点直连，但服务器多实例故障切换尚未在 Windows/macOS 原生环境验证；macOS 整体未原生验证。
 - **大规模/真实公网带宽基准**：本地 loopback 小样本结果不代表生产容量；请在目标硬件与网络环境用 `load-test.sh` 重新测量。

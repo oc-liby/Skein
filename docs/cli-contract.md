@@ -406,7 +406,7 @@ skein diagnose [--json]
 - 路径中的用户主目录前缀替换为 `~`；最近日志来自 daemon 内存环形缓冲（最多 512 条），写入前经过统一文本脱敏（包含 PEM、URI 密码与 `password=`/`token=` 等片段）。
 - `skein diagnose --json` 输出标准 `Response` 信封；诊断不读取或输出凭据密文、令牌或秘密。
 
-### 2.15 虚拟局域网与节点（M3/M5 已实现）
+### 2.15 虚拟局域网与节点
 
 ```bash
 skein network status
@@ -502,7 +502,7 @@ skein vip list
   ```
   `run` 的 `--config` 变为可选；无配置文件时用 `--server`/`--relay`/`--network-id`/`--node-name`/`--ca-file` 或 `--ca-pem-base64` 及可选 failover/接口/服务代理参数直接运行，已入网节点可省略 `--token`。Windows 构建在存在 `wintun.dll`（`SKEIN_WINTUN_DLL` 或 `crates/skein-gui/tauri-resources/wintun.dll`）时把 Wintun 0.14.1 与固定标记一起内嵌到二进制；release 构建缺少 DLL 会直接构建失败。首次启用 TUN 时释放到 `<data-dir>/runtime/wintun-<sha256前16位>.dll` 并以绝对路径 `LoadLibraryW` 加载，**不要求 exe 同目录有 wintun.dll**；debug 未嵌入时仅保留 sibling/搜索路径开发回退，且仅 Windows PE 单文件导出会被拒绝（Linux ELF 在 Windows 宿主导出按实际文件头判定为 `linux`，不做 Wintun 校验）。`--background` 的父进程立即返回（JSON：`event=background_started`、`pid`、`data_dir`、`log_file`、`pid_file`），子进程脱离控制台并把日志追加到 `<data-dir>/logs/agent.log`（Windows 默认 `C:\\ProgramData\\Skein\\Agent`，Linux/macOS 为上述默认目录），PID 写 `<data-dir>/agent.pid`；`skein-agent status [--config <file>|--data-dir <DIR>] [--json]` 查询运行/入网状态，`skein-agent stop [--data-dir <DIR>] [--timeout-ms 10000] [--json]` 通过 `<data-dir>/agent.stop` 优雅停止并在超时后强制结束；Windows 后台/前台子进程及 TUN PowerShell 配置全部使用 `CREATE_NO_WINDOW`（后台额外使用 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`），不会闪控制台窗口。
 
-### 2.16 P2P 服务转发（M4 已实现）
+### 2.16 P2P 服务转发
 
 ```bash
 skein service list

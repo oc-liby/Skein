@@ -34,7 +34,7 @@ Skein 是**本地原生桌面 SSH 连接管理器 + 终端命令工具**，不�
 └──────────────────────────────────────────────────────────────────┼───────────┘
                                                                    │ 出站连接
                               ┌────────────────────────────────────┼─────────────┐
-                              │ 用户自行部署的 Skein Server（M5 支持多实例/多区域）▼ │
+                              │ 用户自行部署的 Skein Server（支持多实例/多区域）▼ │
                               │  ┌─────────────────────┐   ┌──────────────────┐  │
                               │  │ Coordination (信令) │   │ Relay (透明转发) │  │
                               │  │ 注册/鉴权/地址交换  │   │ 主动出站连接模型 │  │
@@ -136,7 +136,7 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 - 握手：服务端挑战 → 客户端证明 → 服务端选择版本并反向证明；5 秒单帧超时。
 - 传输：Unix Domain Socket（0600、同 UID 校验）与 Windows Named Pipe（`first_pipe_instance`、显式仅当前用户 DACL、`PIPE_REJECT_REMOTE_CLIENTS`）；WSL 远程 daemon 另支持显式 `tcp://127.0.0.1:<port>` IPv4 loopback TCP（解析/绑定/接受均拒绝非回环地址）；令牌文件在 Unix 校验 `0600`/普通文件，在 Windows 校验仅当前用户 DACL，loopback TCP 保持同一 token 双向 HMAC 握手。
 - `IpcClient`：后台写任务 + 读任务 + 按 `correlation_id` 匹配的 pending 表 + `broadcast` 事件通道；支持同一连接多请求/响应乱序、事件与心跳。
-- 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动跨目录迁移旧 Vela 数据，显式目录内 `vela.db` 会就地迁移为 `skein.db`（见 `docs/installation.md`）。
+- 路径解析：`--data-dir` > `SKEIN_DATA_DIR` > 系统 ProjectDirs；`--ipc` > `SKEIN_IPC_ENDPOINT` > 默认端点。旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 作为 deprecated 回退；默认目录首次启动自动跨目录迁移旧版本数据，显式目录内 `vela.db` 会就地迁移为 `skein.db`（见 [安装、启动与卸载](installation.md)）。
 
 ### 4.5 `skein-daemon`
 
@@ -158,9 +158,9 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 - 全局参数：`--json`、`--data-dir`、`--ipc`、`--timeout-ms`、`--dry-run`、`--idempotency-key`。
 - 支持从文件或 stdin 读取 JSON（`--file -`），方便 AI 与脚本调用。
 - `skein events --json` 在 stdout 输出纯 NDJSON，stderr 输出订阅确认，便于程序等待就绪。
-- M2 命令族：`skein credential`、`skein session`、`skein exec`、`skein sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`skein host export/import`、`skein settings get/set/list`、`skein audit list/export`、`skein diagnose`、`skein events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
-- M3 命令族：`skein network status|connect|disconnect|token create|nodes|group create|list|update|delete`、`skein node list|enroll|deploy|install-command|revoke`、`skein vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`；多选建网使用可重复 `--node-id` 与可选 `--group`，节点目录与小网组管理必须提供 Admin mTLS 证书/私钥/CA 文件。
-- M4 命令族：`skein network direct-mode auto|relay-only`、`skein service list|get|create|update|delete`、`skein forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
+- SSH 与本地控制命令：`skein credential`、`skein session`、`skein exec`、`skein sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`skein host export/import`、`skein settings get/set/list`、`skein audit list/export`、`skein diagnose`、`skein events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
+- 虚拟局域网命令：`skein network status|connect|disconnect|token create|nodes|group create|list|update|delete`、`skein node list|enroll|deploy|install-command|revoke`、`skein vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`；多选建网使用可重复 `--node-id` 与可选 `--group`，节点目录与小网组管理必须提供 Admin mTLS 证书/私钥/CA 文件。
+- 服务与转发命令：`skein network direct-mode auto|relay-only`、`skein service list|get|create|update|delete`、`skein forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
 
 ### 4.7 `skein-agent` / `skein-server`
 
@@ -231,7 +231,7 @@ skein events --json --topic "host.*"
 
 持久事件序号来源于 `event_log.seq`（SQLite AUTOINCREMENT），daemon 重启后继续递增。`event.replay { after_seq, topics?, limit? }` 按页回放持久事件，并在 `resync_required` 时通知客户端回退快照；`skein events --after-seq` 先订阅实时流、再回放并按 seq 去重，缺口/滞后时自动从保留窗口补齐，超出保留窗口以 `conflict` 结束。详见 `event-replay.md`。
 
-### 5.4 SSH 会话与 exec（M2 阶段二）
+### 5.4 SSH 会话与 exec
 
 ```text
 session.open
@@ -256,7 +256,7 @@ exec.start
             └─ 结果写入 operations.result_json + operation.* 事件
 ```
 
-### 5.5 SFTP、代理/跳板与导入导出（M2 阶段三）
+### 5.5 SFTP、代理/跳板与导入导出
 
 ```text
 sftp.list（同步）
@@ -288,7 +288,7 @@ host.import
 
 ## 6. 产品能力架构（目标态）
 
-### 6.1 SSH 与终端（M2 阶段三已实现）
+### 6.1 SSH 与终端
 
 已实现：
 
@@ -307,9 +307,9 @@ host.import
 能力状态与后续增强：
 
 - 凭据轮换/DEK/KEK 自动轮换与跨机加密迁移已实现：支持单条/全部 DEK 与 KEK 轮换、版本化 KEK、后台周期轮换、Argon2id + XChaCha20-Poly1305 迁移包及 CLI/GUI/审计（详见 `credential-model.md`）；限制为真实 OS Keychain 桌面端轮换验收、在线钥匙托管与按租户策略编排尚未实现。
-- SSH 主机证书 CA 信任校验已在 M6 交付：支持 known_hosts `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验；未配置可信 CA 时返回 `host_key_unknown`。
+- SSH 主机证书 CA 信任校验已实现：支持 known_hosts `@cert-authority`/`@revoked`、主体/有效期/签名/critical options 校验；未配置可信 CA 时返回 `host_key_unknown`。
 
-### 6.2 虚拟局域网（M3 已实现）
+### 6.2 虚拟局域网
 
 - 共享 `skein-network` 提供节点身份/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP 池、限流与 `VirtualInterface`；`skein-agent`（目标机）与 daemon 内嵌节点（本机）运行同一状态机。
 - 节点主动出站连接用户自部署协调服务器；候选地址交换后尝试 UDP 打洞/QUIC 直连，失败自动回退中继；中继路径内再建立节点间 E2E TLS 1.3 mTLS，中继仅转发密文。
@@ -317,22 +317,22 @@ host.import
 - 协调服务器只做控制面与中继兜底，不参与虚拟局域网数据面；P2P 打洞成功后节点间直连流量不经过服务器。Agent 单二进制主动出站，NAT 后无公网 IP 也可上线；协调/中继端口只要求 7443/7444 UDP+TCP，admin/health/metrics 默认仅回环。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
 - 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`skein network`/`skein node`/`skein vip` 提供 AI CLI；`skein node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并修复路由冲突检查（Windows 单测通过），2026-12-27 管理员验收通过单机 `Skein` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理（28 PASS / 0 FAIL）；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已交付，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 `network-boundaries.md`。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并通过路由冲突检查单测，管理员权限下的单机 `Skein` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理验证通过；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已实现，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 [虚拟局域网与 P2P 内网穿透边界](network-boundaries.md)。
 
-### 6.3 P2P 内网穿透（M4 已实现，原“P2P 内网穿透”）
+### 6.3 P2P 内网穿透
 
 - `skein-core::forward` 实现本地 TCP/UDP 监听与统计；`ForwardManager` 负责 SQLite 持久化（`services`/`forwards` v5 + v8 `target_binding_json`）、目标策略/端口冲突/乐观锁/dry-run/幂等与状态机。
-- 本机回环端口连接由 OS 虚拟网段路由送入 M3 的虚拟网卡与 peer 链路（直连 QUIC 或中继 E2E TLS），**不创建第二张虚拟网卡、不改默认路由、不重复打洞/中继**。对端路径切换时监听不重建；已建立 TCP 连接依赖内核重传与同一 peer 出站队列继续传输，UDP 会话映射保持不变。
+- 本机回环端口连接由 OS 虚拟网段路由送入虚拟局域网的虚拟网卡与 peer 链路（直连 QUIC 或中继 E2E TLS），**不创建第二张虚拟网卡、不改默认路由、不重复打洞/中继**。对端路径切换时监听不重建；已建立 TCP 连接依赖内核重传与同一 peer 出站队列继续传输，UDP 会话映射保持不变。
 - 目标节点必须在线、声明 `tun` 能力且 VIP 与目标一致；`target_binding=loopback_proxy` 还要求目标声明 `service-proxy` 能力（否则 `degraded`/`target_service_proxy_unavailable`），由目标 Agent 的显式 `service_proxies` 白名单在 VIP 端口代理到 `127.0.0.1`，仍复用既有 TUN/直连/中继，不新增网卡/路由。离线/不可达时转发进入 `degraded` 并关闭监听，网络断开进入 `failed`，恢复后按 `enabled=true` 自动重启。目标策略拒绝返回 `permission_denied`，端口冲突返回 `conflict`，均写审计。
 - 事件：`service.*`、`forward.created/updated/deleted/state` 持久化，`forward.traffic` ephemeral；`forward.status` 提供带 `seq` 的快照与流量/路径。GUI 转发页与 CLI 共用同一 RPC/事件源，实时一致。详见 `network-boundaries.md` 与 `cli-contract.md`。
 
-### 6.4 协调与中继服务器（M3 + M5 已实现）
+### 6.4 协调与中继服务器
 
 - 协调服务（`signaling_only` 或 `signaling_and_relay`）：Node CA 注册/续期/吊销、Admin CA 独立管理面、节点在线与地址交换、`cone|unknown` 启发式 NAT 标注、短期 Ed25519 中继票据、离线检测与事件流；协调与中继使用 QUIC 优先 + TLS/TCP 回退。
 - 小网分组（admin mTLS）：`network_groups` 按 `network_id` 归属并记录显式成员或 `all_nodes=true` 全量组；`hello`/`peer.sync`/事件快照按组过滤，未入组节点只上线等待，显式全量组保留旧式全网互通。组变更在同一事务内递增共享 `network_group_version`（存于 `server_meta`），各协调实例的 `state_seq` 合并该版本，保证实例 A 改组后节点心跳到实例 B 也能触发 `peer.sync` 收敛；Agent 移出 peer 时先删除内部 VIP 路由再清理映射。`admin.group.create/list/update/delete` 与 `admin.node.list` 仅 Admin CA 客户端可调用，普通节点证书无法通过 admin TLS 校验。
 - 中继服务：节点主动出站连接，验签后按会话配对并透明转发；每节点带宽/并发/时长/UTC 月字节配额、连接限流、allow/deny、认证失败封禁；Prometheus `/metrics`、`/livez`/`/readyz`/`/status` 与优雅排水。
-- M5 生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载、月度用量/配额与灰度元数据；外部后端支持 `fail` / `memory` 回退（`memory` 时月度用量回退本地 `server.db`）、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继，并在同一 UDP 端口提供 STUN 风格绑定探测以支持多观测点 NAT 判定（`open`/`cone`/`symmetric`/`unknown`）；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退、本端或对端候选变化触发的 make-before-break 重协商（WSL `m3_tun` 通过候选提供者测试钩子单侧注入验证，对端保持宿主枚举基线）与 QUIC active path migration。部署资产与运维手册见 `deployment.md`。
-- 当前已知边界：Redis/etcd 适配器（含共享月度配额与全往返超时）已实现并由假服务单测覆盖，真实实例、Docker/K8s 与跨区域高延迟未实机验证；跨主机持久状态（`server.db`：节点/VIP/令牌/审计）仍需共享数据层方案，月度配额不再要求共享 `server.db`。详见 `agent-relay-protocol.md` 与 `milestones.md`。
+- 多实例与生产化：`WeakState`（SQLite 共享/内存/Redis/etcd）承载实例目录、节点在场、待配对中继、中继负载、月度用量/配额与灰度元数据；外部后端支持 `fail` / `memory` 回退（`memory` 时月度用量回退本地 `server.db`）、熔断与共享状态指标；协调服务器按区域/优先级/负载/权重选择中继，并在同一 UDP 端口提供 STUN 风格绑定探测以支持多观测点 NAT 判定（`open`/`cone`/`symmetric`/`unknown`）；协调与中继支持配置热加载（含监听地址与 TLS 无中断重绑定）、排水/恢复、灰度准入与回滚、证书/票据轮换、OTLP 追踪（默认关闭、脱敏）；节点支持多协调端点故障切换与中继回退、本端或对端候选变化触发的 make-before-break 重协商（通过运行时候选提供者测试钩子验证）与 QUIC active path migration。部署资产与运维手册见 [自部署与运维手册](deployment.md)。
+- 当前已知边界：Redis/etcd 适配器（含共享月度配额与全往返超时）已实现并由假服务单测覆盖，真实实例、Docker/K8s 与跨区域高延迟未实机验证；跨主机持久状态（`server.db`：节点/VIP/令牌/审计）仍需共享数据层方案，月度配额不再要求共享 `server.db`。详见 [节点中继协议](agent-relay-protocol.md)。
 
 ## 7. 错误处理与恢复策略
 
@@ -374,5 +374,5 @@ host.import
 | 节点身份 | Ed25519 + Node CA 签发 X.509 + 一次性短期令牌 | 长期身份为本机私钥，短期令牌只用于准入；Admin CA 独立隔离管理面 |
 | 端到端加密 | 外层 mTLS/QUIC + 中继路径内层 TLS 1.3 mTLS | 复用 rustls/quinn 成熟实现；中继只做透明字节转发，测试断言不可见明文 |
 | 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
-| 服务器状态（M3/M5） | SQLite 持久状态 + `WeakState` 共享弱状态与月度配额（默认共享 SQLite，可选内存/Redis/etcd）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；已实现多实例弱状态与配额共享、Redis/etcd 外部适配器（含共享配额/全往返超时，假服务验证）、热加载、灰度与区域调度；真实外部实例待验证 |
+| 服务器状态 | SQLite 持久状态 + `WeakState` 共享弱状态与月度配额（默认共享 SQLite，可选内存/Redis/etcd）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；已实现多实例弱状态与配额共享、Redis/etcd 外部适配器（含共享配额/全往返超时，假服务验证）、热加载、灰度与区域调度；真实外部实例待验证 |
 | 参考项目 | 只借鉴架构，不复制 GPL/AGPL 源码 | 许可兼容与 Rust 统一技术栈 |

@@ -15,7 +15,7 @@ PRAGMA temp_store = MEMORY;
 ```
 
 - 并发模型：daemon 内单连接由 `Mutex` 保护；写事务使用 `BEGIN IMMEDIATE` 串行化。桌面单用户场景优先保证一致性与可预测性，而不是多写并发吞吐。
-- schema 当前版本：**12**（`PRAGMA user_version = 12`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`），`0010_forward_traffic.sql` 增加 `forward_traffic_samples`，`0011_network_mesh_groups.sql` 新增本地 `network_mesh_groups` 表，`0012_network_servers.sql` 新增本地 `network_servers` 表（含托管 SSH Admin 隧道元数据）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
+- schema 当前版本：**12**（`PRAGMA user_version = 12`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 `network_configs`，`0005_forward.sql` 增加 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`），`0010_forward_traffic.sql` 增加 `forward_traffic_samples`，`0011_network_mesh_groups.sql` 新增本地 `network_mesh_groups` 表，`0012_network_servers.sql` 新增本地 `network_servers` 表（含托管 SSH Admin 隧道元数据）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
 
 ## 2. 迁移机制
 
@@ -37,7 +37,7 @@ CREATE TABLE schema_migrations (
   2. 对未应用迁移：在事务中执行 SQL、写入 `schema_migrations`、更新 `PRAGMA user_version`、提交。
   3. 校验最终版本等于编译期 `CURRENT_SCHEMA_VERSION`。
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
-- 迁移 SQL 保持原文以兼容旧库：产品由 Vela 更名为 Skein 时，已发布迁移保留 `f5c12dc` 的原始字节（含 `-- Vela schema vN` 注释）与 LF 行尾，不随产品名调整；校验同时兼容旧 Windows 构建的 CRLF 行尾校验和，但历史迁移文件本身不得修改。
+- 迁移 SQL 保持原文以兼容旧库：已发布迁移保留其原始字节与 LF 行尾；校验同时兼容旧 Windows 构建的 CRLF 行尾校验和，但历史迁移文件本身不得修改。
 
 ## 3. 当前 schema（v12）
 
@@ -135,7 +135,7 @@ CREATE INDEX idx_host_tags_tag ON host_tags(tag COLLATE NOCASE);
 - 唯一键按大小写敏感存储，但领域层在规范化时按大小写不敏感去重，保留首次出现的拼写。
 - 标签过滤使用 `tag = ? COLLATE NOCASE`；搜索使用转义后的 `LIKE ... ESCAPE '\'`。
 
-### 3.4 `credentials`（元数据，M2 阶段二已启用）
+### 3.4 `credentials`（元数据）
 
 ```sql
 CREATE TABLE credentials (
@@ -301,7 +301,7 @@ CREATE TABLE settings (
 
 - 每次成功写入生成 `settings.updated` 持久事件（payload 含 `key`、`value`、`previous_value`、`item`），并在同一事务写入审计与幂等记录；`proxy.default_credential_ref` 只保存引用，不保存密码。
 
-### 3.10 `network_configs`（M3 新增）
+### 3.10 `network_configs`
 
 ```sql
 CREATE TABLE network_configs (
@@ -382,7 +382,7 @@ CREATE TABLE network_servers (
 - 一键部署拉回的 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 位于 `<data_dir>/servers/<server_id>/`（Unix 目录 `0700`、文件 `0600`），DB 只保存路径；`network.server.deploy` 失败不写入本表。
 - `0012` 迁移校验和固定为 `0fba55c1145ce88974757b8f51d9494979a6ed3ab92da395429960d17dba3cf6`；`0001`–`0011` 字节不变。
 
-### 3.11 `services`（M4 新增）
+### 3.11 `services`
 
 ```sql
 CREATE TABLE services (
@@ -408,7 +408,7 @@ CREATE UNIQUE INDEX idx_services_network_name
 - `revision` 仅随用户可见配置更新递增；`service.update` 使用乐观锁（`WHERE id=? AND revision=?`），冲突返回 `conflict` 及 `current_revision`。
 - 服务创建/更新与 `service.created/updated` 事件在事务内提交；`service.delete` 受 `forwards.service_id` 外键 `ON DELETE RESTRICT` 保护，并在事件表中记录 `service.deleted`。
 
-### 3.12 `forwards`（M4 新增）
+### 3.12 `forwards`
 
 ```sql
 CREATE TABLE forwards (
@@ -478,7 +478,7 @@ CREATE INDEX idx_forward_traffic_samples_time
 - 历史表不带外键：转发/服务被删除后历史仍按保留策略保留，`forward_id`/`service_id`/`node_id` 仅作为查询与展示标签。
 - `forward_traffic_samples` 不通过事件流实时推送；查询由 `forward.traffic.history` RPC 提供（按 `sampled_at` 倒序取最近 `limit` 条后按时间升序返回，`truncated` 标记是否还有更早记录）。保留策略由 `forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制；daemon 启动、设置变更与 60 秒维护任务触发清理。
 
-### 3.13 服务器 SQLite（`skein-server`，M3/M5）
+### 3.13 服务器 SQLite（`skein-server`）
 
 `<server_data_dir>/server.db` 与本地 `skein.db` 完全独立，使用同一 bundled SQLite 引擎与 WAL/busy-timeout 配置，包含：
 
@@ -491,17 +491,17 @@ CREATE INDEX idx_forward_traffic_samples_time
 | `vip_allocations` | 网络内 VIP 唯一分配 |
 | `server_audit` | 服务器侧审计（注册、续期、中继分配、吊销、token/VIP、配置热加载、排水、灰度），不含令牌/私钥/票据 |
 | `server_idempotency` | 中继分配幂等缓存（带 TTL） |
-| `node_usage` | 兼容旧版的节点累计用量（M5 新逻辑不再依赖） |
+| `node_usage` | 兼容旧版的节点累计用量（当前逻辑不再依赖） |
 | `node_usage_periods` | SQLite `WeakState` 后端的按 UTC 自然月分桶节点流量（`node_id + period` 主键），供多实例共享配额与滚动；`redis`/`etcd` 后端以原子 `HINCRBY`/CAS 事务保存同一计数，relay 统一经 `WeakState` 访问 |
-| `server_instances` | M5：实例目录（region、role、version、advertise URL、canary、状态、容量/负载、心跳） |
-| `node_presence` | M5：节点在线弱状态与 TTL；迁移到新实例时覆盖，实例停止只清理自己的记录 |
-| `pending_relays` | M5：跨实例共享的待配对中继会话、票据与备用中继 URL（带过期时间） |
-| `relay_load` | M5：中继实例心跳（relay_id/region/url/max_sessions/active_sessions/weight/priority/status） |
-| `server_meta` | M5：共享运行期元数据（`rollout:<instance_id>` 灰度覆盖；`network_group_version:<network_id>` 由组 CRUD 事务原子递增，供多实例心跳/peer.sync 收敛） |
+| `server_instances` | 实例目录（region、role、version、advertise URL、canary、状态、容量/负载、心跳） |
+| `node_presence` | 节点在线弱状态与 TTL；迁移到新实例时覆盖，实例停止只清理自己的记录 |
+| `pending_relays` | 跨实例共享的待配对中继会话、票据与备用中继 URL（带过期时间） |
+| `relay_load` | 中继实例心跳（relay_id/region/url/max_sessions/active_sessions/weight/priority/status） |
+| `server_meta` | 共享运行期元数据（`rollout:<instance_id>` 灰度覆盖；`network_group_version:<network_id>` 由组 CRUD 事务原子递增，供多实例心跳/peer.sync 收敛） |
 
 `server_instances`/`node_presence`/`pending_relays`/`relay_load`/`node_usage_periods` 由 `WeakState` 承载：前四类为可重建弱状态，月度用量在 `sqlite` 后端的 `node_usage_periods` 表或外部 `redis`/`etcd` 的原子计数中维护，`relay` 的注册检查、`SessionMeter::flush` 与 `sync_shared_usage` 均只调用 `WeakState`；`on_unavailable=memory` 时月度用量回退到本地 `server.db` 的 `node_usage_periods`，降级窗口内跨实例配额一致性暂停且恢复后不自动合并。`nodes`/`vip_allocations`/`enrollment_tokens`/`server_audit` 仍是需要跨实例共享 `server.db`（或统一数据目录）的持久状态。多实例共享同一 SQLite 文件时要求支持 POSIX 锁的共享卷；跨主机弱状态与配额使用已实现的 Redis/etcd 适配器，真实外部实例与跨区域部署尚未实机验证。
 
-### 3.14 `sessions`（M6 新增）
+### 3.14 `sessions`
 
 ```sql
 CREATE TABLE sessions (
@@ -603,7 +603,7 @@ CREATE TABLE sessions (
 | 凭据 | 元数据表已启用、信封加密保险库、引用存在性校验、单向 CLI 导入、DEK/KEK 手工与周期轮换、Argon2id 加密迁移包 | 真实 OS Keychain 轮换桌面端实测 |
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*`；转发流量另以 `forward_traffic_samples` 周期落库并可查询 | 归档/压缩与哈希链（后续） |
-| 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`、`network.server.deploy` | 更多网络运维操作（M5） |
+| 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`、`network.server.deploy` | 更多网络运维操作 |
 | 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `network_mesh_groups`（v11 本地小网提示）+ `network_servers`（v12 多服务器配置与托管 SSH Admin 隧道元数据）+ `<data_dir>/network/` 节点材料 + `<data_dir>/servers/<id>/` 部署拉回的 CA/Admin 文件路径；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计/小网组在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 

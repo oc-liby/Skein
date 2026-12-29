@@ -145,7 +145,7 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 .\scripts\package-windows.ps1 -SkipLinuxSidecars
 ```
 
-已在 Windows 10 x64 原生（非管理员 + 2026-12-27 管理员提权）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）；`skein-agent`/`skein-server`/daemon `--no-tun` 原生运行通过；2026-12-27 管理员验收通过 MSI `perMachine` 安装/卸载、WinSW 服务生命周期与真实 Wintun 单机网卡/IP/路由/MTU/metric/清理（28 PASS / 0 FAIL / 0 SKIP，见 `docs/operations/windows-acceptance.md` 第 15 节）。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Skein\Skein` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Skein`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。
+已在 Windows 10 x64 原生（普通用户与管理员权限）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）、`skein-agent`/`skein-server`/daemon `--no-tun` 运行，以及 MSI `perMachine` 安装/卸载、WinSW 服务生命周期和真实 Wintun 单机网卡/IP/路由/MTU/metric/清理。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Skein\Skein` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Skein`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。
 
 ### 3.2 启动与自启
 
@@ -169,7 +169,7 @@ $env:WINSW_EXE = "C:\tools\WinSW-x64.exe"  # 验证过哈希的 WinSW v2
 
 模板 `deploy/windows/skein-daemon-service.xml` 配置自动启动、失败重启、日志轮转和 `LocalSystem` 账户。服务数据目录与当前桌面用户默认数据目录不同；客户端需要显式设置同一 `SKEIN_DATA_DIR` 和端点，或优先使用用户级自启。
 
-WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通过；2026-12-27 管理员验收已实际验证 `install/start/status/uninstall`，配置文件名修正为 `skein-daemon-service.xml`，服务、进程与 exe/xml 卸载后无残留；详见 `docs/operations/windows-acceptance.md` 第 15 节。需要复跑时，请以管理员身份运行 `.\scripts\verify-windows-admin.ps1`。
+WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通过；Windows 管理员权限下已实际验证 `install/start/status/uninstall`，服务、进程与 exe/xml 卸载后无残留。需要复跑时，请以管理员身份运行 `.\scripts\verify-windows-admin.ps1`。
 
 > `LocalSystem` 服务拥有高权限：若以该服务运行 daemon，GUI/CLI 本机终端也会以 `LocalSystem` 执行；同时服务数据目录/命名管道位于 `SYSTEM` 身份下，普通用户客户端需显式配置可访问的同一数据目录/端点或优先使用用户级启动。
 
@@ -235,18 +235,18 @@ rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
 - `known_hosts`（Skein 管理的 TOFU 主机密钥）
 - `run/ipc.token`、`run/daemon.sock`（Unix；Windows 为每数据目录派生的命名管道）
 
-**从 Vela 升级的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧 Vela 默认目录（Linux `~/.local/share/vela`、macOS `~/Library/Application Support/dev.Vela.Vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会跨目录复制旧默认目录；但若所指目录内只有 `vela.db` 而无 `skein.db`，会在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件备份（不覆盖已有 `skein.db`，锁保护、幂等）。
+**旧版本数据的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧版本默认目录（Linux `~/.local/share/vela`、macOS `~/Library/Application Support/dev.Vela.Vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会跨目录复制旧默认目录；但若所指目录内只有 `vela.db` 而无 `skein.db`，会在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件备份（不覆盖已有 `skein.db`，锁保护、幂等）。
 
 ## 6. 升级
 
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
-2. 停止 daemon（`systemctl --user stop skein-daemon` 或托盘退出/系统服务停止；从 Vela 升级时先停止旧的 `vela-daemon`/`VelaDaemon` 服务）；
+2. 停止 daemon（`systemctl --user stop skein-daemon` 或托盘退出/系统服务停止；若从旧版本升级，先停止旧的 `vela-daemon`/`VelaDaemon` 服务）；
 3. 安装新包（deb/MSI/NSIS/dmg/pkg 或替换二进制）；
-4. 启动 daemon；daemon 会执行校验和迁移（当前 schema v9），并按上一节规则完成默认数据目录的跨目录迁移，或显式数据目录内 `vela.db`→`skein.db` 的就地迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
+4. 启动 daemon；daemon 会执行校验和迁移（当前最新 schema 为 v12），并按上一节规则完成默认数据目录的跨目录迁移，或显式数据目录内 `vela.db`→`skein.db` 的就地迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `skein --json health`、`skein --json version` 与事件序号。
 
-安装包升级不会自动迁移 OS Keychain 主密钥或外部服务器；若从 Vela 升级，`skein-daemon` 在找不到新 Keychain 服务名 `dev.skein.Skein` 时会回退读取旧 `dev.vela.Vela` 条目并回写新服务名。跨机迁移请按 `docs/backup-restore.md` 处理。
+安装包升级不会自动迁移 OS Keychain 主密钥或外部服务器；若从旧版本升级，`skein-daemon` 在找不到新 Keychain 服务名 `dev.skein.Skein` 时会回退读取旧 `dev.vela.Vela` 条目并回写新服务名。跨机迁移请按 [备份与恢复](backup-restore.md) 处理。
 
 ## 7. 验证记录
 
-本机已验证项、产物哈希与未验证项见 `docs/operations/m6-acceptance.md`、`docs/platform-compatibility.md` 与 `docs/operations/windows-acceptance.md`：Windows 已完成非管理员范围与 2026-12-27 管理员提权范围的构建/测试（2026-12-27 基线 201 项可运行 Rust 测试 + 16 个文件 / 53 项前端测试；2026-12-30 顶部导航与默认本机 shell 调整后当前前端 34 个文件 / 135 项；批次 2/3/4 与本次布局调整仅自动化验证，尚未重新打包与实机点击复验）、SFTP 目录列表契约/前端目录浏览、目标侧代理引擎与服务绑定契约、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY 与 `--no-tun` agent/server/daemon 实测，以及管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）；WSL Kali（root）补充跑通真实 OpenSSH SFTP 目录列表与真实 TUN/netns 双节点 loopback 代理；Windows 真实 Wintun 跨机数据面/转发、Windows Authenticode 签名、macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+已验证项与未验证项见 [跨平台兼容性](platform-compatibility.md)：Windows 已完成构建/测试、SFTP 目录列表、目标侧代理引擎与服务绑定、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine` 安装/卸载验证；Linux 已实际构建并验证 deb/tar.gz、TUN、OpenSSH SFTP 与双节点转发；Windows 真实 Wintun 跨机数据面/转发、Authenticode 签名以及 macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。

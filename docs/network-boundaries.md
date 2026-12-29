@@ -11,7 +11,7 @@
 3. **P2P 内网穿透负责服务/端口互通**：`forward` / `service` / `local_port` 命名空间只把本机 `127.0.0.1` 端口映射到虚拟局域网内节点的服务端口，复用已有连通性，不重复打洞、不重复中继、不创建虚拟网卡或默认路由；直连成功后数据面不经过服务器，失败才回退中继。
 4. **服务器由用户提供**：客户端不内置任何官方协调/中继服务器地址；用户可手动添加，或在 GUI 里从已有 SSH 主机一键部署 Linux `skein-server` 后自动保存。后续若增加官方服务器，只能是独立可选能力，不改变当前配置模型与协议。
 
-> 当前状态（M4 + 后续增强）：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用 M3 的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。`service.target_binding=loopback_proxy` 允许目标服务仅监听目标机 `127.0.0.1:<port>`，由目标 Agent 在 `<VIP>:<remote-port>` 按显式 `service_proxies` 白名单做字节转发；仍经同一 VIP/TUN/对端路径，不形成第二套数据面。CLI（`skein service`/`skein forward`/`skein network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已完成；M3 的 TUN 实测覆盖 Linux，Windows Wintun 打包/加载、路由冲突检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节），Windows 真实 Wintun 跨机数据面/转发与 Windows 转发引擎实机路径仍未验证；macOS utun 为代码路径/交叉检查。客户端仍不内置任何官方服务器。
+> 当前状态：机器互通（`network`/`node`/`virtual_ip`）与 `forward`/`service`/`local_port` 端口转发均已实现。转发层在本机回环端口监听（默认仅 `127.0.0.1`），实际连接通过已有虚拟网卡路由到目标虚拟 IP，直接复用虚拟局域网的直连/中继路径，不创建第二张虚拟网卡、不修改默认路由、不重复打洞或中继。`service.target_binding=loopback_proxy` 允许目标服务仅监听目标机 `127.0.0.1:<port>`，由目标 Agent 在 `<VIP>:<remote-port>` 按显式 `service_proxies` 白名单做字节转发；仍经同一 VIP/TUN/对端路径，不形成第二套数据面。CLI（`skein service`/`skein forward`/`skein network direct-mode`）、daemon RPC/事件、GUI 虚拟局域网与转发页面均已实现。Linux TUN 已实测；Windows Wintun 已完成打包/加载、路由冲突检查和单机网卡/IP/路由/MTU/metric/清理验证，但真实跨机数据面/转发仍未实机；macOS utun 为代码路径/交叉检查。客户端不内置任何官方服务器。
 
 ## 2. 资源命名空间
 
@@ -44,17 +44,17 @@
 - 每个转发支持 `max_connections`（TCP 并发连接 / UDP 客户端会话上限，1–4096）、`idle_timeout_ms`（1000–86400000）与 `connect_timeout_ms`（默认 10 秒）；统计 `connections_active/total/rejected`、`bytes_sent/received`、`datagrams_sent/received`、最近建连延迟与最近数据面错误。
 - 状态机：`stopped`（用户停止）/`starting`/`active`（监听已绑定且网络、虚拟网卡、目标节点与路径均就绪）/`degraded`（网络在线但目标节点离线或路径不可达，监听已关闭，保留 `enabled=true` 以便自动恢复）/`failed`（网络断开、虚拟网卡不可用或本地启动失败，监听已关闭）。路径切换过程中短暂 `connecting` 有 10 秒宽容期，不拆掉活动监听。
 
-### 2.3 CLI 命名（M3/M4 已实现）
+### 2.3 CLI 命名
 
 与现有 `skein host`、`skein group`、`skein operation` 保持同一风格，网络与转发在 CLI 中**分开命名**：
 
 ```text
-# M3 已实现（经本地 daemon 与统一 IPC）
+# 虚拟局域网（经本地 daemon 与统一 IPC）
 skein network status|connect|disconnect|token create
 skein node list|enroll|deploy|install-command|revoke
 skein vip list
 
-# M4 已实现
+# 服务与转发
 skein service list|get|create|update|delete
 skein forward list|get|create|update|delete|start|stop|status
 skein network direct-mode auto|relay-only
@@ -136,7 +136,7 @@ skein network direct-mode auto|relay-only
 
 ### 4.3 路径变化事件
 
-`PathChangeEvent` 类型已定型，以下主题在 M3 已启用并持久化到 `event_log`（`EventEnvelope.seq` 单调递增，可由 `skein events --after-seq`/`event.replay` 重放）：
+`PathChangeEvent` 类型已定型，以下主题已启用并持久化到 `event_log`（`EventEnvelope.seq` 单调递增，可由 `skein events --after-seq`/`event.replay` 重放）：
 
 - `network.path.changed`：payload 为 `PathChangeEvent`，包含 `network_id`、`node_id`、`change`、`previous`、`current`、`detail?`、`occurred_at`。
 - `network.node.state`：payload 为 `NodeStateEvent`，包含节点快照与 `change`（上线/离线/虚拟 IP 变化等）。
@@ -189,11 +189,11 @@ skein network direct-mode auto|relay-only
 - 生成注册令牌/安装命令：`skein-server token create`、`skein network token create`（daemon 经 Admin mTLS 端点）与 `skein node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
 - 单文件导出：`node.agent.export`（CLI `skein node agent-export`，别名 `agent-bundle`）按目标平台（可选 `platform`，显式路径/`SKEIN_AGENT_BIN` → 可执行文件同目录、`linux/`、`bin/`、`resources/` → `PATH`）找到随包/显式 `skein-agent`，校验 ELF/PE/Mach-O 文件头后复制单个二进制到用户默认下载目录（绝对路径）并可返回完整启动命令；导出结果的 `platform`、默认数据目录、日志/停止提示与文件名均按实际二进制文件头判定（Windows 宿主导出 Linux ELF 时按 Linux 返回），不生成 zip/config/script，启动命令中一次性令牌仅本次返回、不落库/审计/日志/事件且不参与幂等缓存；`--dry-run` 只校验路径/SHA-256/大小并返回不含令牌的预览。**Windows 自包含**：release 构建在存在 Wintun 0.14.1 时把带固定标记 `SKEIN-WINTUN-EMBEDDED-V1` 的 DLL 字节内嵌进二进制（缺少 DLL 时 release 构建直接失败），首次启用 TUN 释放到 `<data-dir>/runtime/wintun-<sha256前16位>.dll` 并以绝对路径 `LoadLibraryW` 加载，不依赖 exe 同目录 DLL；仅对 Windows PE 导出前扫描待导出二进制必须含该内嵌容器（否则 `validation_failed`，不写文件），Linux/macOS ELF/Mach-O 不受此校验影响。`skein network test`（daemon `network.test`）通过匿名 `server.info` 验证服务器可达性并返回网络 ID/名称，供「测试并保存」与加入模式自动发现。
 - 本机入网：`skein network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；多选建小网追加 `--node-id <id>... [--group <name>] --server-url https://<admin>:7445 --admin-cert-file ... --admin-key-file ... --admin-ca-file ...`。也支持 `skein network nodes` 查询服务端节点目录与 `skein network group create|list|update|delete` 显式管理组（含 `--all-nodes` 全量组）；或独立运行 `skein-agent enroll` / `skein-agent run`。
-- 从已知 SSH 主机部署：`skein node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`。默认模式上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；`--single-binary` 模式只上传单个 `skein-agent` 并通过 SSH stdin 传令牌，执行同一条 `run --token-stdin ... --background` 命令，不在远端落配置/脚本/令牌文件，不依赖解包。**跨平台约束**：单文件 SSH 部署仅支持 Linux 宿主/Linux Agent → Linux 目标；请求阶段按 ELF/PE/Mach-O 文件头校验二进制必须为 Linux ELF，异构二进制（如 Windows PE）直接 `validation_failed`；连接后执行远端 `uname -s`，非 Linux 目标明确失败；目标架构也需匹配。`files_only` 只上传校验并返回 `started=false`，不启动进程；其余模式返回 `started=true`。整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
+- 从已知 SSH 主机部署：`skein node deploy --host-id <host_id> ...` 复用现有 SSH/SFTP 与 `credential_ref`。默认模式上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；`--single-binary` 模式只上传单个 `skein-agent` 并通过 SSH stdin 传令牌，执行同一条 `run --token-stdin ... --background` 命令，不在远端落配置/脚本/令牌文件，不依赖解包。**跨平台约束**：单文件 SSH 部署仅支持 Linux 宿主/Linux Agent → Linux 目标；请求阶段按 ELF/PE/Mach-O 文件头校验二进制必须为 Linux ELF，异构二进制（如 Windows PE）直接 `validation_failed`；连接后执行远端 `uname -s`，非 Linux 目标明确失败；目标架构也需匹配。`files_only` 只上传校验并返回 `started=false`，不启动进程；其余模式返回 `started=true`。整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
 - 一键部署中继服务器：daemon `network.server.deploy`（GUI 虚拟局域网页「添加服务器 → 从 SSH 主机一键部署」及 SSH 主机菜单/详情入口）选择已有 SSH 主机与可编辑 `public_host`（默认取主机地址），校验并上传 Linux ELF 架构匹配的 `skein-server` 到 `~/.local/bin/skein-server`，执行 `skein-server --json quickstart --background --public-host <host>`（可选 `network_name`/`remote_data_dir`/端口/`--force`；启动前端口预检，`/readyz` 以 `X-Skein-Pid` 校验实例），解析协调/中继 URL、`network_id`、CA/Admin 文件与 PID/日志，校验后台 PID 存活；校验远端路径后把 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 拉回 `<data_dir>/servers/<server_id>/`（Unix 0600），对远端 `127.0.0.1:<admin_port>` 建立仅本机回环 SSH 隧道，并用拉回的 Admin 证书执行一次 `node list` mTLS 校验，确认新实例在线后才写入 `network_servers` 并返回连接参数；失败关闭隧道、清理 `<data_dir>/servers/<server_id>/` 且不写服务器列表。Windows/macOS 或架构不符的二进制会在请求阶段明确报 `validation_failed`，非 Linux 目标在连接后明确失败。`network.server.deploy` 可取消/等待并支持幂等；审计只记主机、名称、公网地址、网络名、端口、二进制大小/架构/哈希，不含 Admin 私钥/令牌/文件内容。
 - 后台运行与无闪窗：`skein-agent run` 的 `--config` 可选，支持直接 CLI 参数；`--background` 在 Unix 以 `setsid` 脱离终端、在 Windows 使用 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`，父进程立即返回并把 stdio 重定向到 `<data-dir>/logs/agent.log`，PID 写 `<data-dir>/agent.pid`；`skein-agent status`/`stop` 可无配置文件按 `--data-dir` 查询/停止（`stop` 写 `agent.stop` 优雅退出，超时后强制终止）。Windows 单文件 Agent 内嵌 Wintun 并在首次启用 TUN 时释放到 `<data-dir>/runtime/wintun-<hash>.dll` 后以绝对路径加载，无需同目录 DLL。所有 Windows 外部控制台子进程（Agent 背景启动、Wintun PowerShell 配置/清理、GUI 打开的 `explorer.exe`/更新安装器、GUI 拉起 daemon 的 `reg.exe`/`sc.exe`）统一使用 `CREATE_NO_WINDOW`，不闪黑色控制台窗口。
 - 部署/安装/本机入网命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 配置目标侧白名单（`network connect`、`node deploy`、`node install-command` 与 GUI 网络页连接/安装/部署表单均支持；`skein-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单，启用项要求 TUN；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/错误/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。内嵌节点的白名单保存到 `network_configs.service_proxies_json`（v9）并在 `auto_connect` 恢复；实时快照通过 `NetworkStatus.service_proxies`/`skein network status` 暴露，GUI 以快照初始化并结合事件更新。
-- 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。正式签名安装包配置/脚本已在 M6 交付（Linux deb/tar 已实际构建验证；Windows NSIS currentUser 已构建并实测安装/覆盖升级/卸载，MSI 已构建并于 2026-12-27 管理员验收通过干净 `perMachine` 安装/卸载，WinSW 服务与 Wintun 单机实网卡同步通过，28 PASS / 0 FAIL；Windows 真实 Wintun 跨机数据面/转发仍未实机；macOS dmg/pkg 为模板/CI，未在原生环境验证）。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。M5 起 `network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
+- 当前 `node.deploy` 仅针对 POSIX SSH 目标；远程 Windows SSH 部署尚未实现。Linux 已实际构建并验证 deb/tar.gz；Windows 已构建并验证 NSIS currentUser 安装/覆盖升级/卸载、MSI `perMachine` 安装/卸载、WinSW 服务与 Wintun 单机网卡流程；macOS dmg/pkg 为模板/CI，未在原生环境验证；Windows 真实 Wintun 跨机数据面/转发仍未实机。`install-command` 输出的命令文本含一次性短期令牌，应按秘密处理并避免落入 shell 历史，优先使用 `--token-file`/`--token-stdin` 或 `node.deploy` 的临时文件路径。`network connect`/`node enroll`/`node deploy`/`install-command` 支持 `--failover-coordination-url` / `--failover-relay-url`，由 Agent 保存并用于实例故障切换。
 - Windows 安装包与 macOS `.app` 的 Tauri `externalBin` 现在包含 `skein-agent`（与 `skein-daemon`/`skein` 同目录），Linux 包把 `skein-agent` 安装到 `/usr/bin`，因此 daemon 可直接定位随包单文件 Agent 供导出；便携包继续包含 `skein-agent.exe`。Windows 打包额外通过 `scripts/stage-linux-sidecars.ps1` 经 WSL 构建 x86_64-musl 的 `skein-agent`/`skein-server`，映射为 Tauri 资源 `linux/skein-agent`、`linux/skein-server` 并复制到便携 zip 的 `linux/`（`crates/skein-gui/tauri-resources/` 已 gitignore，二进制不入库）；Windows GUI 一键部署 Linux SSH 主机时按目标平台自动定位并校验文件头，缺失时明确报错并允许高级选项手填路径。
 - AI 可通过 CLI 发起注册、部署、状态查询（不接触秘密，只引用 `credential_ref` 与一次性注册令牌）；
 - Agent 的定位是正规虚拟局域网节点程序：显式安装、可审计、可卸载、最小权限运行，不提供隐蔽持久化、反弹 shell 或 C2 载荷生成能力。
@@ -208,7 +208,7 @@ skein network direct-mode auto|relay-only
 
 | 平台 | 虚拟网卡 | 权限/路由 | 验证状态与备注 |
 | --- | --- | --- | --- |
-| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/`Set-NetIPInterface -NlMtuBytes`/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；2026-12-27 管理员验收通过单机适配器/IP/路由/MTU/metric/清理与默认路由不变（28 PASS / 0 FAIL）；**Windows 跨机 Wintun 数据面/转发仍未实机** |
+| Windows | Wintun | 安装 Wintun 驱动/服务通常需要管理员；通过服务安装器授予最小权限 | 代码路径已实现（动态加载 Wintun 0.14.1 + PowerShell `New-NetIPAddress`/`New-NetRoute`/`Set-NetIPInterface -NlMtuBytes`/metric）；官方哈希打包、动态加载与路由冲突检查已修复并单测；已通过单机适配器/IP/路由/MTU/metric/清理与默认路由不变验证；**Windows 跨机 Wintun 数据面/转发仍未实机** |
 | Linux | TUN (`/dev/net/tun`) | 需要 `CAP_NET_ADMIN` 或 root；可用 systemd 能力约束 | **已实测**：真实 TUN 创建、`/32` 地址、虚拟网段路由、MTU/metric、内核 ICMP 往返、退出清理与默认路由不变；`m4_forward.rs` 的目标 loopback 代理真实 TUN/netns 双节点场景已在 WSL Kali（root）通过，含直连/仅中继转发、能力/绑定/审计与无新增网卡路由 |
 | macOS | utun | 需要管理员授权（未来可评估 Network Extension） | 代码路径已实现（`com.apple.net.utun_control` + `ifconfig`/`route`），`x86_64-apple-darwin` 交叉检查通过；**未在 macOS 实机运行** |
 
@@ -216,7 +216,7 @@ skein network direct-mode auto|relay-only
 
 ## 7. 失败、重连与冲突
 
-- 协调服务器不可达：M5 节点按主端点 + `failover_coordination_urls`（含 `hello`/`peer.sync`/`heartbeat`/`server.draining` 动态学习到的健康实例）依次尝试，遇到 `unavailable`（排水/灰度）立即降级当前端点并切换；全部不可达时进入带抖动的指数退避重连；已有直连/中继数据面在连接存活期间继续工作；CLI 状态显示 `reconnecting`/最后错误与候选端点。
+- 协调服务器不可达：节点按主端点 + `failover_coordination_urls`（含 `hello`/`peer.sync`/`heartbeat`/`server.draining` 动态学习到的健康实例）依次尝试，遇到 `unavailable`（排水/灰度）立即降级当前端点并切换；全部不可达时进入带抖动的指数退避重连；已有直连/中继数据面在连接存活期间继续工作；CLI 状态显示 `reconnecting`/最后错误与候选端点。
 - 打洞失败：自动分配中继并发出 `direct_failed_fallback_relay`；随后后台周期性探测直连，成功则发 `relay_upgraded_to_direct`。
 - 中继不可达/配额耗尽：协调服务器签发的 `RelayAllocation` 携带 `fallback_relay_urls`；节点按分配主中继 → 备用中继 → 配置的 failover/目录端点依次尝试，全部失败后重新申请分配；配额耗尽返回 `rate_limited` + `retry_after_ms`；已建立直连不受影响；SSH 会话按重连策略处理。
 - 本地 IP/端口变化：协调服务器 UDP 端口同时提供无认证的 STUN 风格 Binding 端点（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed> <nonce>`，nonce 8–64 字符可见字符以限制放大），节点从共享数据 UDP 端口向已发现的多个协调端点并发探测，并将带 observer 标签的 `nat_observations` 随 `node.hello` / `peer.address_update` 上报；服务器据此区分 endpoint-independent（`cone`）与地址/端口相关映射（`symmetric`），旧客户端缺少该字段时回退单观测点启发式。
@@ -229,19 +229,18 @@ skein network direct-mode auto|relay-only
 - 异常退出/重启：daemon 关闭时主动停止全部转发监听；进程异常退出由内核释放套接字。重启后 `enabled=true` 的转发在 daemon 启动与虚拟局域网重连后由 250ms 对账循环自动恢复；`enabled` 与最近状态/错误持久化在 SQLite；累计流量历史按采样间隔周期落库（`forward_traffic_samples`，v10），不记录逐包/逐字节载荷，daemon 异常退出最多丢失最后一个采样窗口内的样本。
 - 卸载/退出：停止节点运行时、删除虚拟网段路由、关闭虚拟网卡、释放节点会话；Linux TUN 退出清理已由集成测试验证；Windows Wintun 清理路径已实现并通过 2026-12-27 管理员验收（断开与停止 daemon 后适配器/IP/路由无残留）；macOS 清理路径仅交叉检查。
 
-## 8. 交付状态与后续里程碑
+## 8. 实现范围与限制
 
-| 能力 | 状态 | 归属 |
-| --- | --- | --- |
-| `network/node/virtual_ip/forward/service` 类型与资源命名 | 已定型 | M0 |
-| Agent/Server 配置模型与校验（显式服务器、角色、TLS、配额） | 已实现 | M0 |
-| 节点身份/注册/证书、QUIC 打洞、直连↔中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过；STUN 风格多观测点 NAT 判定与 UDP socket 重绑定 QUIC 迁移单测通过 | M3 |
-| 虚拟网卡/路由/MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机适配器/IP/路由/MTU/metric/清理验收通过（跨机数据面未实机）；macOS 代码路径通过交叉检查、未实机 | M3 |
-| CLI（`skein network/node/vip`）与 daemon 内嵌节点、SSH 部署入口 | 已实现并集成测试 | M3 |
-| 服务级/端口级转发（复用虚拟局域网） | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计、自动恢复 | M4 |
-| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、监听/错误/停止 `service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；内嵌节点白名单 v9 持久化并纳入 `NetworkStatus.service_proxies` 快照；代理引擎 TCP/UDP 回环转发单测在 Windows 通过；Linux 真实 TUN/netns 双节点场景在 WSL Kali（root）通过 | 后续增强（Windows 真实 Wintun 跨机路径仍未实机验证；独立 Agent 暂无反向状态通道） |
-| 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现（M3 单实例；M5 月周期配额、指标补齐、热加载/监听重绑/证书轮换/灰度/OTLP） | M3/M5 |
-| 横向扩展/多区域、共享弱状态与月度配额（`WeakState` SQLite/内存/Redis/etcd）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；Redis/etcd 适配器（含共享配额/全往返超时）经进程内假服务单测覆盖，真实外部实例、Docker/K8s 尚未实机 | M5（后续补验） |
-| NAT 探测/网卡切换与 QUIC 迁移 | 已实现：多观测点 STUN 风格 Binding、`open`/`cone`/`symmetric`/`unknown` 判定、候选地址变化 make-before-break 重协商（含 WSL `m3_tun` 候选提供者钩子单侧注入验证）、QUIC active migration；回环/单机测试通过；真实多物理网卡/公网 NAT 未实机 | 后续增强 |
-| GUI 服务器列表、节点目录多选小网/右键 P2P、P2P 内网穿透、一键部署 Agent 与中继服务器 | 已实现（自动化测试；真实 SSH Linux VPS 上传/quickstart/隧道与 Windows 打包后 GUI 实机待复验） | M4/后续批次 |
-| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已完成 NSIS/GUI/Named Pipe/令牌 ACL/本机 PTY/agent-server `--no-tun` 实机验证，以及 2026-12-27 管理员验收的单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine`（28 PASS / 0 FAIL，见 `docs/operations/windows-acceptance.md` 第 15 节）；Windows 真实 Wintun 跨机数据面/转发仍未实机；macOS 原生运行待原生环境 | M6 实机验证 |
+| 能力 | 状态 |
+| --- | --- |
+| 资源类型、配置模型与校验 | 已实现：`network/node/virtual_ip/forward/service` 命名、显式服务器、角色、TLS 与配额校验 |
+| 节点身份、注册、证书、QUIC 打洞、直连/中继切换、端到端加密 | 已实现（单实例），Linux 集成测试通过；STUN 风格多观测点 NAT 判定与 UDP socket 重绑定 QUIC 迁移单测通过 |
+| 虚拟网卡、路由、MTU/metric、真实路径指标与事件 | Linux TUN 已实现并实测；Windows Wintun 已完成单机适配器/IP/路由/MTU/metric/清理验证（跨机数据面未实机）；macOS 代码路径通过交叉检查、未实机 |
+| CLI、daemon 内嵌节点与 SSH 部署入口 | 已实现并集成测试 |
+| 服务级/端口级转发 | 已实现：TCP/UDP 回环监听、策略、冲突检测、并发/超时、统计与自动恢复 |
+| 目标节点侧 `127.0.0.1` 服务代理 | 已实现：Agent 显式 `service_proxies` 白名单、TCP/UDP VIP 监听转发、能力声明、`service.proxy.state` 事件、`service.target_binding` 配置/状态/审计与 GUI/CLI 入口；内嵌节点白名单持久化并纳入 `NetworkStatus.service_proxies` 快照；Windows 回环转发单测与 Linux 真实 TUN/netns 双节点场景通过 |
+| 协调/中继数据面、mTLS、票据配对、透明转发、配额/限流/黑白名单、健康/指标/排水 | 已实现 |
+| 多区域/多实例、共享弱状态与月度配额（`WeakState` SQLite/内存/Redis/etcd）、区域中继调度、节点多端点故障切换与中继回退 | 已实现并集成测试；Redis/etcd 适配器（含共享配额/全往返超时）经进程内假服务单测覆盖，真实外部实例与 Docker/K8s 尚未实机 |
+| NAT 探测、网卡切换与 QUIC 迁移 | 已实现：多观测点 STUN 风格 Binding、`open`/`cone`/`symmetric`/`unknown` 判定、候选变化 make-before-break 重协商、QUIC active migration；回环/单机测试通过，真实多物理网卡/公网 NAT 未实机 |
+| GUI 服务器列表、节点目录多选建网、P2P 内网穿透、一键部署 Agent 与中继服务器 | 已实现并通过自动化测试；真实 SSH Linux VPS 一键部署与打包后 GUI 点击仍待实机复验 |
+| Windows/macOS 虚拟网卡、转发引擎与原生部署运行 | Windows 已验证安装包、GUI、Named Pipe、令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 与 WinSW/MSI 流程；跨机 Wintun 数据面/转发仍未实机；macOS 原生运行待原生环境 |

@@ -1,6 +1,6 @@
 # 节点 Agent、协调服务器与中继服务器协议设计
 
-> 状态说明（M3 + M5 已实现）：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态（M3）之上，M5 已落地共享弱状态抽象（SQLite 共享/内存/Redis/etcd）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标补齐、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `skein-network`、`skein-agent`、`skein-server`、`skein-daemon`，运维细节见 `deployment.md`。Redis/etcd 适配器已由进程内假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
+> 状态说明：节点身份/准入、协调信令、中继、QUIC 打洞/中继回退、节点间端到端加密、配额/限流与实时状态均已实现，并支持共享弱状态抽象（SQLite 共享/内存/Redis/etcd）、实例与节点在场/待配对中继共享、区域/负载中继调度、配置热加载（含监听与 TLS 无中断重绑定）、排水/灰度与证书/票据轮换、OpenTelemetry/HTTP JSON 追踪、Prometheus 指标、Docker/Compose/systemd/K8s 资产与节点故障切换；实现位于 `skein-network`、`skein-agent`、`skein-server`、`skein-daemon`，运维细节见 [自部署与运维手册](deployment.md)。Redis/etcd 适配器已由进程内假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证。实现不得修改已固定的资源命名、版本化/能力协商、角色分离与端到端加密原则。
 
 ## 1. 角色分离
 
@@ -21,17 +21,17 @@
 - 不解析 SSH 或应用协议；
 - 不持有节点私钥或端到端会话密钥。
 
-当前实现（M3 + M5）：
+当前实现：
 
 - 持久状态位于 SQLite（`server.db`：`enrollment_tokens`、`nodes`、`network_groups`、`network_group_members`、`vip_allocations`、`server_audit`、`server_idempotency`、兼容旧版的 `node_usage`）；活动状态部分位于内存（本地在线节点、候选地址、事件订阅者），弱状态与月度配额通过 `WeakState` 共享（`server_instances`、`node_presence`、`pending_relays`、`relay_load`、`node_usage_periods`、`server_meta`）；
 - `pending_relays` 与 `relay_idempotency` 带 TTL 清理；`relay_allocate` 使用串行分配锁并合并跨实例共享 `pending_relays`，避免两端同时申请时生成两个无法配对的会话；
-- M5 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
+- 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
 - 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 在组可见性校验通过后可看到其他实例的同组在线节点与待配对中继；实例停止只清理自己持有的 presence；
 - 小网分组：`network_groups` 属于 `network_id`，显式成员在 `network_group_members`，另有 `all_nodes=true` 的管理员显式全量组；未入组节点只上线等待，不自动 mesh；`hello`/`peer.sync`/`peer.update` 只返回与当前节点共享至少一个组的 peers；`relay.allocate` 拒绝跨组节点对。组变更在同一 SQLite 事务内向 `server_meta` 的 `network_group_version:<network_id>` 原子递增共享版本；`hello`/`peer.sync`/心跳返回的 `state_seq` 合并该共享版本，因此任一副本收到心跳都能让节点发现组变更并调用 `peer.sync`，同时清理跨组待配对中继并向本实例在线节点推送按组过滤的 `peer.update`。Agent 收到缩小的 peer 集合后先停止并删除移出 peer 的内部 VIP 路由，再清理节点/路径映射；
 - 灰度准入（`rollout.canary` + `canary_traffic_percent`）按 `SHA-256(instance_id || ":" || node_id) % 100 < percent` 判定；未命中的 `register`/`hello` 返回 `unavailable` + `reason=canary_rollout` + 健康协调端点/中继目录，且 `register` 在消费令牌前拒绝；
 - `skein-server init` 生成独立 Node CA 与 Admin CA、服务器/管理证书与 Ed25519 中继票据密钥。
 
-后续（非 M5 已验证范围）：
+后续增强：
 
 - 通过 `WeakState` 的 Redis/etcd 适配器支持跨主机共享弱状态与月度配额；Redis 以 `{key_prefix}{instances|presence|pending_relays|relay_load}` Hash 保存 JSON 记录、以 `{key_prefix}node_usage` Hash 的 `HINCRBY` 原子累计用量，etcd 以 `{key_prefix}{collection}/{id}` 保存并经 v3 HTTP JSON gateway 读写（用量使用 `/v3/kv/txn` VERSION 比较的 CAS 更新）；SQLite 后端仍适用于单机多实例或支持 POSIX 锁的同区域共享卷；
 - 由 DNS/全局负载均衡在协调端点间做地理路由；节点侧的候选端点故障切换与重连已实现。
@@ -53,7 +53,7 @@
 - 不存储业务数据或凭据；
 - 不承担节点发现与地址交换。
 
-当前实现（M3 + M5）：
+当前实现：
 
 - 中继外层使用 mTLS QUIC（ALPN `vela-relay/1`）并支持 TLS/TCP 回退；校验协调签发的短期票据，按 `relay_session_id` 将两端配成一对后透明双向转发；
 - 配对后节点在转发的字节流内建立内层 TLS 1.3 mTLS（ALPN `vela-node-e2e/1`），中继不终止、不解析内层载荷；
@@ -69,7 +69,7 @@
 - 每个节点首次启动生成 Ed25519 密钥对；节点目录 `<data_dir>/network/` 以 `0700` 创建，`node.key`/`node.crt`/`ca.crt`/`enrolled.json` 以 `0600` 原子写入（当前未接入 OS Keychain/TPM，属后续增强）。
 - `node_id = "node_" + hex(SHA-256(public_key)[..16])`（32 位小写十六进制），与 `NodeId` 格式一致。
 - `skein-server init` 生成两级 CA：Node CA（签发节点证书与协调/中继服务器证书）与 Admin CA（独立签发 Admin 服务端/客户端证书）。节点证书由 Node CA 签发，身份绑定 `node_id`，TTL 由 `rollout.cert_ttl_s` 控制（默认 86400 秒）。
-- 节点在证书到期前 `cert_renew_before_s`（默认 3600 秒）通过 mTLS `cert.renew` 提交 CSR 与续期 PoP 签名完成续期，并原子替换本地证书；新信令连接使用新证书，已建立数据面 QUIC 的内层证书热轮换需重连（M5 优化）。
+- 节点在证书到期前 `cert_renew_before_s`（默认 3600 秒）通过 mTLS `cert.renew` 提交 CSR 与续期 PoP 签名完成续期，并原子替换本地证书；新信令连接使用新证书，已建立数据面 QUIC 的内层证书轮换需要重连。
 - 长期身份是节点密钥；**不**使用跨节点共享静态令牌作为常态鉴权。
 - 管理面监听器只信任 Admin CA 签发的客户端证书；节点证书访问 Admin 端口被拒绝（集成测试覆盖）。管理 API 支持 `admin.group.create/list/update/delete`（仅 Admin CA 客户端）；`admin.node.list` 接受可选 `network_id` 并校验归属。节点目录（`network.server.nodes`）通过该管理面读取，不向普通节点暴露全量节点列表。
 
@@ -83,7 +83,7 @@
 协调服务器另提供无认证的只读元数据请求 `server.info`（空对象 `{}`），返回 `ServerInfoResponse { network_id, network_name, server_role, protocol_min, protocol_max, server_version }`。它仅用于客户端“测试并保存”与加入模式的网络 ID 自动发现，不包含节点、对端、令牌或凭据信息；其余所有协调请求仍需节点 mTLS 证书。
 5. 协调服务器在每个认证 RPC 上复查节点吊销状态；吊销同时向在线节点推送 `node.revoked` 事件，节点进入失败状态并停止数据面。节点注册/上线后默认不自动与网络内其他节点建立 peer，需由管理员创建小网组或通过 `network.connect` 多选节点加入组。
 
-安全要求（M3 已实现部分）：
+安全要求：
 
 - 注册令牌只在注册阶段有效，不能用于数据面；`node_usage`/`server_audit` 不保存令牌明文；
 - 中继票据由协调服务器 Ed25519 私钥签发（`ticket.key`，公钥 `ticket.pub` 交给中继），有效期 `rollout.relay_ticket_ttl_s`（默认 60 秒），绑定网络、租户、`relay_id`/`relay_url`、`relay_session_id`、节点对、配额、带宽、时长与 nonce；
@@ -157,7 +157,7 @@ Node                                     Coordinator
 - **已实现消息**：请求/响应 `server.info`、`node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status/group 管理；其中 `admin.node.list` 可带 `network_id`，`admin.group.*` 需要 Admin CA 客户端）。
 - **幂等与异步**：`relay.allocate` 支持 `idempotency_key` 与 TTL 缓存（同一节点重复投递返回同一分配）；`node.register` 由一次性令牌与节点记录保证不重复分配 VIP；`skein-daemon` 层的 `network.connect`、`node.deploy` 返回 `operation_id` 并支持查询/等待/取消，协议层握手/续期保持同步语义。
 - **统一错误模型**：错误码与本地 IPC 同源（`invalid_request`、`auth_failed`、`not_found`、`conflict`、`timeout`、`rate_limited`、`unavailable`、`internal` 等），payload 为 `{code,message,retryable,details?,request_id?}`。
-- **事件流与恢复（当前语义）**：协调服务器用内存事件订阅向节点推送 `peer.update`（携带协调 `state_seq`）、`relay.allocated`（中继分配通知）与 `node.revoked`（吊销通知）；`events.subscribe` 成功后先发送全量 `peer.update` 快照，再推送实时事件。协议层不承诺跨事件类型的全局单调 seq（`relay.allocated` 的 seq 为通知时间戳）；断线重连后节点重新执行 `node.hello` + `peer.sync`，以快照与 `state_seq` 为准；若请求的 `last_seq` 领先于服务器 `state_seq` 则返回 `resync_required=true`。当前协议层不保留长期历史事件窗口（历史重放由 daemon 持久事件日志 `event.replay` 提供），多实例/共享事件缓冲属 M5。
+- **事件流与恢复（当前语义）**：协调服务器用内存事件订阅向节点推送 `peer.update`（携带协调 `state_seq`）、`relay.allocated`（中继分配通知）与 `node.revoked`（吊销通知）；`events.subscribe` 成功后先发送全量 `peer.update` 快照，再推送实时事件。协议层不承诺跨事件类型的全局单调 seq（`relay.allocated` 的 seq 为通知时间戳）；断线重连后节点重新执行 `node.hello` + `peer.sync`，以快照与 `state_seq` 为准；若请求的 `last_seq` 领先于服务器 `state_seq` 则返回 `resync_required=true`。当前协议层不保留长期历史事件窗口（历史重放由 daemon 持久事件日志 `event.replay` 提供）；多实例场景由节点重连后重新同步快照。
 
 ## 4. 连通建立、打洞与中继回退
 
@@ -197,9 +197,9 @@ Node                                     Coordinator
 - MTU 与接口 metric 由网络配置下发，节点上报实际生效值；分片/路径 MTU 发现由 QUIC 数据面处理。
 - 同一时刻只允许一个活动网络运行时持有一张虚拟网卡；daemon `NetworkManager` 拒绝并发 `network.connect`（`conflict`），断开/退出时清理路由与接口。
 - SSH 管理器的主机配置 `network_node_id` 在 connect 时解析为该节点当前虚拟 IP（`SshEngine::with_network_resolver`），再经本机虚拟网卡路由；节点离线或无虚拟 IP 时返回明确错误。
-- 服务级转发（M4 已实现）只建立本机回环监听并访问目标虚拟 IP，复用现有虚拟网卡路由与节点直连/中继数据面，不修改节点间打洞/中继协议，也不新增虚拟网卡或默认路由。
+- 服务级转发只建立本机回环监听并访问目标虚拟 IP，复用现有虚拟网卡路由与节点直连/中继数据面，不修改节点间打洞/中继协议，也不新增虚拟网卡或默认路由。
 
-## 6. 配额、限流与防滥用（M3/M5）
+## 6. 配额、限流与防滥用
 
 协调服务器与中继服务器执行（配置位于 `limits`，所有数值必须 > 0）：
 
@@ -210,15 +210,15 @@ Node                                     Coordinator
 | 会话时长 | `per_node_max_session_duration_s`；到期关闭会话并计入配额拒绝 |
 | 流量配额 | `per_node_max_monthly_bytes` 同时作为会话字节上限与节点 UTC 自然月配额（`WeakState` 月度分桶：SQLite `node_usage_periods`、Redis `HINCRBY`、etcd CAS 事务）；会话每 500 ms/结束时经 `WeakState::add_node_usage` flush，并每秒 `get_node_usage` 同步其他实例已 flush 用量；耗尽返回 `rate_limited` + 到下一 UTC 月初的 `retry_after_ms`（封顶 31 天） |
 | 连接速率 | `max_connections_per_ip_per_minute`：协调与中继各自按来源 IP 60 秒窗口限制；超限返回带 `retry_after_ms` 的 `rate_limited` |
-| 黑白名单 | `allowlist`/`denylist` 精确匹配 `node_id`、`tenant_id` 或 `network_id`；denylist 优先，空 allowlist 表示全部允许；M5 支持热加载 |
+| 黑白名单 | `allowlist`/`denylist` 精确匹配 `node_id`、`tenant_id` 或 `network_id`；denylist 优先，空 allowlist 表示全部允许；支持热加载 |
 | 异常检测 | 认证失败按来源 IP 计数（阈值 10 次），触发 60 秒临时封禁；拒绝次数计入指标 |
 | 数据面保护 | 中继仅接受有效签名票据（当前与可选 previous 公钥）的主动出站连接；拒绝未配对、重复配对、排水期新会话与超配额会话；控制帧上限 4 MiB、数据帧 payload 上限 65,535 字节；中继不解析内层载荷 |
 
-限流/配额拒绝统一返回 `rate_limited`（retryable=true）并带 `retry_after_ms`；黑名单/封禁返回 `auth_failed`（不可重试），不泄露内部策略细节。M5 已实现月周期滚动、每节点待配对上限与跨实例共享配额（SQLite 共享卷或 Redis/etcd 原子计数下按 flush/1 秒同步窗口近似一致，最终准确；`on_unavailable=memory` 降级时月度用量回退本地 `server.db`，跨实例一致性在降级窗口内暂停）。Redis/etcd 适配器由假服务单测覆盖，真实外部实例未实机验证；租户级精细策略表尚未拆分。
+限流/配额拒绝统一返回 `rate_limited`（retryable=true）并带 `retry_after_ms`；黑名单/封禁返回 `auth_failed`（不可重试），不泄露内部策略细节。当前已实现月周期滚动、每节点待配对上限与跨实例共享配额（SQLite 共享卷或 Redis/etcd 原子计数下按 flush/1 秒同步窗口近似一致，最终准确；`on_unavailable=memory` 降级时月度用量回退本地 `server.db`，跨实例一致性在降级窗口内暂停）。Redis/etcd 适配器由假服务单测覆盖，真实外部实例未实机验证；租户级精细策略表尚未拆分。
 
 ## 7. 可观测性
 
-### 7.1 指标（已实现 Prometheus 端点，M3/M5）
+### 7.1 指标（已实现 Prometheus 端点）
 
 `skein-server` 在 `observability.metrics_listen`（默认 `127.0.0.1:9100`）暴露 `/metrics`，当前指标：
 
@@ -231,24 +231,24 @@ Node                                     Coordinator
 ### 7.2 日志、追踪与审计
 
 - 日志：结构化日志（`observability.log_format = json|text`），记录 `instance_id`/region/组件、节点/会话/中继 ID、错误码、字节数与耗时；不记录载荷字节、令牌、私钥或请求正文。
-- 追踪（M5）：`observability.otlp_endpoint`（默认 `null` 关闭）、`otlp_timeout_ms`、`otlp_service_name`、`otlp_ca_file` 控制 OTLP/HTTP JSON 导出（`POST <endpoint>/v1/traces`，批量 64 spans/1 秒）；`trace_sample_ratio` 控制采样。Span 覆盖协调方法、`relay.register`、`relay.session` 与 `config.reload`；敏感属性名丢弃，PEM/token 值替换为 `[redacted]`。HTTPS endpoint 必须配置 `otlp_ca_file`。
+- 追踪：`observability.otlp_endpoint`（默认 `null` 关闭）、`otlp_timeout_ms`、`otlp_service_name`、`otlp_ca_file` 控制 OTLP/HTTP JSON 导出（`POST <endpoint>/v1/traces`，批量 64 spans/1 秒）；`trace_sample_ratio` 控制采样。Span 覆盖协调方法、`relay.register`、`relay.session` 与 `config.reload`；敏感属性名丢弃，PEM/token 值替换为 `[redacted]`。HTTPS endpoint 必须配置 `otlp_ca_file`。
 - 审计：协调服务器将注册、密钥续期、中继分配、节点吊销、token/VIP、`config.reload`（含 changed_fields/restart_required）、`instance.drain`/`resume`、`rollout.set` 写入 SQLite `server_audit`；daemon 将 `network.connect`、`network.disconnect`、`network.token.create`、`node.enroll`、`node.deploy`、`node.install_command`、`node.revoke` 写入 `audit_log`。审计详情不含令牌、私钥、密码或载荷。
 - 健康检查：`observability.health_listen`（默认 `127.0.0.1:8080`）提供 `/livez`（存活）、`/readyz`（就绪；排水或未就绪返回 503）、`/status`（JSON 实例状态：region/role/instance_id/version/draining/ready/config_generation/uptime/online_nodes/active_relay_sessions）；`metrics_listen` 同样提供 `/status`。
 
 ## 8. 运维与发布能力
 
-| 能力 | M3/M5 状态与说明 |
+| 能力 | 状态与说明 |
 | --- | --- |
-| 配置热加载 | 已实现（M5）：`rollout.hot_reload` 文件哈希监听（1s）+ Unix SIGHUP + mTLS admin `reload`；limits/observability/rollout/relays/relay 容量/TLS 证书/票据密钥/shared 心跳可热更；监听地址变化先绑定新监听器再停止旧 accept（已有连接不中断）；无效/失败配置保留旧值并回滚；需重启字段在 `restart_required` 中报告 |
+| 配置热加载 | 已实现：`rollout.hot_reload` 文件哈希监听（1s）+ Unix SIGHUP + mTLS admin `reload`；limits/observability/rollout/relays/relay 容量/TLS 证书/票据密钥/shared 心跳可热更；监听地址变化先绑定新监听器再停止旧 accept（已有连接不中断）；无效/失败配置保留旧值并回滚；需重启字段在 `restart_required` 中报告 |
 | 健康检查 | 已实现：`/livez` 200；`/readyz` 就绪 200、排水/未就绪 503；`/status` JSON 摘要 |
-| 灰度升级 | 已实现（M5）：canary 准入（确定性哈希 + 消费令牌前拒绝并返回稳定端点列表）；`rollout set-canary` 共享运行期覆盖（0 = 回滚/停止灰度）；配合排水与编排器滚动；未实现自动指标评估/promote |
+| 灰度升级 | 已实现：canary 准入（确定性哈希 + 消费令牌前拒绝并返回稳定端点列表）；`rollout set-canary` 共享运行期覆盖（0 = 回滚/停止灰度）；配合排水与编排器滚动；未实现自动指标评估/promote |
 | 优雅下线 | 已实现：排水拒绝新 register/hello/relay.allocate 并返回替代端点，广播 `server.draining` 触发节点迁移；已有信令/心跳/续期/中继会话继续，等待活跃中继会话至 `drain_timeout_s` 后强制关闭；`resume` 恢复；`SIGTERM`/K8s `preStop` 触发 |
-| 多区域/多实例 | 已实现（M5 + 外部适配器）：`WeakState` 抽象（SQLite 共享/内存/Redis/etcd）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；Redis/etcd 适配器经假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证 |
+| 多区域/多实例 | 已实现（含外部适配器）：`WeakState` 抽象（SQLite 共享/内存/Redis/etcd）、实例目录与心跳、节点在场/待配对中继共享、区域/优先级/负载/权重中继调度、节点多协调端点故障切换与中继回退；Redis/etcd 适配器经假服务单测覆盖，真实外部实例与 Docker/K8s 未在本环境实机验证 |
 | NAT 探测与连接迁移 | 已实现：STUN 风格 Binding 端点 + 多观测点 `open`/`cone`/`symmetric`/`unknown` 判定；候选地址变化上报与 peer make-before-break 重协商（`m3_tun` 以运行时候选提供者钩子仅替换发起侧候选验证单侧变化，对端保持宿主枚举基线）；QUIC active migration（socket 重绑定单测通过）；真实物理网卡/公网 NAT 未实测 |
 | 证书与密钥轮换 | 已实现：`cert rotate --kind server|admin-server|ticket|ca` 与 `cert ca-cutover begin/status/promote/complete/rollback`；CA 双信任下发给节点、心跳触发自动续期、在线节点 ACK 门禁、自动提升/清理与协调/中继/管理面 TLS 热加载；单实例 + 真实 agent 端到端测试通过 |
 | 发布与兼容 | 协议版本区间 `[1,1]` 与能力协商已实现；兼容性错误返回 `protocol_unsupported`；滚动升级由排水 + 多端点故障切换 + 灰度准入支持；部署资产见 `deploy/` 与 `docs/deployment.md` |
 
-## 9. 服务器配置与命令契约（M3/M5 已实现）
+## 9. 服务器配置与命令契约
 
 配置模型位于 `crates/skein-server/src/config.rs`，`skein-server --config <file> check [--check-files]` 做完整校验并输出客观计划（`EffectiveServerPlan`）；`example-config` 输出可修改的示例（显式占位，不内置官方服务器地址）。
 
@@ -258,7 +258,7 @@ Node                                     Coordinator
 - `network`：`network_id`、`name`、`cidr`（IPv4 虚拟网段）、`mtu`（默认 1380）、`interface_metric`（默认 5300）。
 - `coordination`：`listen`；`tls { cert_file, key_file, client_ca_file?, client_ca_previous_file? }`。TLS 层允许匿名连接以便执行 `node.register` 与只读 `server.info`，但除这两个请求外的所有 RPC 在应用层强制要求 mTLS 节点证书。
 - `relay`（`signaling_and_relay` 必填）：`listen`、对外 `advertise_url`（`quic://`/`https://`，禁止内嵌凭据）、`relay_id`、`max_sessions`、`tls`（**强制要求 `client_ca_file` 进行节点 mTLS**，支持 `client_ca_previous_file`）、`ticket_public_key_file`、`ticket_public_key_previous_file`（双公钥过渡）、`region?`、`weight`、`priority`。
-- `relays`（M5 可选数组）：远端中继目录项 `{ relay_id, region?, url, max_sessions, weight, priority, enabled }`，用于跨区域/多中继调度。
+- `relays`（可选数组）：远端中继目录项 `{ relay_id, region?, url, max_sessions, weight, priority, enabled }`，用于跨区域/多中继调度。
 - `limits`：`per_node_bandwidth_bps`、`per_node_max_sessions`、`per_node_max_session_duration_s`、`per_node_max_monthly_bytes`、`max_connections_per_ip_per_minute`、`idle_timeout_s`、`per_node_max_pending_sessions`、`allowlist`、`denylist`。
 - `observability`：`metrics_listen`、`health_listen`、`log_format`（`json`/`text`）、`trace_sample_ratio`、`audit_enabled`、`otlp_endpoint?`、`otlp_timeout_ms`、`otlp_service_name?`、`otlp_ca_file?`、`metrics_per_node_labels`、`allow_non_loopback_management`（默认 false；容器/K8s 内部显式 opt-in）。
 - `rollout`：`drain_timeout_s`（1–3600）、`min_protocol_version`、`max_protocol_version`、`admin_listen`、`hot_reload`、`cert_ttl_s`、`relay_ticket_ttl_s`、`node_offline_timeout_s`、`instance_id?`、`advertise_coordination_url?`、`canary`、`canary_traffic_percent`。
@@ -298,9 +298,9 @@ skein-server --json cert rotate --config /var/lib/skein-server/server.json --kin
 skein-server --json cert rotate --config /var/lib/skein-server/server.json --kind ticket
 ```
 
-`skein-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip/group 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS，默认仅绑定 127.0.0.1（容器/K8s 需显式 `observability.allow_non_loopback_management=true`）。M5 支持 `SKEIN_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（旧 `VELA_*` 为 deprecated 回退；见 `docs/deployment.md` §2.2）。未显式配置 `data_dir` 时默认使用 `skein-server-data`；若旧 `vela-server-data` 存在且新目录不存在，则沿用旧目录。
+`skein-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip/group 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS，默认仅绑定 127.0.0.1（容器/K8s 需显式 `observability.allow_non_loopback_management=true`）。支持 `SKEIN_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（旧 `VELA_*` 为 deprecated 回退；见 [自部署与运维手册](deployment.md) §2.2）。未显式配置 `data_dir` 时默认使用 `skein-server-data`；若旧 `vela-server-data` 存在且新目录不存在，则沿用旧目录。
 
-## 10. Agent 配置与部署契约（M3/M5 已实现）
+## 10. Agent 配置与部署契约
 
 `AgentConfig`（`skein-types::network`）字段：
 
@@ -321,7 +321,7 @@ skein-server --json cert rotate --config /var/lib/skein-server/server.json --kin
 
 后台模式日志固定写入 `<data-dir>/logs/agent.log`（Windows 默认数据目录为 `C:\\ProgramData\\Skein\\Agent`，Linux 为 `~/.local/share/skein-agent`，macOS 为 `~/Library/Application Support/Skein/Agent`）。Windows 下 Wintun 从内嵌 blob 释放到 `<data-dir>/runtime`，不要求 exe 同目录存在 DLL；Agent 背景启动、Wintun PowerShell 配置/清理与 GUI/daemon 的外部控制台子进程一律带 `CREATE_NO_WINDOW`，不闪任何控制台窗口。
 
-M5 故障切换行为：
+故障切换行为：
 
 - `enroll`/首次注册按 `coordination_urls()`（主 + failover）顺序尝试；`unavailable`（排水/灰度）/连接失败切换下一个端点，`auth_failed` 立即失败；`node.register` 的灰度/排水拒绝发生在消费令牌前，令牌不浪费；
 - 信令断线后按候选列表轮询重连；成功连接的端点会更新 `NetworkStatus.server`（当前 `coordination_url` + failover 列表）与 `EnrolledState.coordination_url`；
@@ -337,7 +337,7 @@ M5 故障切换行为：
 
 从已知 SSH 主机部署（`skein node deploy` / daemon `node.deploy`）：
 
-1. 默认模式复用 M2 SSH/SFTP 连接与 `credential_ref`，上传 `skein-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
+1. 默认模式复用现有 SSH/SFTP 连接与 `credential_ref`，上传 `skein-agent` 二进制、配置、CA 与一次性 token 文件（本地/远端临时目录均 0600）；
 2. 校验远端二进制 SHA-256 与配置，执行 `skein-agent enroll --config ... --token-file ...`，随后删除远端 token 文件；
 3. 按 `service_mode` 安装并启动：`systemd_user`、`systemd_system`、`user_process`（无 systemd 主机的分离进程）或 `files_only`；
 4. 作为异步 operation 返回 `operation_id`，支持等待/取消；审计只记录主机、节点名、服务模式、二进制 SHA-256/大小与路径，不记录 token 或私钥。
@@ -349,15 +349,10 @@ M5 故障切换行为：
 3. 等待后检查 `<data_dir>/agent.pid` 存活并返回 `NodeDeployResult { single_binary: true, started, ... }`（`remote_config_path`/`remote_ca_path` 为空串）；`files_only` 仅上传校验、不启动进程，明确返回 `started=false`，GUI 保留启动命令与令牌并提示“已上传（尚未启动）”；
 4. Windows/macOS 目标不要使用单文件 SSH 一键部署；请复制对应平台的单文件 Agent 到目标机运行启动命令，或使用跨平台安装命令。
 
-当前 `node.deploy` 仅支持 POSIX SSH 目标（Linux systemd/user_process/files_only），其中 `--single-binary` 进一步限定为 Linux → Linux 且校验二进制/目标平台一致；`install-command` 模板支持 Linux/macOS/Windows，但远程 Windows SSH 部署尚未实现（M5/M6）。
+当前 `node.deploy` 仅支持 POSIX SSH 目标（Linux systemd/user_process/files_only），其中 `--single-binary` 进一步限定为 Linux → Linux 且校验二进制/目标平台一致；`install-command` 模板支持 Linux/macOS/Windows，但远程 Windows SSH 部署尚未实现。
 
-## 11. 阶段划分
+## 11. 实现范围与限制
 
-| 里程碑 | 范围 |
-| --- | --- |
-| M0（已完成） | 共享类型、资源命名、Agent/Server 配置校验与状态骨架 |
-| M1（主体完成） | 控制面硬化、事件重放、审计/设置/诊断；三平台 CI、许可证/SBOM/审计步骤在 M5 收尾；daemon 服务安装器已在 M6 交付（systemd/launchd/WinSW 模板与脚本） |
-| M2（阶段二/三/四已交付） | 凭据保险库、SSH/PTY/exec/SFTP、代理/跳板、导入导出、GUI；`network_node_id` 经 M3 解析为虚拟 IP |
-| M3（核心已交付，本文件 §9–§10 为实现的单实例协议） | 节点密钥/注册/证书、协调信令、QUIC 打洞、直连↔中继切换、端到端加密、Linux TUN 实测与 Wintun/utun 代码路径、实时状态/事件、CLI 部署入口 |
-| M4（已实现） | `service`/`forward` CRUD、目标策略、TCP/UDP 本机回环转发、状态机与自动恢复、实时状态/流量事件、CLI 与 GUI 页面；复用 M3 数据面与路径，不扩展节点间打洞/中继协议 |
-| M5（已交付，含未验证项） | 多实例/弱状态共享（SQLite/内存/Redis/etcd）、区域中继调度、节点故障切换、月周期配额、热加载（含监听/TLS 热切）、排水/灰度/证书轮换、Prometheus/OTLP、Docker/Compose/systemd/K8s 资产、演练脚本与三平台 CI/供应链基线；真实 Redis/etcd、Docker/K8s 实机与本机 `cargo audit` 待补验 |
+当前已实现节点身份与准入、协调信令、QUIC 打洞与直连/中继切换、节点间端到端加密、服务级转发、自部署协调/中继服务器、多实例弱状态共享与月度配额、区域感知中继调度、节点故障切换、配置热加载、排水/灰度、证书/票据轮换、Prometheus/OTLP 与部署资产。
+
+尚未在真实环境完成：外部 Redis/etcd 实例、Docker/K8s 集群、真实物理网卡切换与公网对称 NAT、Windows 真实跨机 Wintun 数据面、macOS 原生运行与签名/公证。`cargo audit` 由 CI 执行。
