@@ -21,12 +21,12 @@ use skein_core::{
 };
 use skein_types::{
     ErrorCode, EventEnvelope, EventId, ExecResult, ExecStartParams, Host, HostId,
-    NetworkConnectParams, NetworkId, NetworkServer, NetworkServerDeployParams,
-    NetworkServerDeployResult, NetworkServerId, NodeDeployParams, NodeDeployResult, Operation,
-    OperationId, OperationList, OperationListQuery, OperationStatus, RequestId, SessionId,
-    SessionKind, SessionStatus, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult,
-    SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult,
-    TransferDirection, TransferVerifyMode,
+    NetworkConnectParams, NetworkServer, NetworkServerDeployParams, NetworkServerDeployResult,
+    NetworkServerId, NodeDeployParams, NodeDeployResult, Operation, OperationId, OperationList,
+    OperationListQuery, OperationStatus, RequestId, SessionId, SessionKind, SessionStatus,
+    SftpGetParams, SftpListParams, SftpListPreview, SftpListResult, SftpProgress, SftpPutParams,
+    SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult, TransferDirection,
+    TransferVerifyMode,
     events::topics,
     operations::kinds,
     version::{
@@ -2098,6 +2098,7 @@ async fn abort_tunnel_and_cleanup(
 mod tests {
     use super::*;
     use skein_store::SqliteStore;
+    use skein_types::NetworkId;
 
     fn test_manager() -> (Arc<OperationManager>, EventBus, Arc<SqliteStore>) {
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
