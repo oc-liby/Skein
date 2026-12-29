@@ -5,8 +5,14 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipSign,
     [switch]$SkipWintun,
+    [switch]$SkipLinuxSidecars,
     [string]$WintunDll = $env:WINTUN_DLL,
     [string]$OutputDir = "",
+    [string]$WslDistro = "kali",
+    [string]$LinuxTargetTriple = "x86_64-unknown-linux-musl",
+    [string]$LinuxTargetDir = "/root/skein-musl-target",
+    [string]$LinuxAgentBinary = "",
+    [string]$LinuxServerBinary = "",
     [switch]$FetchWintun
 )
 
@@ -65,6 +71,39 @@ if ($SkipWintun) {
     $env:SKEIN_WINTUN_DLL = Join-Path $ResourceDir "wintun.dll"
 }
 
+$LinuxResourceDir = Join-Path $ResourceDir "linux"
+$LinuxSidecarsStaged = $false
+if (-not $SkipLinuxSidecars) {
+    New-Item -ItemType Directory -Force -Path $LinuxResourceDir | Out-Null
+    $LinuxAgentPath = Join-Path $LinuxResourceDir "skein-agent"
+    $LinuxServerPath = Join-Path $LinuxResourceDir "skein-server"
+    if ($SkipBuild) {
+        if (-not (Test-Path -LiteralPath $LinuxAgentPath -PathType Leaf) -or -not (Test-Path -LiteralPath $LinuxServerPath -PathType Leaf)) {
+            throw "Linux sidecars are missing under $LinuxResourceDir; run scripts\stage-linux-sidecars.ps1 before packaging with -SkipBuild or remove -SkipLinuxSidecars"
+        }
+    } else {
+        & (Join-Path $RootDir "scripts\stage-linux-sidecars.ps1") `
+            -OutDir $LinuxResourceDir `
+            -WslDistro $WslDistro `
+            -TargetTriple $LinuxTargetTriple `
+            -WslTargetDir $LinuxTargetDir `
+            -AgentBinary $LinuxAgentBinary `
+            -ServerBinary $LinuxServerBinary
+        if ($LASTEXITCODE -ne 0) { throw "stage-linux-sidecars.ps1 failed" }
+    }
+    foreach ($linuxName in "skein-agent", "skein-server") {
+        $linuxPath = Join-Path $LinuxResourceDir $linuxName
+        if (-not (Test-Path -LiteralPath $linuxPath -PathType Leaf)) {
+            throw "missing Linux sidecar: $linuxPath"
+        }
+        $linuxBytes = [System.IO.File]::ReadAllBytes($linuxPath)
+        if ($linuxBytes.Length -lt 4 -or $linuxBytes[0] -ne 0x7f -or $linuxBytes[1] -ne 0x45 -or $linuxBytes[2] -ne 0x4c -or $linuxBytes[3] -ne 0x46) {
+            throw "Linux sidecar is not an ELF binary: $linuxPath"
+        }
+    }
+    $LinuxSidecarsStaged = $true
+}
+
 if (-not $SkipBuild) {
     $Frontend = Join-Path $RootDir "crates\skein-gui\frontend"
     if (-not (Test-Path -LiteralPath (Join-Path $Frontend "node_modules"))) {
@@ -107,11 +146,18 @@ $Override = @{
         externalBin = @("binaries/skein-daemon", "binaries/skein", "binaries/skein-agent")
     }
 }
+$resources = @{}
 if ($WintunStaged) {
-    $resources = @{ "tauri-resources/wintun.dll" = "wintun.dll" }
+    $resources["tauri-resources/wintun.dll"] = "wintun.dll"
     if ($WintunLicenseStaged) {
         $resources["tauri-resources/wintun-LICENSE.txt"] = "wintun-LICENSE.txt"
     }
+}
+if ($LinuxSidecarsStaged) {
+    $resources["tauri-resources/linux/skein-agent"] = "linux/skein-agent"
+    $resources["tauri-resources/linux/skein-server"] = "linux/skein-server"
+}
+if ($resources.Count -gt 0) {
     $Override.bundle.resources = $resources
 }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OverridePath) | Out-Null
@@ -155,6 +201,13 @@ if ($WintunStaged) {
     Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\skein-gui\tauri-resources\wintun.dll") -Destination $PortableDir
     if ($WintunLicenseStaged) {
         Copy-Item -Force -LiteralPath (Join-Path $RootDir "crates\skein-gui\tauri-resources\wintun-LICENSE.txt") -Destination $PortableDir
+    }
+}
+if ($LinuxSidecarsStaged) {
+    $PortableLinuxDir = Join-Path $PortableDir "linux"
+    New-Item -ItemType Directory -Force -Path $PortableLinuxDir | Out-Null
+    foreach ($linuxName in "skein-agent", "skein-server") {
+        Copy-Item -Force -LiteralPath (Join-Path $LinuxResourceDir $linuxName) -Destination (Join-Path $PortableLinuxDir $linuxName)
     }
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir "scripts"), (Join-Path $PortableDir "deploy\windows") | Out-Null
