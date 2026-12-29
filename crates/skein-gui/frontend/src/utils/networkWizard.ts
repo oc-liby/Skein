@@ -21,6 +21,8 @@ export interface ServerStepErrors {
 }
 
 export const NETWORK_WIZARD_STORAGE_KEY = "skein.network.wizard.v1";
+export const MAX_MESH_NODES = 256;
+export const MAX_REMOTE_MESH_NODES = MAX_MESH_NODES - 1;
 export const NETWORK_WIZARD_STEPS: NetworkWizardStep[] = [
   "server",
   "agent",
@@ -102,6 +104,24 @@ export function parseMultilineList(value: string): string[] {
     }
   }
   return output;
+}
+
+/** Toggle a remote node selection while keeping room for the local node (1..256 total). */
+export function toggleSelectedNode(
+  selected: readonly string[],
+  nodeId: string,
+  localNodeId?: string | null,
+): string[] {
+  if (localNodeId && nodeId === localNodeId) {
+    return selected.filter((id) => id !== nodeId);
+  }
+  if (selected.includes(nodeId)) {
+    return selected.filter((id) => id !== nodeId);
+  }
+  if (selected.length >= MAX_REMOTE_MESH_NODES) {
+    return [...selected];
+  }
+  return [...selected, nodeId];
 }
 
 export function isValidNetworkId(value: string): boolean {

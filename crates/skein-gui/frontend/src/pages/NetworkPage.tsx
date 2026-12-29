@@ -21,7 +21,9 @@ import { daemonApi } from "../api/daemon";
 import type {
   DirectMode,
   NetworkConnectParams,
+  NetworkGroup,
   NetworkNode,
+  NetworkServerNode,
   NetworkTestResult,
   NetworkTokenCreateResult,
   NodeAgentExportResult,
@@ -45,12 +47,15 @@ import { formatBytes, formatDateTime, shortId } from "../utils/format";
 import { newIdempotencyKey } from "../utils/ids";
 import {
   NETWORK_WIZARD_STEPS,
+  MAX_MESH_NODES,
+  MAX_REMOTE_MESH_NODES,
   draftFromNetworkStatus,
   initialWizardStep,
   loadWizardDraft,
   parseMultilineList,
   sanitizeWizardDraft,
   saveWizardDraft,
+  toggleSelectedNode,
   validateServerDraft,
   type NetworkWizardDraft,
   type NetworkWizardStep,
@@ -144,6 +149,11 @@ export function NetworkPage() {
   const [autoConnect, setAutoConnect] = useState(false);
   const [connectDirectMode, setConnectDirectMode] = useState<DirectMode>("auto");
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [serverNodes, setServerNodes] = useState<NetworkServerNode[]>([]);
+  const [serverGroups, setServerGroups] = useState<NetworkGroup[]>([]);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [meshGroupName, setMeshGroupName] = useState("");
   const [installPlatform, setInstallPlatform] = useState("auto");
   const [installBinary, setInstallBinary] = useState("skein-agent");
   const [installResult, setInstallResult] = useState<NodeInstallCommandResult | null>(null);
@@ -185,6 +195,14 @@ export function NetworkPage() {
     if (initialWizardStep(networkStatus) === "connect") {
       setStep("connect");
     }
+    if (networkStatus.mesh_group) {
+      setMeshGroupName(networkStatus.mesh_group.name);
+      setSelectedNodeIds(
+        networkStatus.mesh_group.node_ids.filter(
+          (nodeId) => nodeId !== networkStatus.local_node?.node_id,
+        ),
+      );
+    }
   }, [networkStatus]);
 
   const connected = networkStatus?.runtime === "connected";
@@ -204,6 +222,57 @@ export function NetworkPage() {
       ? (networkStatus.direct_mode ?? connectDirectMode)
       : connectDirectMode;
   const canSshDeploy = exportResult?.platform === "linux";
+  const adminCredentialsReady = Boolean(
+    adminForm.admin_url.trim() &&
+      adminForm.admin_cert_file.trim() &&
+      adminForm.admin_key_file.trim() &&
+      adminForm.admin_ca_file.trim(),
+  );
+  const selectedRemoteIds = useMemo(
+    () => selectedNodeIds.filter((nodeId) => nodeId !== localNode?.node_id),
+    [selectedNodeIds, localNode?.node_id],
+  );
+  const selectedMeshCount = selectedRemoteIds.length + 1;
+  const meshGroup = networkStatus?.mesh_group ?? null;
+  const visibleMeshNodeIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (localNode?.node_id) ids.add(localNode.node_id);
+    if (meshGroup?.node_ids.length) {
+      for (const nodeId of meshGroup.node_ids) ids.add(nodeId);
+    } else if (networkStatus?.peers.length) {
+      for (const peer of networkStatus.peers) ids.add(peer.node_id);
+    } else if (!connected && selectedRemoteIds.length) {
+      for (const nodeId of selectedRemoteIds) ids.add(nodeId);
+    }
+    return Array.from(ids);
+  }, [
+    connected,
+    localNode?.node_id,
+    meshGroup,
+    networkStatus?.peers,
+    selectedRemoteIds,
+  ]);
+
+  const meshNodeView = (nodeId: string) => {
+    if (localNode?.node_id === nodeId) {
+      return {
+        nodeId,
+        name: localNode.node_name,
+        online: localNode.online,
+        virtualIp: localNode.virtual_ip ?? null,
+        local: true,
+      };
+    }
+    const live = networkStatus?.nodes.find((node) => node.node_id === nodeId);
+    const directory = serverNodes.find((node) => node.node_id === nodeId);
+    return {
+      nodeId,
+      name: live?.node_name ?? directory?.node_name ?? shortId(nodeId, 16),
+      online: live?.online ?? directory?.online ?? false,
+      virtualIp: live?.virtual_ip ?? directory?.virtual_ip ?? null,
+      local: false,
+    };
+  };
 
   const proxyStatuses = useMemo(
     () => sortServiceProxyStatuses(serviceProxies),
@@ -241,6 +310,10 @@ export function NetworkPage() {
     if (endpointChanged) {
       setTokenResult(null);
       setEnrollmentToken("");
+      setServerNodes([]);
+      setServerGroups([]);
+      setSelectedNodeIds([]);
+      setDirectoryError(null);
     }
     const next = sanitizeWizardDraft({ ...draft, ...nextPatch });
     setDraft(next);
@@ -249,6 +322,147 @@ export function NetworkPage() {
     setExportResult(null);
     setExportError(null);
     setDeployNotice(null);
+  };
+
+  const adminDirectoryParams = (networkIdOverride?: string) => ({
+    server_url: adminForm.admin_url.trim(),
+    admin_cert_file: adminForm.admin_cert_file.trim(),
+    admin_key_file: adminForm.admin_key_file.trim(),
+    admin_ca_file: adminForm.admin_ca_file.trim(),
+    network_id: (networkIdOverride ?? effectiveNetworkId).trim(),
+  });
+
+  const handleLoadServerNodes = async (
+    networkIdOverride?: string,
+    silent = false,
+  ): Promise<boolean> => {
+    const params = adminDirectoryParams(networkIdOverride);
+    if (
+      !params.server_url ||
+      !params.admin_cert_file ||
+      !params.admin_key_file ||
+      !params.admin_ca_file ||
+      !params.network_id
+    ) {
+      setDirectoryError(t("network.wizard.adminFieldsRequired"));
+      return false;
+    }
+    setBusy("server-nodes");
+    setDirectoryError(null);
+    try {
+      const [nodesResult, groupsResult] = await Promise.all([
+        daemonApi.networkServerNodes(params),
+        daemonApi.networkGroupList(params).catch(() => null),
+      ]);
+      setServerNodes(nodesResult.items);
+      if (groupsResult) {
+        setServerGroups(groupsResult.items);
+      }
+      setSelectedNodeIds((current) =>
+        current.filter(
+          (nodeId) =>
+            nodeId === localNode?.node_id ||
+            nodesResult.items.some((node) => node.node_id === nodeId),
+        ),
+      );
+      if (!silent) {
+        showToast({
+          tone: "success",
+          title: t("network.wizard.nodesLoaded"),
+          message: t("network.wizard.nodesLoadedCount", {
+            count: nodesResult.items.length,
+          }),
+        });
+      }
+      return true;
+    } catch (cause) {
+      setDirectoryError(errorMessage(cause));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleToggleNode = (nodeId: string) => {
+    if (busy !== null) return;
+    setSelectedNodeIds((current) =>
+      toggleSelectedNode(current, nodeId, localNode?.node_id),
+    );
+    setConnectError(null);
+  };
+
+  const handleApplyGroup = (group: NetworkGroup) => {
+    if (group.all_nodes) return;
+    setMeshGroupName(group.name);
+    setSelectedNodeIds(
+      group.node_ids
+        .filter((nodeId) => nodeId !== localNode?.node_id)
+        .slice(0, MAX_REMOTE_MESH_NODES),
+    );
+    setConnectError(null);
+  };
+
+  const handleDeleteGroup = async (group: NetworkGroup) => {
+    const params = adminDirectoryParams();
+    if (
+      !params.server_url ||
+      !params.admin_cert_file ||
+      !params.admin_key_file ||
+      !params.admin_ca_file ||
+      !params.network_id
+    ) {
+      setDirectoryError(t("network.wizard.adminFieldsRequired"));
+      return;
+    }
+    setBusy(`group-delete:${group.id}`);
+    setDirectoryError(null);
+    try {
+      await daemonApi.networkGroupDelete({
+        ...params,
+        group_id: group.id,
+        expected_revision: group.revision,
+      });
+      await handleLoadServerNodes(undefined, true);
+      showToast({
+        tone: "success",
+        title: t("network.wizard.groupDeletedToast"),
+      });
+    } catch (cause) {
+      const message = errorMessage(cause);
+      setDirectoryError(message);
+      showToast({
+        tone: "error",
+        title: t("network.wizard.groupDeleteFailed"),
+        message,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const buildBaseConnectParams = (): NetworkConnectParams => {
+    const listenPortValue = listenPort.trim() ? Number(listenPort) : null;
+    return {
+      network_id: effectiveNetworkId,
+      node_name: effectiveNodeName,
+      coordination_url: draft.coordination_url.trim(),
+      relay_url: draft.relay_url.trim() || null,
+      failover_coordination_urls: parseMultilineList(
+        draft.failover_coordination_urls,
+      ),
+      failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
+      ca_file: draft.ca_file.trim() || null,
+      enrollment_token: enrollmentToken.trim() || null,
+      interface_name: interfaceName.trim() || null,
+      listen_port: listenPortValue,
+      direct_mode: connectDirectMode,
+      enable_tun: enableTun,
+      auto_connect: autoConnect,
+      service_proxies: parseServiceProxiesOrThrow(
+        serviceProxiesText,
+        t("network.serviceProxyInvalid"),
+      ),
+    };
   };
 
   const handleTestAndSave = async (event: FormEvent) => {
@@ -292,6 +506,13 @@ export function NetworkPage() {
         title: t("network.wizard.serverSaved"),
         message: `${result.network_name} · ${result.network_id}`,
       });
+      if (
+        draft.mode === "admin" &&
+        adminCredentialsReady &&
+        result.network_id
+      ) {
+        await handleLoadServerNodes(result.network_id, true);
+      }
       setStep("agent");
     } catch (cause) {
       setServerError(errorMessage(cause));
@@ -493,29 +714,7 @@ export function NetworkPage() {
       if (!draft.coordination_url.trim()) {
         throw new Error(t("network.wizard.errorServerRequired"));
       }
-      const serviceProxies = parseServiceProxiesOrThrow(
-        serviceProxiesText,
-        t("network.serviceProxyInvalid"),
-      );
-      const listenPortValue = listenPort.trim() ? Number(listenPort) : null;
-      const params: NetworkConnectParams = {
-        network_id: effectiveNetworkId,
-        node_name: effectiveNodeName,
-        coordination_url: draft.coordination_url.trim(),
-        relay_url: draft.relay_url.trim() || null,
-        failover_coordination_urls: parseMultilineList(
-          draft.failover_coordination_urls,
-        ),
-        failover_relay_urls: parseMultilineList(draft.failover_relay_urls),
-        ca_file: draft.ca_file.trim() || null,
-        enrollment_token: enrollmentToken.trim() || null,
-        interface_name: interfaceName.trim() || null,
-        listen_port: listenPortValue,
-        direct_mode: connectDirectMode,
-        enable_tun: enableTun,
-        auto_connect: autoConnect,
-        service_proxies: serviceProxies,
-      };
+      const params = buildBaseConnectParams();
       const outcome = await daemonApi.networkConnect(params, {
         idempotency_key: newIdempotencyKey("gui-network-connect"),
       });
@@ -529,6 +728,58 @@ export function NetworkPage() {
       }
       await refreshNetwork();
       showToast({ tone: "success", title: t("network.vpnConnectedToast") });
+    } catch (cause) {
+      setConnectError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleConnectMesh = async () => {
+    setBusy("connect-mesh");
+    setConnectError(null);
+    try {
+      if (!effectiveNetworkId) {
+        throw new Error(t("network.wizard.errorNetworkIdRequired"));
+      }
+      if (!draft.coordination_url.trim()) {
+        throw new Error(t("network.wizard.errorServerRequired"));
+      }
+      if (!adminCredentialsReady) {
+        throw new Error(t("network.wizard.adminFieldsRequired"));
+      }
+      if (selectedRemoteIds.length === 0) {
+        throw new Error(t("network.wizard.meshSelectRequired"));
+      }
+      if (selectedRemoteIds.length + 1 > MAX_MESH_NODES) {
+        throw new Error(
+          t("network.wizard.meshLimit", { count: MAX_MESH_NODES }),
+        );
+      }
+      const params: NetworkConnectParams = {
+        ...buildBaseConnectParams(),
+        selected_node_ids: selectedRemoteIds,
+        network_group: meshGroupName.trim() || null,
+        server_url: adminForm.admin_url.trim(),
+        admin_cert_file: adminForm.admin_cert_file.trim(),
+        admin_key_file: adminForm.admin_key_file.trim(),
+        admin_ca_file: adminForm.admin_ca_file.trim(),
+      };
+      const outcome = await daemonApi.networkConnect(params, {
+        idempotency_key: newIdempotencyKey("gui-network-mesh-connect"),
+      });
+      if (outcome.operation_id) {
+        const operation = await waitForOperation(outcome.operation_id, 35_000);
+        if (operation?.status !== "succeeded") {
+          throw new Error(operation?.error?.message ?? t("network.connectFailed"));
+        }
+      }
+      await refreshNetwork();
+      showToast({
+        tone: "success",
+        title: t("network.wizard.meshConnectedToast"),
+        message: meshGroupName.trim() || undefined,
+      });
     } catch (cause) {
       setConnectError(errorMessage(cause));
     } finally {
@@ -719,6 +970,11 @@ export function NetworkPage() {
                       <strong>{t("network.wizard.modeJoin")}</strong>
                       <span>{t("network.wizard.modeJoinDesc")}</span>
                     </button>
+                  </div>
+
+                  <div className="inline-info" style={{ marginTop: 10 }}>
+                    <ShieldCheck size={14} />
+                    <span>{t("network.wizard.serverOnlyHint")}</span>
                   </div>
 
                   <div className="form-grid">
@@ -982,6 +1238,21 @@ export function NetworkPage() {
                       <InlineError message={serverError} />
                     </div>
                   ) : null}
+                  {directoryError ? (
+                    <div className="editor-error">
+                      <InlineError message={directoryError} />
+                    </div>
+                  ) : null}
+                  {serverNodes.length > 0 ? (
+                    <div className="inline-info" style={{ marginTop: 10 }}>
+                      <ServerCog size={14} />
+                      <span>
+                        {t("network.wizard.serverNodesReady", {
+                          count: serverNodes.length,
+                        })}
+                      </span>
+                    </div>
+                  ) : null}
 
                   {testedServer ? (
                     <div className="wizard-test-box">
@@ -1031,6 +1302,24 @@ export function NetworkPage() {
                         ? t("network.wizard.testing")
                         : t("network.wizard.testAndSave")}
                     </button>
+                    {draft.mode === "admin" ? (
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        disabled={
+                          busy !== null ||
+                          !bridgeStatus.daemon_connected ||
+                          !adminCredentialsReady ||
+                          !effectiveNetworkId
+                        }
+                        onClick={() => void handleLoadServerNodes()}
+                      >
+                        <RefreshCw size={14} />
+                        {busy === "server-nodes"
+                          ? t("network.wizard.loadingNodes")
+                          : t("network.wizard.loadServerNodes")}
+                      </button>
+                    ) : null}
                   </div>
                 </form>
               ) : null}
@@ -1399,6 +1688,413 @@ export function NetworkPage() {
                       </dd>
                     </div>
                   </dl>
+
+                  <section
+                    className="card"
+                    style={{ marginTop: 14, boxShadow: "none" }}
+                  >
+                    <div className="card-header">
+                      <div>
+                        <h3>{t("network.wizard.meshTitle")}</h3>
+                        <p>{t("network.wizard.meshDesc")}</p>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          meshGroup
+                            ? "success"
+                            : selectedRemoteIds.length > 0
+                              ? "info"
+                              : "neutral"
+                        }
+                      >
+                        {meshGroup
+                          ? meshGroup.name
+                          : `${selectedMeshCount}/${MAX_MESH_NODES}`}
+                      </StatusBadge>
+                    </div>
+                    <div className="card-body">
+                      <div className="inline-info">
+                        <ShieldCheck size={14} />
+                        <span>{t("network.wizard.serverOnlyHint")}</span>
+                      </div>
+                      {!connected && draft.mode === "admin" ? (
+                        <div
+                          className="toolbar"
+                          style={{ marginTop: 10, flexWrap: "wrap" }}
+                        >
+                          <button
+                            type="button"
+                            className="btn secondary"
+                            disabled={
+                              busy !== null ||
+                              !bridgeStatus.daemon_connected ||
+                              !adminCredentialsReady ||
+                              !effectiveNetworkId
+                            }
+                            onClick={() => void handleLoadServerNodes()}
+                          >
+                            <RefreshCw size={14} />
+                            {busy === "server-nodes"
+                              ? t("network.wizard.loadingNodes")
+                              : t("network.wizard.loadServerNodes")}
+                          </button>
+                          <span className="cell-sub">
+                            {t("network.wizard.meshDirectoryHint", {
+                              count: serverNodes.length,
+                              max: MAX_MESH_NODES,
+                            })}
+                          </span>
+                        </div>
+                      ) : draft.mode !== "admin" ? (
+                        <p className="cell-sub" style={{ marginTop: 8 }}>
+                          {t("network.wizard.meshAdminOnly")}
+                        </p>
+                      ) : null}
+                      {directoryError ? (
+                        <div className="editor-error" style={{ marginTop: 8 }}>
+                          <InlineError message={directoryError} />
+                        </div>
+                      ) : null}
+                      {!connected && draft.mode === "admin" ? (
+                        <div className="table-wrap" style={{ marginTop: 10 }}>
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>{t("network.wizard.colNode")}</th>
+                                <th>{t("network.wizard.colStatus")}</th>
+                                <th>{t("network.wizard.colVip")}</th>
+                                <th>{t("network.wizard.colPath")}</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                <td>
+                                  <label className="checkbox-row">
+                                    <input
+                                      type="checkbox"
+                                      checked
+                                      disabled
+                                      aria-label={t(
+                                        "network.wizard.localAutoLabel",
+                                      )}
+                                    />
+                                    <span>
+                                      {localNode?.node_name ??
+                                        effectiveNodeName}
+                                    </span>
+                                  </label>
+                                  <div className="cell-sub">
+                                    {t("network.wizard.localAutoIncluded")}
+                                  </div>
+                                </td>
+                                <td>
+                                  <StatusBadge
+                                    tone={
+                                      localNode?.online
+                                        ? "success"
+                                        : "neutral"
+                                    }
+                                    dot
+                                  >
+                                    {localNode?.online
+                                      ? t("network.nodeOnline")
+                                      : t("network.wizard.notEnrolledYet")}
+                                  </StatusBadge>
+                                </td>
+                                <td className="mono">
+                                  {localNode?.virtual_ip ?? "—"}
+                                </td>
+                                <td>
+                                  <StatusBadge tone="info">
+                                    {t("network.wizard.localNode")}
+                                  </StatusBadge>
+                                </td>
+                              </tr>
+                              {serverNodes
+                                .filter(
+                                  (node) =>
+                                    node.node_id !== localNode?.node_id,
+                                )
+                                .map((node) => {
+                                  const checked = selectedNodeIds.includes(
+                                    node.node_id,
+                                  );
+                                  const limitReached =
+                                    selectedRemoteIds.length >=
+                                    MAX_REMOTE_MESH_NODES;
+                                  const peer = networkStatus.peers.find(
+                                    (candidate) =>
+                                      candidate.node_id === node.node_id,
+                                  );
+                                  return (
+                                    <tr key={node.node_id}>
+                                      <td>
+                                        <label className="checkbox-row">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            disabled={
+                                              busy !== null ||
+                                              (!checked && limitReached)
+                                            }
+                                            aria-label={t(
+                                              "network.wizard.selectNodeLabel",
+                                              { name: node.node_name },
+                                            )}
+                                            onChange={() =>
+                                              handleToggleNode(node.node_id)
+                                            }
+                                          />
+                                          <span>{node.node_name}</span>
+                                        </label>
+                                        <div className="cell-sub mono">
+                                          {shortId(node.node_id, 12)}
+                                        </div>
+                                      </td>
+                                      <td>
+                                        <StatusBadge
+                                          tone={
+                                            node.online
+                                              ? "success"
+                                              : "neutral"
+                                          }
+                                          dot
+                                        >
+                                          {node.online
+                                            ? t("network.nodeOnline")
+                                            : t("network.nodeOffline")}
+                                        </StatusBadge>
+                                      </td>
+                                      <td className="mono">
+                                        {node.virtual_ip ?? "—"}
+                                      </td>
+                                      <td>
+                                        {peer ? (
+                                          <StatusBadge
+                                            tone={pathTone(peer.path)}
+                                            dot
+                                          >
+                                            {t(`status.${peer.path}`)}
+                                          </StatusBadge>
+                                        ) : checked ? (
+                                          <StatusBadge tone="warning">
+                                            {t(
+                                              "network.wizard.selectedPending",
+                                            )}
+                                          </StatusBadge>
+                                        ) : (
+                                          <span className="cell-sub">—</span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
+                      {!connected &&
+                      draft.mode === "admin" &&
+                      serverNodes.length === 0 ? (
+                        <p className="cell-sub" style={{ marginTop: 8 }}>
+                          {t("network.wizard.meshDirectoryEmpty")}
+                        </p>
+                      ) : null}
+                      <div className="form-grid" style={{ marginTop: 10 }}>
+                        <Field
+                          label={t("network.wizard.meshGroupName")}
+                          hint={t("network.wizard.meshGroupNameHint")}
+                        >
+                          <input
+                            className="input mono"
+                            value={meshGroupName}
+                            placeholder="office-mesh"
+                            disabled={connected || reconnecting}
+                            onChange={(event) => {
+                              setMeshGroupName(event.target.value);
+                              setConnectError(null);
+                            }}
+                          />
+                        </Field>
+                        <div>
+                          <div className="field-label">
+                            {t("network.wizard.meshSelection")}
+                          </div>
+                          <div className="cell-sub" style={{ marginTop: 6 }}>
+                            {t("network.wizard.meshSelectionCount", {
+                              count: selectedMeshCount,
+                              max: MAX_MESH_NODES,
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                      {serverGroups.length > 0 ? (
+                        <div style={{ marginTop: 10 }}>
+                          <div className="field-label">
+                            {t("network.wizard.existingGroups")}
+                          </div>
+                          <div
+                            className="toolbar"
+                            style={{ flexWrap: "wrap", marginTop: 6 }}
+                          >
+                            {serverGroups.map((group) => (
+                              <div key={group.id} className="mesh-group-chip">
+                                <span className="mono">{group.name}</span>
+                                <StatusBadge
+                                  tone={group.all_nodes ? "warning" : "info"}
+                                >
+                                  {group.all_nodes
+                                    ? t("network.wizard.groupAllNodes")
+                                    : t("network.wizard.groupNodeCount", {
+                                        count: group.node_ids.length,
+                                      })}
+                                </StatusBadge>
+                                {!group.all_nodes ? (
+                                  <button
+                                    type="button"
+                                    className="btn secondary"
+                                    disabled={busy !== null || connected}
+                                    onClick={() => handleApplyGroup(group)}
+                                  >
+                                    {t("network.wizard.applyGroup")}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="btn danger"
+                                  disabled={
+                                    busy !== null || connected || reconnecting
+                                  }
+                                  onClick={() => void handleDeleteGroup(group)}
+                                >
+                                  {t("network.wizard.deleteGroup")}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div
+                        className="toolbar"
+                        style={{ marginTop: 12, flexWrap: "wrap" }}
+                      >
+                        {connected || reconnecting ? (
+                          <button
+                            type="button"
+                            className="btn danger"
+                            disabled={busy !== null}
+                            onClick={() => void handleDisconnect()}
+                          >
+                            <Square size={14} />
+                            {t("network.wizard.disconnectMesh")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={
+                              busy !== null ||
+                              !bridgeStatus.daemon_connected ||
+                              selectedRemoteIds.length === 0 ||
+                              !adminCredentialsReady ||
+                              !effectiveNetworkId
+                            }
+                            onClick={() => void handleConnectMesh()}
+                          >
+                            <ShieldCheck size={14} />
+                            {busy === "connect-mesh"
+                              ? t("network.wizard.connecting")
+                              : t("network.wizard.confirmMesh")}
+                          </button>
+                        )}
+                      </div>
+                      {visibleMeshNodeIds.length > 0 ? (
+                        <div style={{ marginTop: 14 }}>
+                          <div
+                            className="card-header"
+                            style={{ padding: 0, borderBottom: "none" }}
+                          >
+                            <div>
+                              <h4>{t("network.wizard.meshMembersTitle")}</h4>
+                              <p>{t("network.wizard.meshMembersDesc")}</p>
+                            </div>
+                            <div className="toolbar">
+                              <StatusBadge tone="success">
+                                {t("network.summaryDirect")}:{" "}
+                                {networkStatus.summary.direct_peers}
+                              </StatusBadge>
+                              <StatusBadge tone="info">
+                                {t("network.summaryRelay")}:{" "}
+                                {networkStatus.summary.relayed_peers}
+                              </StatusBadge>
+                            </div>
+                          </div>
+                          <div style={{ marginTop: 8 }}>
+                            <table className="data-table">
+                              <thead>
+                                <tr>
+                                  <th>{t("network.wizard.colNode")}</th>
+                                  <th>{t("network.wizard.colVip")}</th>
+                                  <th>{t("network.wizard.colPath")}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleMeshNodeIds.map((nodeId) => {
+                                  const info = meshNodeView(nodeId);
+                                  const peer = networkStatus.peers.find(
+                                    (candidate) =>
+                                      candidate.node_id === nodeId,
+                                  );
+                                  const selected = selectedRemoteIds.includes(
+                                    nodeId,
+                                  );
+                                  const pathLabel = info.local
+                                    ? t("network.wizard.localNode")
+                                    : peer
+                                      ? t(`status.${peer.path}`)
+                                      : selected && !connected
+                                        ? t("network.wizard.selectedPending")
+                                        : info.online
+                                          ? t("network.wizard.joinedPending")
+                                          : t("network.wizard.offlineNode");
+                                  const tone = info.local
+                                    ? "info"
+                                    : peer
+                                      ? pathTone(peer.path)
+                                      : selected && !connected
+                                        ? "warning"
+                                        : "neutral";
+                                  return (
+                                    <tr key={nodeId}>
+                                      <td>
+                                        <div className="cell-main">
+                                          {info.name}
+                                        </div>
+                                        <div className="cell-sub mono">
+                                          {shortId(nodeId, 12)}
+                                        </div>
+                                      </td>
+                                      <td className="mono">
+                                        {info.virtualIp ?? "—"}
+                                      </td>
+                                      <td>
+                                        <StatusBadge
+                                          tone={tone}
+                                          dot={Boolean(peer)}
+                                        >
+                                          {pathLabel}
+                                        </StatusBadge>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </section>
 
                   <div className="network-status-banner">
                     {connected || reconnecting ? (

@@ -1231,6 +1231,16 @@ a {
   font-size: 12px;
 }
 
+.mesh-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
 .inline-success {
   padding: 8px 10px;
   border: 1px solid transparent;

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { NetworkStatus } from "../api/types";
 import {
+  MAX_MESH_NODES,
+  MAX_REMOTE_MESH_NODES,
   NETWORK_WIZARD_STORAGE_KEY,
   draftFromNetworkStatus,
   emptyWizardDraft,
@@ -10,6 +12,7 @@ import {
   parseMultilineList,
   sanitizeWizardDraft,
   saveWizardDraft,
+  toggleSelectedNode,
   validateServerDraft,
 } from "./networkWizard";
 
@@ -126,5 +129,24 @@ describe("network wizard draft", () => {
       network_name: "office",
       node_name: "desk",
     });
+  });
+
+  it("toggles mesh selections, ignores the local node and enforces the 256 total limit", () => {
+    const localId = "node_local";
+    expect(toggleSelectedNode([], "node_a", localId)).toEqual(["node_a"]);
+    expect(toggleSelectedNode(["node_a"], "node_a", localId)).toEqual([]);
+    expect(toggleSelectedNode(["node_a", "node_b"], localId, localId)).toEqual(
+      ["node_a", "node_b"],
+    );
+    expect(toggleSelectedNode(["node_a"], localId, localId)).toEqual(["node_a"]);
+
+    const full = Array.from(
+      { length: MAX_REMOTE_MESH_NODES },
+      (_, index) => `node_${index}`,
+    );
+    expect(full.length + 1).toBe(MAX_MESH_NODES);
+    const capped = toggleSelectedNode(full, "node_overflow", localId);
+    expect(capped).toHaveLength(MAX_REMOTE_MESH_NODES);
+    expect(capped).not.toContain("node_overflow");
   });
 });

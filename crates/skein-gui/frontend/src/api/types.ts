@@ -864,6 +864,14 @@ export interface NetworkSummary {
   connecting_peers: number;
 }
 
+export interface NetworkMeshGroup {
+  group_id: string;
+  name: string;
+  node_ids: string[];
+  all_nodes: boolean;
+  updated_at: string;
+}
+
 export interface NetworkStatus {
   network_id?: string | null;
   network_name?: string | null;
@@ -878,6 +886,7 @@ export interface NetworkStatus {
   virtual_interface: VirtualInterfaceState;
   peers: PeerPathState[];
   nodes: NetworkNode[];
+  mesh_group?: NetworkMeshGroup | null;
   service_proxies: ServiceProxyStatus[];
   summary: NetworkSummary;
   last_error?: SkeinError | null;
@@ -902,10 +911,91 @@ export interface NetworkConnectParams {
   enable_tun?: boolean;
   auto_connect?: boolean;
   service_proxies?: LoopbackServiceProxy[];
+  /** Peer nodes selected by the user (current node is added automatically). */
+  selected_node_ids?: string[];
+  /** Optional mesh group name; derived by the daemon when omitted. */
+  network_group?: string | null;
+  /** Admin mTLS endpoint/files required when selected_node_ids is non-empty. */
+  server_url?: string | null;
+  admin_cert_file?: string | null;
+  admin_key_file?: string | null;
+  admin_ca_file?: string | null;
 }
 
 export interface NetworkNodeList {
   items: NetworkNode[];
+}
+
+export interface NetworkServerNodesParams {
+  server_url: string;
+  admin_cert_file: string;
+  admin_key_file: string;
+  admin_ca_file: string;
+  network_id: string;
+}
+
+export interface NetworkServerNode {
+  node_id: string;
+  node_name: string;
+  online: boolean;
+  virtual_ip?: string | null;
+}
+
+export interface NetworkServerNodeList {
+  network_id: string;
+  items: NetworkServerNode[];
+}
+
+export interface NetworkGroup {
+  id: string;
+  network_id: string;
+  name: string;
+  node_ids: string[];
+  all_nodes: boolean;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NetworkGroupCreateParams {
+  server_url: string;
+  admin_cert_file: string;
+  admin_key_file: string;
+  admin_ca_file: string;
+  network_id: string;
+  name: string;
+  node_ids?: string[];
+  all_nodes?: boolean;
+}
+
+export interface NetworkGroupListParams {
+  server_url: string;
+  admin_cert_file: string;
+  admin_key_file: string;
+  admin_ca_file: string;
+  network_id: string;
+}
+
+export interface NetworkGroupUpdateParams extends NetworkGroupListParams {
+  group_id: string;
+  name?: string | null;
+  node_ids?: string[] | null;
+  all_nodes?: boolean | null;
+  expected_revision?: number | null;
+}
+
+export interface NetworkGroupDeleteParams extends NetworkGroupListParams {
+  group_id: string;
+  expected_revision?: number | null;
+}
+
+export interface NetworkGroupList {
+  items: NetworkGroup[];
+}
+
+export interface NetworkGroupDeleteResult {
+  group_id: string;
+  deleted: boolean;
 }
 
 export interface VirtualIpView {

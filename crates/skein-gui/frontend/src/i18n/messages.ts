@@ -1131,6 +1131,15 @@ export const zh = {
   "network.wizard.testAndSave": "测试并保存",
   "network.wizard.testing": "测试中…",
   "network.wizard.serverSaved": "服务器已保存",
+  "network.wizard.serverOnlyHint":
+    "此阶段只测试服务器连通性并可按需查询节点目录，不会 enroll、创建 TUN 或分配本机 IP；组建小网需在连接步骤确认。",
+  "network.wizard.loadServerNodes": "查询节点目录",
+  "network.wizard.loadingNodes": "查询中…",
+  "network.wizard.nodesLoaded": "节点目录已加载",
+  "network.wizard.nodesLoadedCount":
+    "发现 {count} 个已注册节点；尚未建立虚拟局域网。",
+  "network.wizard.serverNodesReady":
+    "节点目录已缓存 {count} 个节点，可在连接步骤多选组成小网。",
   "network.wizard.errorServerRequired": "请填写协调服务器地址",
   "network.wizard.errorNetworkId": "网络 ID 格式应为 net_ 加 32 位十六进制",
   "network.wizard.errorNetworkIdRequired": "缺少网络 ID，请先测试服务器或在高级选项中填写",
@@ -1176,10 +1185,47 @@ export const zh = {
   "network.wizard.deployModeFilesOnly": "仅上传单文件",
   "network.wizard.nextConnect": "下一步：连接",
   "network.wizard.back": "上一步",
-  "network.wizard.connectDesc": "连接本机节点；首次连接会消耗一次性注册令牌。",
+  "network.wizard.connectDesc":
+    "连接本机节点；首次连接会消耗一次性注册令牌。服务器步骤不会自动入网。",
   "network.wizard.connectNow": "连接本机节点",
   "network.wizard.connecting": "连接中…",
   "network.wizard.disconnect": "断开连接",
+  "network.wizard.meshTitle": "小网分组",
+  "network.wizard.meshDesc":
+    "多选 1..N 个节点（本机自动包含，最多 256 个）组成一张小网；只有点击确认后才会调用 network.connect enroll 并创建虚拟网卡。",
+  "network.wizard.meshDirectoryHint":
+    "服务器节点 {count} 个（上限 {max}，含本机）",
+  "network.wizard.meshAdminOnly":
+    "节点目录需要管理员 Admin mTLS 证书；加入模式仍可连接本机，入组由管理员安排。",
+  "network.wizard.meshDirectoryEmpty":
+    "尚未加载节点目录。请填写 Admin mTLS 地址与证书/私钥/CA 后点击“查询节点目录”。",
+  "network.wizard.localAutoIncluded": "本机节点将自动包含在小网中",
+  "network.wizard.localAutoLabel": "本机（自动包含）",
+  "network.wizard.notEnrolledYet": "尚未入网",
+  "network.wizard.selectNodeLabel": "选择节点 {name}",
+  "network.wizard.meshGroupName": "小网组名（可选）",
+  "network.wizard.meshGroupNameHint":
+    "留空由 daemon 按成员派生 mesh-<hash>；同名组会被更新为“本机 + 所选节点”。",
+  "network.wizard.meshSelection": "节点选择",
+  "network.wizard.meshSelectionCount": "已选 {count} / {max}（含本机）",
+  "network.wizard.existingGroups": "服务器小网组",
+  "network.wizard.groupAllNodes": "显式全量组",
+  "network.wizard.groupNodeCount": "{count} 个成员",
+  "network.wizard.applyGroup": "套用",
+  "network.wizard.deleteGroup": "删除组",
+  "network.wizard.meshSelectRequired":
+    "至少选择 1 个节点组成小网（本机自动包含）",
+  "network.wizard.meshLimit": "小网最多支持 {count} 个节点（含本机）",
+  "network.wizard.confirmMesh": "确认组建小网",
+  "network.wizard.disconnectMesh": "断开小网",
+  "network.wizard.meshConnectedToast": "小网已连接",
+  "network.wizard.meshMembersTitle": "已选 / 已入组节点",
+  "network.wizard.meshMembersDesc":
+    "展示小网成员的虚拟 IP 与实时路径（直连 / 中继）。",
+  "network.wizard.selectedPending": "已选，待确认",
+  "network.wizard.joinedPending": "已入组，等待路径",
+  "network.wizard.groupDeletedToast": "小网组已删除",
+  "network.wizard.groupDeleteFailed": "删除小网组失败",
   "network.wizard.interfaceTitle": "本机虚拟网卡",
   "network.wizard.interfaceDesc": "虚拟 IP、网卡状态与虚拟网段路由。",
   "network.wizard.interfaceEmpty": "尚未创建虚拟网卡；连接成功后会自动创建。",
@@ -2630,6 +2676,15 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.testAndSave": "Test and save",
   "network.wizard.testing": "Testing…",
   "network.wizard.serverSaved": "Server saved",
+  "network.wizard.serverOnlyHint":
+    "This stage only tests server reachability and can load the node directory. It does not enroll, create a TUN or allocate a local IP; forming a small mesh requires confirmation in the Connect step.",
+  "network.wizard.loadServerNodes": "Load node directory",
+  "network.wizard.loadingNodes": "Loading…",
+  "network.wizard.nodesLoaded": "Node directory loaded",
+  "network.wizard.nodesLoadedCount":
+    "Found {count} registered nodes; no virtual LAN was created.",
+  "network.wizard.serverNodesReady":
+    "Cached {count} directory nodes; select them in the Connect step to form a small mesh.",
   "network.wizard.errorServerRequired": "Enter the coordination server address",
   "network.wizard.errorNetworkId": "Network ID must be net_ followed by 32 hex characters",
   "network.wizard.errorNetworkIdRequired": "Network ID is missing; test the server first or fill it in advanced options",
@@ -2675,10 +2730,50 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.deployModeFilesOnly": "Upload single file only",
   "network.wizard.nextConnect": "Next: connect",
   "network.wizard.back": "Back",
-  "network.wizard.connectDesc": "Connect the local node; first connection consumes the one-time enrollment token.",
+  "network.wizard.connectDesc":
+    "Connect the local node; first connection consumes the one-time enrollment token. The server step never joins automatically.",
   "network.wizard.connectNow": "Connect local node",
   "network.wizard.connecting": "Connecting…",
   "network.wizard.disconnect": "Disconnect",
+  "network.wizard.meshTitle": "Small mesh group",
+  "network.wizard.meshDesc":
+    "Select 1..N nodes (the local node is included automatically, up to 256 total). Only confirming runs network.connect to enroll and create the virtual interface.",
+  "network.wizard.meshDirectoryHint":
+    "{count} server nodes (limit {max} including local)",
+  "network.wizard.meshAdminOnly":
+    "The node directory requires admin mTLS credentials; join mode can still connect the local node and let the admin place it in a group.",
+  "network.wizard.meshDirectoryEmpty":
+    "Node directory not loaded yet. Fill in the Admin mTLS URL and certificate/key/CA, then click \"Load node directory\".",
+  "network.wizard.localAutoIncluded":
+    "The local node is included automatically in the mesh",
+  "network.wizard.localAutoLabel": "Local node (included automatically)",
+  "network.wizard.notEnrolledYet": "Not enrolled",
+  "network.wizard.selectNodeLabel": "Select node {name}",
+  "network.wizard.meshGroupName": "Mesh group name (optional)",
+  "network.wizard.meshGroupNameHint":
+    "Leave empty to derive mesh-<hash> from members; an existing named group is updated to exactly \"local + selected nodes\".",
+  "network.wizard.meshSelection": "Node selection",
+  "network.wizard.meshSelectionCount":
+    "{count} / {max} selected (including local)",
+  "network.wizard.existingGroups": "Server mesh groups",
+  "network.wizard.groupAllNodes": "Explicit all-nodes group",
+  "network.wizard.groupNodeCount": "{count} members",
+  "network.wizard.applyGroup": "Apply",
+  "network.wizard.deleteGroup": "Delete group",
+  "network.wizard.meshSelectRequired":
+    "Select at least 1 node to form a small mesh (local is included automatically)",
+  "network.wizard.meshLimit":
+    "A mesh supports at most {count} nodes including the local node",
+  "network.wizard.confirmMesh": "Confirm and form mesh",
+  "network.wizard.disconnectMesh": "Disconnect mesh",
+  "network.wizard.meshConnectedToast": "Small mesh connected",
+  "network.wizard.meshMembersTitle": "Selected / joined nodes",
+  "network.wizard.meshMembersDesc":
+    "Virtual IP and live path (direct / relayed) for mesh members.",
+  "network.wizard.selectedPending": "Selected, pending confirmation",
+  "network.wizard.joinedPending": "Joined, waiting for path",
+  "network.wizard.groupDeletedToast": "Mesh group deleted",
+  "network.wizard.groupDeleteFailed": "Failed to delete mesh group",
   "network.wizard.interfaceTitle": "Local virtual interface",
   "network.wizard.interfaceDesc": "Virtual IP, interface state and virtual-subnet routes.",
   "network.wizard.interfaceEmpty": "No virtual interface yet; it is created after a successful connection.",

@@ -33,7 +33,16 @@ import type {
   HostListQuery,
   HostPatch,
   NetworkConnectParams,
+  NetworkGroup,
+  NetworkGroupCreateParams,
+  NetworkGroupDeleteParams,
+  NetworkGroupDeleteResult,
+  NetworkGroupList,
+  NetworkGroupListParams,
+  NetworkGroupUpdateParams,
   NetworkNodeList,
+  NetworkServerNodeList,
+  NetworkServerNodesParams,
   NetworkStatus,
   NetworkTestParams,
   NetworkTestResult,
@@ -310,6 +319,35 @@ export const daemonApi = {
     invokeBridgeRpc<NetworkStatus>(RPC.NETWORK_DISCONNECT).then((r) => r.result),
   networkNodeList: (): Promise<NetworkNodeList> =>
     invokeBridgeRpc<NetworkNodeList>(RPC.NETWORK_NODE_LIST).then((r) => r.result),
+  networkServerNodes: (
+    params: NetworkServerNodesParams,
+  ): Promise<NetworkServerNodeList> =>
+    invokeBridgeRpc<NetworkServerNodeList>(RPC.NETWORK_SERVER_NODES, params).then(
+      (r) => r.result,
+    ),
+  networkGroupList: (params: NetworkGroupListParams): Promise<NetworkGroupList> =>
+    invokeBridgeRpc<NetworkGroupList>(RPC.NETWORK_GROUP_LIST, params).then(
+      (r) => r.result,
+    ),
+  networkGroupCreate: (
+    params: NetworkGroupCreateParams,
+  ): Promise<NetworkGroup> =>
+    invokeBridgeRpc<NetworkGroup>(RPC.NETWORK_GROUP_CREATE, params).then(
+      (r) => r.result,
+    ),
+  networkGroupUpdate: (
+    params: NetworkGroupUpdateParams,
+  ): Promise<NetworkGroup> =>
+    invokeBridgeRpc<NetworkGroup>(RPC.NETWORK_GROUP_UPDATE, params).then(
+      (r) => r.result,
+    ),
+  networkGroupDelete: (
+    params: NetworkGroupDeleteParams,
+  ): Promise<NetworkGroupDeleteResult> =>
+    invokeBridgeRpc<NetworkGroupDeleteResult>(
+      RPC.NETWORK_GROUP_DELETE,
+      params,
+    ).then((r) => r.result),
   networkVipList: (): Promise<VirtualIpList> =>
     invokeBridgeRpc<VirtualIpList>(RPC.NETWORK_VIP_LIST).then((r) => r.result),
   networkTokenCreate: (

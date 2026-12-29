@@ -620,6 +620,11 @@ pub fn is_safe_retry_method(method: &str) -> bool {
             | methods::SETTINGS_LIST
             | methods::AUDIT_LIST
             | methods::AUDIT_EXPORT
+            | methods::NETWORK_STATUS
+            | methods::NETWORK_NODE_LIST
+            | methods::NETWORK_VIP_LIST
+            | methods::NETWORK_SERVER_NODES
+            | methods::NETWORK_GROUP_LIST
     )
 }
 
@@ -654,9 +659,13 @@ mod tests {
     fn only_read_methods_are_retry_safe_without_idempotency_key() {
         assert!(is_safe_retry_method(methods::HOST_LIST));
         assert!(is_safe_retry_method(methods::SESSION_READ));
+        assert!(is_safe_retry_method(methods::NETWORK_SERVER_NODES));
+        assert!(is_safe_retry_method(methods::NETWORK_GROUP_LIST));
         assert!(!is_safe_retry_method(methods::HOST_CREATE));
         assert!(!is_safe_retry_method(methods::SESSION_SEND));
         assert!(!is_safe_retry_method(methods::CREDENTIAL_IMPORT));
+        assert!(!is_safe_retry_method(methods::NETWORK_CONNECT));
+        assert!(!is_safe_retry_method(methods::NETWORK_GROUP_CREATE));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NetworkStatus, NodeAgentExportResult } from "../api/types";
@@ -9,6 +9,11 @@ import { NetworkPage } from "./NetworkPage";
 const mocks = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   networkTest: vi.fn(),
+  networkServerNodes: vi.fn(),
+  networkGroupList: vi.fn(),
+  networkGroupCreate: vi.fn(),
+  networkGroupUpdate: vi.fn(),
+  networkGroupDelete: vi.fn(),
   nodeAgentExport: vi.fn(),
   networkConnect: vi.fn(),
   networkDisconnect: vi.fn(),
@@ -26,6 +31,11 @@ vi.mock("../state/store", () => ({
 vi.mock("../api/daemon", () => ({
   daemonApi: {
     networkTest: mocks.networkTest,
+    networkServerNodes: mocks.networkServerNodes,
+    networkGroupList: mocks.networkGroupList,
+    networkGroupCreate: mocks.networkGroupCreate,
+    networkGroupUpdate: mocks.networkGroupUpdate,
+    networkGroupDelete: mocks.networkGroupDelete,
     nodeAgentExport: mocks.nodeAgentExport,
     networkConnect: mocks.networkConnect,
     networkDisconnect: mocks.networkDisconnect,
@@ -118,6 +128,17 @@ beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem("skein.language", "zh");
   mocks.networkTest.mockReset();
+  mocks.networkServerNodes.mockReset().mockResolvedValue({
+    network_id: "net_00000000000000000000000000000001",
+    items: [],
+  });
+  mocks.networkGroupList.mockReset().mockResolvedValue({ items: [] });
+  mocks.networkGroupCreate.mockReset();
+  mocks.networkGroupUpdate.mockReset();
+  mocks.networkGroupDelete.mockReset().mockResolvedValue({
+    group_id: "",
+    deleted: true,
+  });
   mocks.nodeAgentExport.mockReset();
   mocks.networkConnect.mockReset();
   mocks.networkDisconnect.mockReset().mockResolvedValue(makeStatus());
@@ -389,6 +410,253 @@ describe("NetworkPage wizard", () => {
       ),
     );
     expect(mocks.state.waitForOperation).toHaveBeenCalledWith("op_1", 35_000);
+  });
+
+  it("loads the server directory without enrolling and connects selected mesh nodes only after confirmation", async () => {
+    const user = userEvent.setup();
+    const networkId = "net_00000000000000000000000000000001";
+    const nodeB = {
+      node_id: "node_0000000000000000000000000000000b",
+      node_name: "beta",
+      online: true,
+      virtual_ip: "10.88.0.2",
+    };
+    const nodeC = {
+      node_id: "node_0000000000000000000000000000000c",
+      node_name: "gamma",
+      online: true,
+      virtual_ip: "10.88.0.3",
+    };
+    const nodeD = {
+      node_id: "node_0000000000000000000000000000000d",
+      node_name: "delta",
+      online: false,
+      virtual_ip: "10.88.0.4",
+    };
+    mocks.state = baseState({
+      networkStatus: makeStatus({
+        network_id: null,
+        network_name: null,
+        server: null,
+      }),
+    });
+    mocks.networkTest.mockResolvedValue({
+      ok: true,
+      coordination_url: "quic://coord.example:7443",
+      network_id: networkId,
+      network_name: "office-net",
+      server_role: "signaling_and_relay",
+      server_version: "0.1.0",
+      protocol_min: 1,
+      protocol_max: 1,
+      latency_ms: 12,
+      checked_at: "2026-12-29T00:00:00Z",
+      note: "",
+    });
+    mocks.networkServerNodes.mockResolvedValue({
+      network_id: networkId,
+      items: [nodeB, nodeC, nodeD],
+    });
+    const savedGroup = {
+      id: "ngrp_00000000000000000000000000000001",
+      network_id: networkId,
+      name: "saved-mesh",
+      node_ids: [nodeB.node_id],
+      all_nodes: false,
+      revision: 1,
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    };
+    mocks.networkGroupList.mockResolvedValue({ items: [savedGroup] });
+    mocks.networkGroupDelete.mockResolvedValue({
+      group_id: savedGroup.id,
+      deleted: true,
+    });
+    mocks.networkConnect.mockResolvedValue({
+      result: { id: "op_mesh" },
+      operation_id: "op_mesh",
+    });
+    renderPage();
+
+    fireEvent.change(
+      screen.getByPlaceholderText("quic://coordination.example:7443"),
+      { target: { value: "quic://coord.example:7443" } },
+    );
+    await user.click(screen.getByText("高级选项"));
+    fireEvent.change(screen.getByPlaceholderText("https://127.0.0.1:9443"), {
+      target: { value: "https://127.0.0.1:7445" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("/path/to/admin.crt"), {
+      target: { value: "/keys/admin.crt" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("/path/to/admin.key"), {
+      target: { value: "/keys/admin.key" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("/path/to/admin-ca.crt"), {
+      target: { value: "/keys/admin-ca.crt" },
+    });
+    await user.click(screen.getByRole("button", { name: "测试并保存" }));
+
+    await waitFor(() =>
+      expect(mocks.networkServerNodes).toHaveBeenCalledWith(
+        expect.objectContaining({
+          server_url: "https://127.0.0.1:7445",
+          admin_cert_file: "/keys/admin.crt",
+          admin_key_file: "/keys/admin.key",
+          admin_ca_file: "/keys/admin-ca.crt",
+          network_id: networkId,
+        }),
+      ),
+    );
+    expect(mocks.networkConnect).not.toHaveBeenCalled();
+    expect(mocks.networkDisconnect).not.toHaveBeenCalled();
+
+    const nextStep = await screen.findByRole("button", { name: "下一步：连接" });
+    await user.click(nextStep);
+    expect(await screen.findByText("beta")).toBeInTheDocument();
+    expect(screen.getByText("gamma")).toBeInTheDocument();
+    expect(screen.getByText("delta")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "确认组建小网" }),
+    ).toBeDisabled();
+    expect(screen.getByText("saved-mesh")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "套用" }));
+    expect(
+      screen.getByRole("checkbox", { name: "选择节点 beta" }),
+    ).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "删除组" }));
+    await waitFor(() =>
+      expect(mocks.networkGroupDelete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          group_id: savedGroup.id,
+          expected_revision: 1,
+          server_url: "https://127.0.0.1:7445",
+          admin_key_file: "/keys/admin.key",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "选择节点 gamma" }),
+      ).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "选择节点 gamma" }));
+    fireEvent.change(screen.getByPlaceholderText("office-mesh"), {
+      target: { value: "office-mesh" },
+    });
+    const confirm = screen.getByRole("button", { name: "确认组建小网" });
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+
+    await waitFor(() =>
+      expect(mocks.networkConnect).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selected_node_ids: [nodeB.node_id, nodeC.node_id],
+          network_group: "office-mesh",
+          server_url: "https://127.0.0.1:7445",
+          admin_cert_file: "/keys/admin.crt",
+          admin_key_file: "/keys/admin.key",
+          admin_ca_file: "/keys/admin-ca.crt",
+          enable_tun: true,
+        }),
+        expect.objectContaining({ idempotency_key: expect.any(String) }),
+      ),
+    );
+    expect(mocks.state.waitForOperation).toHaveBeenCalledWith("op_mesh", 35_000);
+    expect(mocks.state.refreshNetwork).toHaveBeenCalled();
+    const persisted = window.localStorage.getItem(NETWORK_WIZARD_STORAGE_KEY) ?? "";
+    expect(persisted).not.toContain("/keys/admin.key");
+    expect(persisted).not.toContain("admin_cert_file");
+  });
+
+  it("shows joined mesh members with direct/relayed paths and disconnects the mesh", async () => {
+    const user = userEvent.setup();
+    const networkId = "net_00000000000000000000000000000001";
+    const localNode = {
+      network_id: networkId,
+      node_id: "node_0000000000000000000000000000000a",
+      node_name: "desk",
+      tenant_id: "default",
+      online: true,
+      capabilities: [],
+      candidates: [],
+      updated_at: "2026-12-29T00:00:00Z",
+    };
+    const nodeB = {
+      ...localNode,
+      node_id: "node_0000000000000000000000000000000b",
+      node_name: "beta",
+      virtual_ip: "10.88.0.2",
+    };
+    const nodeC = {
+      ...localNode,
+      node_id: "node_0000000000000000000000000000000c",
+      node_name: "gamma",
+      virtual_ip: "10.88.0.3",
+    };
+    mocks.state = baseState({
+      networkStatus: makeStatus({
+        runtime: "connected",
+        local_node: localNode,
+        mesh_group: {
+          group_id: "ngrp_00000000000000000000000000000001",
+          name: "office-mesh",
+          node_ids: [localNode.node_id, nodeB.node_id, nodeC.node_id],
+          all_nodes: false,
+          updated_at: "2026-12-29T00:00:00Z",
+        },
+        nodes: [localNode, nodeB, nodeC],
+        peers: [
+          {
+            network_id: networkId,
+            node_id: nodeB.node_id,
+            virtual_ip: "10.88.0.2",
+            online: true,
+            path: "direct",
+            candidate_addrs: [],
+            metrics: {},
+            updated_at: "2026-12-29T00:00:00Z",
+          },
+          {
+            network_id: networkId,
+            node_id: nodeC.node_id,
+            virtual_ip: "10.88.0.3",
+            online: true,
+            path: "relayed",
+            candidate_addrs: [],
+            metrics: {},
+            updated_at: "2026-12-29T00:00:00Z",
+          },
+        ],
+        summary: {
+          total_nodes: 3,
+          online_nodes: 3,
+          direct_peers: 1,
+          relayed_peers: 1,
+          unreachable_peers: 0,
+          connecting_peers: 0,
+        },
+        virtual_interface: {
+          present: true,
+          up: true,
+          routes_installed: true,
+          local_virtual_ip: "10.88.0.1",
+          interface_name: "skein0",
+        },
+      }),
+    });
+    renderPage();
+
+    expect(screen.getAllByText("office-mesh").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("beta").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("gamma").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("直连").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("中继").length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "断开小网" }));
+    await waitFor(() => expect(mocks.networkDisconnect).toHaveBeenCalled());
+    expect(mocks.state.refreshNetwork).toHaveBeenCalled();
   });
 
   it("shows a retry empty state when status is unavailable", async () => {
