@@ -12,7 +12,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use skein_agent::install::{AgentRunCommand, linux_systemd_user_unit, render_agent_run_command};
 use skein_core::encoding::EncodingSpec;
-use skein_core::sftp::{SftpTransferOptions, sftp_put};
+use skein_core::sftp::{SftpSessionConfig, SftpTransferOptions, sftp_put_with_session_config};
 use skein_core::ssh::{
     ExecLimits, SshConnection, SshEngine, execute_channel, execute_channel_with_input,
 };
@@ -26,6 +26,10 @@ use tokio::sync::oneshot;
 const MAX_AGENT_BINARY_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_EXEC_OUTPUT: usize = 256 * 1024;
+const DEPLOY_UPLOAD_CHUNK_BYTES: u32 = 256 * 1024;
+const DEPLOY_SFTP_MAX_WRITE_PACKET_LEN: u32 = 128 * 1024;
+const DEPLOY_SFTP_MAX_CONCURRENT_WRITES: usize = 32;
+const DEPLOY_SFTP_REQUEST_TIMEOUT_SECS: u64 = 45;
 
 #[derive(Debug, Clone)]
 pub struct DeployPreview {
@@ -1181,25 +1185,40 @@ pub(crate) async fn upload(
     let local = local_path.to_str().ok_or_else(|| {
         SkeinError::validation(format!("local path is not UTF-8: {}", local_path.display()))
     })?;
-    let options = SftpTransferOptions {
-        chunk_size_bytes: 64 * 1024,
-        max_bytes,
-        verify: TransferVerifyMode::Sha256,
-        resume: false,
-        overwrite: true,
-        rate_limit_bps: None,
-    };
+    let options = deploy_upload_options(max_bytes);
+    let session_config = deploy_sftp_session_config();
     let mut progress = |_transferred: u64, _total: u64| {};
-    sftp_put(
+    sftp_put_with_session_config(
         channel,
         local,
         remote_path,
         options,
+        session_config,
         Some(cancel_rx),
         &mut progress,
     )
     .await?;
     Ok(())
+}
+
+pub(crate) fn deploy_upload_options(max_bytes: u64) -> SftpTransferOptions {
+    SftpTransferOptions {
+        chunk_size_bytes: DEPLOY_UPLOAD_CHUNK_BYTES,
+        max_bytes,
+        verify: TransferVerifyMode::Size,
+        resume: false,
+        overwrite: true,
+        rate_limit_bps: None,
+    }
+}
+
+pub(crate) fn deploy_sftp_session_config() -> SftpSessionConfig {
+    SftpSessionConfig {
+        max_write_packet_len: DEPLOY_SFTP_MAX_WRITE_PACKET_LEN,
+        max_concurrent_writes: DEPLOY_SFTP_MAX_CONCURRENT_WRITES,
+        request_timeout_secs: DEPLOY_SFTP_REQUEST_TIMEOUT_SECS,
+        ..SftpSessionConfig::default()
+    }
 }
 
 pub(crate) async fn run_checked(
@@ -1507,5 +1526,27 @@ mod tests {
         let unknown = directory.path().join("agent-unknown");
         std::fs::write(&unknown, b"not-a-binary").unwrap();
         assert!(detect_agent_binary_platform(&unknown).is_err());
+    }
+
+    #[test]
+    fn deploy_upload_uses_size_verification_and_tuned_sftp_session() {
+        let options = deploy_upload_options(MAX_AGENT_BINARY_BYTES);
+        assert_eq!(options.verify, TransferVerifyMode::Size);
+        assert_eq!(options.chunk_size_bytes, 256 * 1024);
+        assert!(!options.resume);
+        assert!(options.overwrite);
+
+        let session = deploy_sftp_session_config();
+        assert!((128 * 1024..=256 * 1024).contains(&session.max_write_packet_len));
+        assert!((32..=64).contains(&session.max_concurrent_writes));
+        assert!((30..=60).contains(&session.request_timeout_secs));
+        assert_eq!(
+            session.max_packet_len,
+            SftpSessionConfig::default().max_packet_len
+        );
+        assert_eq!(
+            session.max_concurrent_reads,
+            SftpSessionConfig::default().max_concurrent_reads
+        );
     }
 }
