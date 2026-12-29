@@ -274,11 +274,15 @@ a {
   white-space: nowrap;
 }
 
-.bridge-pill > span:last-child {
+.bridge-copy {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bridge-state-wrap {
+  display: inline;
 }
 
 .bridge-dot {
@@ -3497,6 +3501,21 @@ a {
   }
 }
 
+@media (max-width: 1440px) {
+  .menubar-version {
+    display: none;
+  }
+}
+
+@media (max-width: 1320px) {
+  .nav-icon {
+    display: none;
+  }
+  .nav-item {
+    gap: 0;
+  }
+}
+
 @media (max-width: 1120px) {
   .app-menubar {
     gap: var(--space-2);
@@ -3556,15 +3575,9 @@ a {
   .menubar-actions {
     gap: var(--space-1);
   }
-  .nav-icon {
-    display: none;
-  }
   .nav-item {
     gap: 0;
     padding: 0 var(--space-2);
-  }
-  .menubar-version {
-    display: none;
   }
 }
 
@@ -3589,9 +3602,6 @@ a {
   .updated-at {
     display: none;
   }
-  .menubar-version {
-    display: none;
-  }
   .hosts-layout {
     grid-template-columns: 168px minmax(210px, 1fr) minmax(260px, 310px);
   }
@@ -3609,6 +3619,21 @@ a {
   }
 }
 
+@media (max-width: 900px) {
+  .bridge-pill {
+    max-width: 104px;
+  }
+  .bridge-state-wrap {
+    display: none;
+  }
+}
+
+@media (max-width: 800px) {
+  .menubar-brand {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .page-head {
     align-items: flex-start;
@@ -3617,43 +3642,8 @@ a {
   .page-head .toolbar {
     flex-wrap: wrap;
   }
-  .menubar-nav {
+  .app-menubar {
     gap: var(--space-1);
-  }
-  .menubar-separator {
-    display: none;
-  }
-  .nav-item {
-    width: var(--control-height);
-    padding: 0;
-    justify-content: center;
-  }
-  .nav-icon {
-    display: grid;
-  }
-  .nav-label {
-    display: none;
-  }
-  .nav-badge {
-    position: absolute;
-    top: -2px;
-    right: -2px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 4px;
-    font-size: var(--font-size-caption);
-  }
-  .bridge-pill {
-    width: var(--control-height);
-    max-width: var(--control-height);
-    padding: 0;
-    justify-content: center;
-  }
-  .bridge-pill span:last-child {
-    display: none;
-  }
-  .menubar-version {
-    display: none;
   }
   .topbar {
     gap: var(--space-2);

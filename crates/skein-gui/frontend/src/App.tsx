@@ -90,17 +90,23 @@ export default function App() {
         bridgeStatus.state === "reconnecting"
       ? "pending"
       : "offline";
-  const wslDistribution =
-    bridgeStatus.target_kind === "wsl" ? bridgeStatus.distribution : null;
-  const bridgeLabel = bridgeStatus.daemon_connected
+  const targetIsWsl = bridgeStatus.target_kind === "wsl";
+  const wslDistribution = targetIsWsl
+    ? bridgeStatus.distribution?.trim() || null
+    : null;
+  const bridgeTargetLabel = targetIsWsl
     ? wslDistribution
-      ? t("connection.wslOnline", { name: wslDistribution })
-      : t("connection.online")
+      ? t("connection.targetWsl", { name: wslDistribution })
+      : t("connection.targetWslGeneric")
+    : t("connection.targetLocal");
+  const bridgeStateLabel = bridgeStatus.daemon_connected
+    ? t("connection.stateOnline")
     : bridgeStatus.state === "connecting"
-      ? t("connection.connecting")
+      ? t("connection.stateConnecting")
       : bridgeStatus.state === "reconnecting"
-        ? t("connection.reconnecting")
-        : t("connection.offline");
+        ? t("connection.stateReconnecting")
+        : t("connection.stateOffline");
+  const bridgeLabel = `${bridgeTargetLabel} · ${bridgeStateLabel}`;
   const ThemeIcon =
     preference === "system" ? Monitor : preference === "light" ? Sun : Moon;
   const version =
@@ -185,7 +191,13 @@ export default function App() {
               aria-label={bridgeLabel}
             >
               <span className={`bridge-dot ${dotClass}`} aria-hidden="true" />
-              <span>{bridgeLabel}</span>
+              <span className="bridge-copy">
+                <span className="bridge-target">{bridgeTargetLabel}</span>
+                <span className="bridge-state-wrap">
+                  <span aria-hidden="true">{" · "}</span>
+                  <span>{bridgeStateLabel}</span>
+                </span>
+              </span>
             </div>
             <button
               type="button"
