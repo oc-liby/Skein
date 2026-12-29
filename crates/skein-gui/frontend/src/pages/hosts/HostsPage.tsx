@@ -2,7 +2,9 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
@@ -37,6 +39,10 @@ import {
   StatusBadge,
 } from "../../components/ui";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
+import {
+  clampPanelSize,
+  useResizablePanel,
+} from "../../hooks/useResizablePanel";
 import { useI18n } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { copyTextToClipboard } from "../../utils/clipboard";
@@ -60,6 +66,19 @@ import { HostWizard } from "./HostWizard";
 const PAGE_SIZE = 200;
 const HOST_MENU_WIDTH = 200;
 const HOST_MENU_HEIGHT = 340;
+const SIDEBAR_DEFAULT_WIDTH = 296;
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MAX_WIDTH = 420;
+const MAIN_MIN_WIDTH = 360;
+const RESIZE_HANDLE_SIZE = 6;
+const FILES_PANEL_MIN_HEIGHT = 160;
+const FILES_PANEL_DEFAULT_MIN = 280;
+const FILES_PANEL_DEFAULT_MAX = 560;
+const FILES_PANEL_MAX_VIEWPORT_RATIO = 0.7;
+const FILES_PANEL_DEFAULT_VIEWPORT_RATIO = 0.44;
+const TERMINAL_MIN_HEIGHT = 160;
+const HOSTS_SIDEBAR_WIDTH_KEY = "skein.hosts.sidebarWidth";
+const HOSTS_FILES_HEIGHT_KEY = "skein.hosts.filesPanelHeight";
 
 function clampHostMenuPosition(left: number, top: number) {
   return {
@@ -148,6 +167,49 @@ export function HostsPage() {
   const [agentDeployAvailability, setAgentDeployAvailability] = useState<
     "checking" | "available" | "unavailable"
   >("checking");
+  const workspaceBodyRef = useRef<HTMLDivElement>(null);
+  const workspaceMainRef = useRef<HTMLElement>(null);
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window === "undefined" ? 1280 : window.innerWidth,
+    height: typeof window === "undefined" ? 800 : window.innerHeight,
+  }));
+  const [workspaceSize, setWorkspaceSize] = useState({
+    width: 0,
+    height: 0,
+  });
+
+  const measureWorkspace = useCallback(() => {
+    const bodyRect = workspaceBodyRef.current?.getBoundingClientRect();
+    const mainRect = workspaceMainRef.current?.getBoundingClientRect();
+    setWorkspaceSize({
+      width: bodyRect && bodyRect.width > 0 ? bodyRect.width : 0,
+      height: mainRect && mainRect.height > 0 ? mainRect.height : 0,
+    });
+  }, []);
+
+  useEffect(() => {
+    measureWorkspace();
+    const onResize = () => {
+      setViewportSize({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      measureWorkspace();
+    };
+    window.addEventListener("resize", onResize);
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measureWorkspace)
+        : null;
+    if (observer) {
+      if (workspaceBodyRef.current) observer.observe(workspaceBodyRef.current);
+      if (workspaceMainRef.current) observer.observe(workspaceMainRef.current);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+  }, [measureWorkspace]);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -333,7 +395,64 @@ export function HostsPage() {
   );
   const activeSessionHostId = activeSession?.host_id ?? null;
   const highlightedHostId = selectedHostId ?? activeSessionHostId;
-  const filesTargetHostId = filesHostId ?? activeSession?.host_id ?? null;
+  const filesTargetHostId =
+    filesHostId ?? selectedHostId ?? activeSession?.host_id ?? null;
+
+  const sidebarAvailableWidth =
+    workspaceSize.width > 0 ? workspaceSize.width : viewportSize.width;
+  const sidebarMaxWidth = Math.max(
+    RESIZE_HANDLE_SIZE,
+    Math.min(
+      SIDEBAR_MAX_WIDTH,
+      Math.floor(
+        sidebarAvailableWidth - MAIN_MIN_WIDTH - RESIZE_HANDLE_SIZE,
+      ),
+    ),
+  );
+  const sidebarMinWidth = Math.min(SIDEBAR_MIN_WIDTH, sidebarMaxWidth);
+  const sidebarResize = useResizablePanel<HTMLDivElement>({
+    storageKey: HOSTS_SIDEBAR_WIDTH_KEY,
+    defaultValue: SIDEBAR_DEFAULT_WIDTH,
+    min: sidebarMinWidth,
+    max: sidebarMaxWidth,
+    orientation: "vertical",
+    direction: 1,
+  });
+
+  const mainAvailableHeight =
+    workspaceSize.height > 0 ? workspaceSize.height : viewportSize.height;
+  const filesPanelMaxHeight = Math.max(
+    0,
+    Math.min(
+      Math.round(viewportSize.height * FILES_PANEL_MAX_VIEWPORT_RATIO),
+      Math.floor(
+        mainAvailableHeight - TERMINAL_MIN_HEIGHT - RESIZE_HANDLE_SIZE,
+      ),
+    ),
+  );
+  const filesPanelMinHeight = Math.min(
+    FILES_PANEL_MIN_HEIGHT,
+    filesPanelMaxHeight,
+  );
+  const filesPanelDefaultHeight = clampPanelSize(
+    Math.max(
+      FILES_PANEL_DEFAULT_MIN,
+      Math.min(
+        FILES_PANEL_DEFAULT_MAX,
+        Math.round(viewportSize.height * FILES_PANEL_DEFAULT_VIEWPORT_RATIO),
+      ),
+    ),
+    filesPanelMinHeight,
+    filesPanelMaxHeight,
+  );
+  const filesPanelResize = useResizablePanel<HTMLDivElement>({
+    storageKey: HOSTS_FILES_HEIGHT_KEY,
+    defaultValue: filesPanelDefaultHeight,
+    min: filesPanelMinHeight,
+    max: filesPanelMaxHeight,
+    orientation: "horizontal",
+    direction: -1,
+  });
 
   useEffect(() => {
     setSelectedHostId(activeSessionHostId);
@@ -575,7 +694,15 @@ export function HostsPage() {
         }
       />
 
-      <div className="ssh-workspace-body">
+      <div
+        ref={workspaceBodyRef}
+        className="ssh-workspace-body"
+        style={
+          {
+            "--ssh-sidebar-width": `${sidebarResize.size}px`,
+          } as CSSProperties
+        }
+      >
         <aside
           className="ssh-host-sidebar"
           aria-label={t("hosts.hostsLabel")}
@@ -1109,7 +1236,25 @@ export function HostsPage() {
           </button>
         </aside>
 
-        <section className="ssh-main" aria-label={t("nav.hosts")}>
+        <div
+          {...sidebarResize.handleProps}
+          className={`ssh-resize-handle ssh-resize-handle-col${
+            sidebarResize.dragging ? " is-dragging" : ""
+          }`}
+          aria-label={t("hosts.resizeSidebar")}
+          title={t("hosts.resizeSidebarHint")}
+        />
+
+        <section
+          ref={workspaceMainRef}
+          className="ssh-main"
+          aria-label={t("nav.hosts")}
+          style={
+            {
+              "--ssh-files-panel-height": `${filesPanelResize.size}px`,
+            } as CSSProperties
+          }
+        >
           <div className="ssh-terminal-region">
             <SessionsPage active embedded />
           </div>
@@ -1117,6 +1262,16 @@ export function HostsPage() {
             className={`ssh-files-panel${filesOpen ? " expanded" : ""}`}
             aria-label={t("hosts.fileBrowser")}
           >
+            {filesOpen ? (
+              <div
+                {...filesPanelResize.handleProps}
+                className={`ssh-resize-handle ssh-resize-handle-row${
+                  filesPanelResize.dragging ? " is-dragging" : ""
+                }`}
+                aria-label={t("hosts.resizeFilesPanel")}
+                title={t("hosts.resizeFilesPanelHint")}
+              />
+            ) : null}
             <div className="ssh-files-panel-head">
               <button
                 type="button"
@@ -1154,6 +1309,15 @@ export function HostsPage() {
           </section>
         </section>
       </div>
+
+      {sidebarResize.dragging || filesPanelResize.dragging ? (
+        <div
+          className={`ssh-resize-overlay ${
+            sidebarResize.dragging ? "col-resize" : "row-resize"
+          }`}
+          aria-hidden="true"
+        />
+      ) : null}
 
       {wizardOpen ? (
         <HostWizard

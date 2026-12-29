@@ -3017,38 +3017,86 @@ a {
   padding: var(--space-3);
 }
 
+.directory-browser-card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.directory-browser-head {
+  flex: 0 0 auto;
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
 .directory-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-3);
+  gap: var(--space-1);
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.directory-browser-bar {
+  padding: var(--space-2);
+}
+
+.directory-browser-title {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-soft);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+}
+
+.directory-browser-bar .btn.icon-only {
+  width: 30px;
+  height: 30px;
+}
+
+.directory-browser-bar .badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .directory-breadcrumbs {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
-  min-width: 180px;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 56px;
+  max-width: 360px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+}
+
+.directory-breadcrumbs::-webkit-scrollbar {
+  display: none;
 }
 
 .directory-crumb-wrap {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  flex: 0 0 auto;
 }
 
 .directory-crumb {
   border: 0;
   border-radius: 6px;
-  padding: var(--space-1) var(--space-2);
+  padding: 2px var(--space-2);
   background: transparent;
   color: var(--text-soft);
   font-family: var(--font-mono);
   font-size: var(--font-size-caption);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .directory-crumb:hover:not(:disabled) {
@@ -3065,18 +3113,133 @@ a {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: 1;
-  min-width: 250px;
+  flex: 1 1 220px;
+  min-width: 136px;
+  max-width: 520px;
 }
 
 .directory-path-form .input {
   flex: 1;
   min-width: 0;
+  height: 30px;
+}
+
+.directory-path-form .btn {
+  height: 30px;
+  flex: 0 0 auto;
+}
+
+.directory-settings-toggle {
+  flex: 0 0 auto;
+  height: 30px;
+  gap: var(--space-1);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.directory-settings-chevron {
+  transition: transform 0.12s ease;
+}
+
+.directory-settings-chevron.open {
+  transform: rotate(180deg);
+}
+
+.directory-settings-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1.2fr);
+  align-items: end;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.directory-browser-content {
+  min-width: 0;
 }
 
 .directory-table-wrap {
-  max-height: 330px;
+  max-height: 360px;
   overflow: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.directory-table {
+  font-size: var(--font-size-body);
+}
+
+.directory-table th {
+  padding: 7px var(--space-3);
+  background: var(--surface-2);
+}
+
+.directory-table td {
+  padding: 9px var(--space-3);
+}
+
+.directory-table .file-entry-button {
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-2);
+  padding: 0;
+  font-family: var(--font-sans);
+}
+
+.file-entry-button.is-directory {
+  color: var(--text);
+  font-weight: var(--font-weight-medium);
+}
+
+.file-entry-button.is-directory > svg:first-child {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.file-entry-button > span.truncate {
+  min-width: 0;
+}
+
+.directory-entry-chevron {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  opacity: 0.55;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.directory-row:hover .directory-entry-chevron {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.directory-notice {
+  margin: var(--space-2) var(--space-3);
+}
+
+.directory-error-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.directory-selected-row {
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.directory-inline-loading {
+  padding: var(--space-1) var(--space-3) var(--space-2);
+}
+
+.directory-content-pad {
+  padding: var(--space-3);
 }
 
 .directory-state {
@@ -3085,6 +3248,7 @@ a {
   justify-content: center;
   gap: var(--space-2);
   min-height: 72px;
+  margin: var(--space-3);
   border: 1px dashed var(--border);
   border-radius: 8px;
   color: var(--text-muted);
@@ -5183,11 +5347,15 @@ a {
 }
 
 .ssh-workspace-body {
+  --ssh-resize-size: 6px;
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(240px, 296px) minmax(0, 1fr);
+  grid-template-columns:
+    var(--ssh-sidebar-width, 296px)
+    var(--ssh-resize-size)
+    minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -5198,9 +5366,105 @@ a {
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3);
-  border-right: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
+}
+
+.ssh-resize-handle {
+  position: relative;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  z-index: 4;
+}
+
+.ssh-resize-handle::after {
+  content: "";
+  position: absolute;
+  border-radius: 999px;
+  background: var(--border);
+  transition:
+    width 0.12s ease,
+    height 0.12s ease,
+    background 0.12s ease;
+}
+
+.ssh-resize-handle-col {
+  width: 100%;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.ssh-resize-handle-col::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+
+.ssh-resize-handle-row {
+  width: 100%;
+  height: var(--ssh-resize-size, 6px);
+  cursor: row-resize;
+}
+
+.ssh-resize-handle-row::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.ssh-resize-handle:hover,
+.ssh-resize-handle:focus-visible,
+.ssh-resize-handle.is-dragging {
+  background: var(--accent-soft);
+}
+
+.ssh-resize-handle:hover::after,
+.ssh-resize-handle:focus-visible::after,
+.ssh-resize-handle.is-dragging::after {
+  background: var(--accent);
+}
+
+.ssh-resize-handle-col:hover::after,
+.ssh-resize-handle-col:focus-visible::after,
+.ssh-resize-handle-col.is-dragging::after {
+  width: 2px;
+}
+
+.ssh-resize-handle-row:hover::after,
+.ssh-resize-handle-row:focus-visible::after,
+.ssh-resize-handle-row.is-dragging::after {
+  height: 2px;
+}
+
+.ssh-resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ssh-resize-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+}
+
+.ssh-resize-overlay.col-resize {
+  cursor: col-resize;
+}
+
+.ssh-resize-overlay.row-resize {
+  cursor: row-resize;
+}
+
+body.panel-resizing,
+body.panel-resizing * {
+  user-select: none !important;
 }
 
 .ssh-host-sidebar-head {
@@ -5473,6 +5737,12 @@ a {
   background: var(--surface);
 }
 
+.ssh-files-panel.expanded {
+  height: var(--ssh-files-panel-height, clamp(280px, 44vh, 560px));
+  border-top-color: transparent;
+  overflow: hidden;
+}
+
 .ssh-files-panel-head {
   flex: 0 0 auto;
   display: flex;
@@ -5539,8 +5809,7 @@ a {
 }
 
 .ssh-files-panel-body {
-  flex: 0 0 auto;
-  height: clamp(220px, 36vh, 380px);
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
@@ -5554,17 +5823,32 @@ a {
 }
 
 .files-page-embedded {
-  height: auto;
+  min-height: 0;
   overflow: visible;
   padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.files-page-embedded .directory-browser-card {
+  margin-bottom: 0;
+}
+
+.files-page-embedded .directory-browser-bar {
+  padding: var(--space-2);
+}
+
+.files-page-embedded .directory-path-form {
+  flex: 1 1 200px;
+}
+
+.files-page-embedded .directory-table-wrap {
+  max-height: max(190px, calc(var(--ssh-files-panel-height, 340px) - 118px));
 }
 
 .files-page-embedded .files-layout {
   grid-template-columns: minmax(0, 1fr);
-}
-
-.files-page-embedded .directory-table-wrap {
-  max-height: 240px;
 }
 
 .files-page-embedded .form-grid {
@@ -5575,28 +5859,22 @@ a {
   grid-column: auto;
 }
 
-@media (max-width: 1120px) {
-  .ssh-workspace-body {
-    grid-template-columns: minmax(220px, 256px) minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 900px) {
-  .ssh-workspace-body {
-    grid-template-columns: minmax(200px, 230px) minmax(0, 1fr);
-  }
   .session-tab {
     max-width: 168px;
   }
   .session-tab-name {
     max-width: 104px;
   }
+  .directory-browser-bar {
+    flex-wrap: wrap;
+  }
+  .directory-settings-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 760px) {
-  .ssh-workspace-body {
-    grid-template-columns: minmax(184px, 208px) minmax(0, 1fr);
-  }
   .ssh-host-sidebar {
     padding: var(--space-2);
   }
@@ -5611,9 +5889,6 @@ a {
   }
   .session-tab-name {
     max-width: 78px;
-  }
-  .ssh-files-panel-body {
-    height: clamp(190px, 32vh, 320px);
   }
 }
 

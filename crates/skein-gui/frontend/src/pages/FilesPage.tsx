@@ -3,12 +3,14 @@ import {
   ArrowDownToLine,
   ArrowUp,
   ArrowUpFromLine,
+  ChevronDown,
   ChevronRight,
   Download,
   FileText,
   Folder,
   FolderOpen,
   RefreshCw,
+  Settings2,
   Upload,
   XCircle,
 } from "lucide-react";
@@ -102,6 +104,7 @@ export function FilesPage({
   const [selectedEntry, setSelectedEntry] = useState<SftpEntry | null>(null);
   const [directoryLoading, setDirectoryLoading] = useState(false);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
+  const [transferSettingsOpen, setTransferSettingsOpen] = useState(false);
   const directoryRequest = useRef(0);
   const submitKey = useRef<{ signature: string; key: string } | null>(null);
   const appliedInitialHost = useRef<string | null>(null);
@@ -487,6 +490,18 @@ export function FilesPage({
     }
   };
   const currentDirectory = listing?.path ?? remoteDirectory;
+  const currentTargetSummary = (() => {
+    if (targetMode === "host") {
+      const host = hosts.find((item) => item.id === hostId);
+      return host
+        ? `${host.name} · ${host.username}@${host.hostname}`
+        : t("files.targetRequired");
+    }
+    const session = connectedSessions.find((item) => item.id === sessionId);
+    return session
+      ? `${session.title} · ${session.hostname}`
+      : t("files.targetRequired");
+  })();
 
   return (
     <div className={embedded ? "files-page files-page-embedded" : "page"}>
@@ -507,40 +522,154 @@ export function FilesPage({
         </div>
       ) : null}
 
-      <section className="card mb-12">
-        <div className="card-header">
-          <div>
-            <h3>{t("files.browserTitle")}</h3>
-            <p>{t("files.browserDesc")}</p>
+      <section
+        className="card directory-browser-card"
+        aria-label={t("files.browserTitle")}
+      >
+        {!embedded ? (
+          <div className="card-header">
+            <div>
+              <h3>{t("files.browserTitle")}</h3>
+              <p>{t("files.browserDesc")}</p>
+            </div>
           </div>
-          <div className="row wrap">
+        ) : null}
+
+        <div className="directory-browser-head">
+          <div className="directory-toolbar directory-browser-bar">
+            <span className="directory-browser-title">
+              <FolderOpen size={14} />
+              <span>{t("files.browserTitle")}</span>
+            </span>
+            <button
+              type="button"
+              className="btn sm secondary icon-only"
+              onClick={() =>
+                navigateToDirectory(parentRemotePath(currentDirectory))
+              }
+              disabled={!listing || currentDirectory === "/"}
+              title={t("files.browserGoUp")}
+              aria-label={t("files.browserGoUp")}
+            >
+              <ArrowUp size={14} />
+            </button>
+            <div
+              className="directory-breadcrumbs"
+              aria-label={t("files.browserPath")}
+            >
+              {remoteBreadcrumbs(currentDirectory).map((crumb, index) => (
+                <span key={crumb.path} className="directory-crumb-wrap">
+                  {index > 0 ? (
+                    <ChevronRight size={12} className="muted" />
+                  ) : null}
+                  <button
+                    type="button"
+                    className="directory-crumb"
+                    onClick={() => navigateToDirectory(crumb.path)}
+                    disabled={directoryLoading}
+                  >
+                    {crumb.label}
+                  </button>
+                </span>
+              ))}
+            </div>
+            <form
+              className="directory-path-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                navigateToDirectory(directoryInput);
+              }}
+            >
+              <input
+                className="input mono"
+                aria-label={t("files.browserPath")}
+                value={directoryInput}
+                onChange={(event) => setDirectoryInput(event.target.value)}
+                placeholder="/home/user"
+                spellCheck={false}
+              />
+              <button
+                type="submit"
+                className="btn sm secondary"
+                disabled={!browserTarget || directoryLoading}
+              >
+                {t("files.browserGo")}
+              </button>
+            </form>
+            <button
+              type="button"
+              className="btn sm secondary icon-only"
+              onClick={() => void loadRemoteDirectory(currentDirectory)}
+              disabled={!browserTarget || directoryLoading}
+              title={t("files.browserRefresh")}
+              aria-label={t("files.browserRefresh")}
+            >
+              <RefreshCw size={14} />
+            </button>
             {listing ? (
-              <StatusBadge tone="teal">
-                {t("files.browserSummary", {
+              <StatusBadge
+                tone="teal"
+                title={t("files.browserSummary", {
                   total: listing.total_entries,
                   returned: listing.returned_entries,
                 })}
+              >
+                {t("files.browserCount", { total: listing.total_entries })}
               </StatusBadge>
             ) : null}
             <button
               type="button"
-              className="btn sm secondary"
-              onClick={() => void loadRemoteDirectory(currentDirectory)}
-              disabled={!browserTarget || directoryLoading}
+              className="btn sm secondary icon-only"
+              onClick={handlePrepareUploadHere}
+              disabled={!listing || directoryLoading}
+              title={t("files.browserUploadHere")}
+              aria-label={t("files.browserUploadHere")}
             >
-              <RefreshCw size={13} />
-              {t("files.browserRefresh")}
+              <Upload size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn sm secondary icon-only"
+              onClick={() => handlePrepareDownload()}
+              disabled={!selectedEntry}
+              title={t("files.browserDownloadSelected")}
+              aria-label={t("files.browserDownloadSelected")}
+            >
+              <Download size={14} />
+            </button>
+            <button
+              type="button"
+              className={`btn sm secondary directory-settings-toggle${
+                transferSettingsOpen ? " active" : ""
+              }`}
+              aria-expanded={transferSettingsOpen}
+              aria-controls="directory-transfer-settings"
+              title={`${t("files.transferSettings")} · ${currentTargetSummary}`}
+              onClick={() => setTransferSettingsOpen((open) => !open)}
+            >
+              <Settings2 size={13} />
+              <span>{t("files.transferSettings")}</span>
+              <ChevronDown
+                size={13}
+                className={`directory-settings-chevron${
+                  transferSettingsOpen ? " open" : ""
+                }`}
+              />
             </button>
           </div>
-        </div>
-        <div className="transfer-panel">
-          <div className="stack">
-            <div className="form-grid">
-              <Field label={t("files.target")} className="span-2">
+
+          {transferSettingsOpen ? (
+            <div
+              id="directory-transfer-settings"
+              className="directory-settings-body"
+            >
+              <Field label={t("files.target")}>
                 <div className="segment-control">
                   <button
                     type="button"
-                    className={`segment-button${targetMode === "host" ? " active" : ""}`}
+                    className={`segment-button${
+                      targetMode === "host" ? " active" : ""
+                    }`}
                     onClick={() => {
                       setTargetMode("host");
                       setPreview(null);
@@ -550,7 +679,9 @@ export function FilesPage({
                   </button>
                   <button
                     type="button"
-                    className={`segment-button${targetMode === "session" ? " active" : ""}`}
+                    className={`segment-button${
+                      targetMode === "session" ? " active" : ""
+                    }`}
                     onClick={() => {
                       setTargetMode("session");
                       setPreview(null);
@@ -562,9 +693,10 @@ export function FilesPage({
                 </div>
               </Field>
               {targetMode === "host" ? (
-                <Field label={t("files.host")} required className="span-2">
+                <Field label={t("files.host")} required>
                   <select
                     className="select"
+                    aria-label={t("files.host")}
                     value={hostId}
                     onChange={(event) => {
                       setHostId(event.target.value);
@@ -574,15 +706,17 @@ export function FilesPage({
                     <option value="">{t("common.selectPlaceholder")}</option>
                     {hosts.map((host) => (
                       <option key={host.id} value={host.id}>
-                        {host.name} · {host.username}@{host.hostname}:{host.port}
+                        {host.name} · {host.username}@{host.hostname}:
+                        {host.port}
                       </option>
                     ))}
                   </select>
                 </Field>
               ) : (
-                <Field label={t("files.session")} required className="span-2">
+                <Field label={t("files.session")} required>
                   <select
                     className="select"
+                    aria-label={t("files.session")}
                     value={sessionId}
                     onChange={(event) => {
                       setSessionId(event.target.value);
@@ -599,237 +733,181 @@ export function FilesPage({
                 </Field>
               )}
             </div>
+          ) : null}
+        </div>
 
-            <div className="directory-toolbar">
+        <div className="directory-browser-content">
+          {directoryError ? (
+            <div className="directory-error-row">
+              <InlineError message={directoryError} />
               <button
                 type="button"
                 className="btn sm secondary"
-                onClick={() => navigateToDirectory(parentRemotePath(currentDirectory))}
-                disabled={!listing || currentDirectory === "/"}
-                title={t("files.browserGoUp")}
-                aria-label={t("files.browserGoUp")}
+                onClick={() =>
+                  void loadRemoteDirectory(
+                    directoryInput.trim() || currentDirectory,
+                  )
+                }
+                disabled={!browserTarget || directoryLoading}
               >
-                <ArrowUp size={13} />
+                {t("common.retry")}
               </button>
-              <div className="directory-breadcrumbs" aria-label={t("files.browserPath")}>
-                {remoteBreadcrumbs(currentDirectory).map((crumb, index) => (
-                  <span key={crumb.path} className="directory-crumb-wrap">
-                    {index > 0 ? <ChevronRight size={12} className="muted" /> : null}
-                    <button
-                      type="button"
-                      className="directory-crumb"
-                      onClick={() => navigateToDirectory(crumb.path)}
-                      disabled={directoryLoading}
-                    >
-                      {crumb.label}
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <form
-                className="directory-path-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  navigateToDirectory(directoryInput);
-                }}
-              >
-                <input
-                  className="input mono"
-                  aria-label={t("files.browserPath")}
-                  value={directoryInput}
-                  onChange={(event) => setDirectoryInput(event.target.value)}
-                  placeholder="/home/user"
-                  spellCheck={false}
-                />
-                <button
-                  type="submit"
-                  className="btn sm secondary"
-                  disabled={!browserTarget || directoryLoading}
-                >
-                  {t("files.browserGo")}
-                </button>
-              </form>
             </div>
+          ) : null}
 
-            <div className="row wrap">
-              <button
-                type="button"
-                className="btn sm secondary"
-                onClick={handlePrepareUploadHere}
-                disabled={!listing || directoryLoading}
+          {selectedEntry ? (
+            <div className="directory-selected-row">
+              <span
+                className="muted mono text-caption truncate"
+                title={selectedEntry.path}
               >
-                <Upload size={13} />
-                {t("files.browserUploadHere")}
-              </button>
-              <button
-                type="button"
-                className="btn sm secondary"
-                onClick={() => handlePrepareDownload()}
-                disabled={!selectedEntry}
-              >
-                <Download size={13} />
-                {t("files.browserDownloadSelected")}
-              </button>
-              {selectedEntry ? (
-                <span
-                  className="muted mono text-caption truncate"
-                  title={selectedEntry.path}
-                >
-                  {t("files.browserSelected", { path: selectedEntry.path })}
-                </span>
-              ) : (
-                <span className="muted text-caption">
-                  {t("files.browserSelectFileHint")}
-                </span>
-              )}
+                {t("files.browserSelected", { path: selectedEntry.path })}
+              </span>
             </div>
+          ) : null}
 
-            {directoryError ? (
-              <div className="row wrap">
-                <InlineError message={directoryError} />
-                <button
-                  type="button"
-                  className="btn sm secondary"
-                  onClick={() =>
-                    void loadRemoteDirectory(
-                      directoryInput.trim() || currentDirectory,
-                    )
-                  }
-                  disabled={!browserTarget || directoryLoading}
-                >
-                  {t("common.retry")}
-                </button>
-              </div>
-            ) : null}
-
-            {!bridgeStatus.daemon_connected ? (
+          {!bridgeStatus.daemon_connected ? (
+            <div className="directory-content-pad">
               <EmptyState
                 compact
                 icon={<FolderOpen size={22} />}
                 title={t("files.browserNotConnected")}
               />
-            ) : !browserTarget ? (
+            </div>
+          ) : !browserTarget ? (
+            <div className="directory-content-pad">
               <EmptyState
                 compact
                 icon={<FolderOpen size={22} />}
                 title={t("files.browserNoTarget")}
               />
-            ) : directoryLoading && !listing ? (
-              <div className="directory-state">
-                <span className="spinner small" />
-                {t("files.browserLoading")}
-              </div>
-            ) : directoryError && !listing ? (
+            </div>
+          ) : directoryLoading && !listing ? (
+            <div className="directory-state">
+              <span className="spinner small" />
+              {t("files.browserLoading")}
+            </div>
+          ) : directoryError && !listing ? (
+            <div className="directory-content-pad">
               <EmptyState
                 compact
                 icon={<FolderOpen size={22} />}
                 title={t("files.browserLoadFailed")}
               />
-            ) : listing ? (
-              <div className="stack">
-                {listing.truncated ? (
-                  <div className="inline-info">
-                    {t("files.browserTruncated", {
-                      limit: listing.max_entries,
-                      total: listing.total_entries,
-                    })}
-                  </div>
-                ) : null}
-                {listing.entries.length === 0 ? (
+            </div>
+          ) : listing ? (
+            <>
+              {listing.truncated ? (
+                <div className="inline-info directory-notice">
+                  {t("files.browserTruncated", {
+                    limit: listing.max_entries,
+                    total: listing.total_entries,
+                  })}
+                </div>
+              ) : null}
+              {listing.entries.length === 0 ? (
+                <div className="directory-content-pad">
                   <EmptyState
                     compact
                     icon={<FolderOpen size={22} />}
                     title={t("files.browserEmpty")}
                     description={t("files.browserEmptyDesc")}
                   />
-                ) : (
-                  <div className="table-wrap pane-scroll directory-table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>{t("files.entryName")}</th>
-                          <th>{t("files.entryType")}</th>
-                          <th>{t("files.entrySize")}</th>
-                          <th>{t("files.entryPermissions")}</th>
-                          <th>{t("files.entryModified")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {listing.entries.map((entry) => {
-                          const selected = selectedEntry?.path === entry.path;
-                          return (
-                            <tr
-                              key={entry.path}
-                              className={`clickable${selected ? " selected" : ""}`}
-                              onClick={() => handleSelectEntry(entry)}
-                              onDoubleClick={() => {
-                                if (!entryOpensDirectory(entry)) {
-                                  handlePrepareDownload(entry);
-                                }
-                              }}
-                            >
-                              <td>
-                                <button
-                                  type="button"
-                                  className="file-entry-button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    handleSelectEntry(entry);
-                                  }}
-                                >
-                                  {entryOpensDirectory(entry) ? (
-                                    <Folder size={15} />
-                                  ) : (
-                                    <FileText size={15} />
-                                  )}
-                                  <span
-                                    className="mono truncate"
-                                    title={entry.path || entry.name}
-                                  >
-                                    {entry.name}
-                                  </span>
-                                </button>
-                              </td>
-                              <td>{entryTypeLabel(entry.type)}</td>
-                              <td>
-                                {entryOpensDirectory(entry)
-                                  ? "—"
-                                  : entry.size != null
-                                    ? formatBytes(entry.size)
-                                    : "—"}
-                              </td>
-                              <td className="mono">
-                                {entry.permissions_text ??
-                                  (entry.permissions != null
-                                    ? entry.permissions.toString(8)
-                                    : "—")}
-                              </td>
-                              <td>
-                                {entry.mtime
-                                  ? formatDateTime(entry.mtime, locale)
+                </div>
+              ) : (
+                <div className="table-wrap pane-scroll directory-table-wrap">
+                  <table className="data-table directory-table">
+                    <thead>
+                      <tr>
+                        <th>{t("files.entryName")}</th>
+                        <th>{t("files.entryType")}</th>
+                        <th>{t("files.entrySize")}</th>
+                        <th>{t("files.entryPermissions")}</th>
+                        <th>{t("files.entryModified")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {listing.entries.map((entry) => {
+                        const selected = selectedEntry?.path === entry.path;
+                        const directory = entryOpensDirectory(entry);
+                        return (
+                          <tr
+                            key={entry.path}
+                            className={`clickable${
+                              directory ? " directory-row" : " file-row"
+                            }${selected ? " selected" : ""}`}
+                            onClick={() => handleSelectEntry(entry)}
+                            onDoubleClick={() => {
+                              if (!directory) {
+                                handlePrepareDownload(entry);
+                              }
+                            }}
+                          >
+                            <td>
+                              <button
+                                type="button"
+                                className={`file-entry-button${
+                                  directory ? " is-directory" : ""
+                                }`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  handleSelectEntry(entry);
+                                }}
+                                title={entry.path || entry.name}
+                              >
+                                {directory ? (
+                                  <Folder size={16} />
+                                ) : (
+                                  <FileText size={15} />
+                                )}
+                                <span className="truncate">{entry.name}</span>
+                                {directory ? (
+                                  <ChevronRight
+                                    size={13}
+                                    className="directory-entry-chevron"
+                                  />
+                                ) : null}
+                              </button>
+                            </td>
+                            <td>{entryTypeLabel(entry.type)}</td>
+                            <td>
+                              {directory
+                                ? "—"
+                                : entry.size != null
+                                  ? formatBytes(entry.size)
                                   : "—"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                {directoryLoading ? (
-                  <div className="muted row text-caption">
-                    <span className="spinner small" />
-                    {t("files.browserLoading")}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="directory-state">
-                <span className="spinner small" />
-                {t("files.browserLoading")}
-              </div>
-            )}
-          </div>
+                            </td>
+                            <td className="mono">
+                              {entry.permissions_text ??
+                                (entry.permissions != null
+                                  ? entry.permissions.toString(8)
+                                  : "—")}
+                            </td>
+                            <td>
+                              {entry.mtime
+                                ? formatDateTime(entry.mtime, locale)
+                                : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {directoryLoading ? (
+                <div className="directory-inline-loading muted row text-caption">
+                  <span className="spinner small" />
+                  {t("files.browserLoading")}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="directory-state">
+              <span className="spinner small" />
+              {t("files.browserLoading")}
+            </div>
+          )}
         </div>
       </section>
 
