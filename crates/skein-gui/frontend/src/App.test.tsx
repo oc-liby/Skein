@@ -36,7 +36,10 @@ vi.mock("./pages/RemoteHostsPage", () => ({
   RemoteHostsPage: () => <div data-testid="remote-page" />,
 }));
 
-function baseStore(activeView: ViewId) {
+function baseStore(
+  activeView: ViewId,
+  bridgeOverrides: Record<string, unknown> = {},
+) {
   return {
     bridgeStatus: {
       daemon_connected: true,
@@ -44,9 +47,12 @@ function baseStore(activeView: ViewId) {
       state: "connected",
       endpoint: "pipe",
       data_dir: "data",
+      target_kind: "local",
+      distribution: null,
       reconnect_attempts: 0,
       last_event_seq: 0,
       protocol_version: 1,
+      ...bridgeOverrides,
     },
     bridgeStatusKnown: true,
     daemonControl: null,
@@ -109,7 +115,8 @@ describe("App", () => {
       within(nav).getByRole("button", { name: "SSH 连接" }),
     ).toHaveAttribute("aria-current", "page");
     expect(document.querySelector(".sidebar")).toBeNull();
-    expect(within(banner).getByText("守护进程在线")).toBeInTheDocument();
+    const bridgePill = within(banner).getByTitle("本机 · 在线 · pipe");
+    expect(bridgePill).toHaveTextContent("本机 · 在线");
     expect(
       within(banner).getByRole("button", { name: /切换主题/ }),
     ).toBeInTheDocument();
@@ -165,5 +172,108 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { name: "远程主机", level: 1 }),
     ).toBeInTheDocument();
+  });
+
+  it("shows the local target and online status in the bridge pill", () => {
+    mocks.state = baseStore("overview");
+    renderApp();
+
+    const pill = within(screen.getByRole("banner")).getByTitle(
+      "本机 · 在线 · pipe",
+    );
+    expect(pill).toHaveTextContent("本机 · 在线");
+    expect(pill).toHaveAttribute("aria-label", "本机 · 在线");
+    expect(pill.querySelector(".bridge-dot")).toHaveClass("online");
+  });
+
+  it.each([
+    ["connecting", "connecting", "本机 · 连接中", "pending"],
+    ["reconnecting", "reconnecting", "本机 · 重连中", "pending"],
+    ["offline", "disconnected", "本机 · 离线", "offline"],
+  ] as const)(
+    "keeps the local target for the %s bridge state",
+    (_name, state, label, dotClass) => {
+      mocks.state = baseStore("overview", {
+        daemon_connected: false,
+        state,
+        endpoint: "local-pipe",
+      });
+      renderApp();
+
+      const pill = within(screen.getByRole("banner")).getByTitle(
+        `${label} · local-pipe`,
+      );
+      expect(pill).toHaveTextContent(label);
+      expect(pill).toHaveAttribute("aria-label", label);
+      expect(pill.querySelector(".bridge-dot")).toHaveClass(dotClass);
+    },
+  );
+
+  it("shows WSL and its distribution when connected", () => {
+    mocks.state = baseStore("overview", {
+      target_kind: "wsl",
+      distribution: "Kali",
+      endpoint: "wsl-pipe",
+    });
+    renderApp();
+
+    const pill = within(screen.getByRole("banner")).getByTitle(
+      "WSL · Kali · 在线 · wsl-pipe",
+    );
+    expect(pill).toHaveTextContent("WSL · Kali · 在线");
+    expect(pill).toHaveAttribute("aria-label", "WSL · Kali · 在线");
+    expect(pill.querySelector(".bridge-dot")).toHaveClass("online");
+  });
+
+  it.each([
+    ["connecting", "connecting", "WSL · Kali · 连接中", "pending"],
+    ["reconnecting", "reconnecting", "WSL · Kali · 重连中", "pending"],
+    ["offline", "disconnected", "WSL · Kali · 离线", "offline"],
+  ] as const)(
+    "keeps the WSL distribution for the %s bridge state",
+    (_name, state, label, dotClass) => {
+      mocks.state = baseStore("overview", {
+        daemon_connected: false,
+        state,
+        target_kind: "wsl",
+        distribution: "Kali",
+        endpoint: "wsl-pipe",
+      });
+      renderApp();
+
+      const pill = within(screen.getByRole("banner")).getByTitle(
+        `${label} · wsl-pipe`,
+      );
+      expect(pill).toHaveTextContent(label);
+      expect(pill).toHaveAttribute("aria-label", label);
+      expect(pill.querySelector(".bridge-dot")).toHaveClass(dotClass);
+    },
+  );
+
+  it("localizes the local and WSL statuses in English", () => {
+    window.localStorage.setItem("skein.language", "en");
+    mocks.state = baseStore("overview");
+    renderApp();
+
+    const localPill = within(screen.getByRole("banner")).getByTitle(
+      "Local · online · pipe",
+    );
+    expect(localPill).toHaveTextContent("Local · online");
+    cleanup();
+
+    mocks.state = baseStore("overview", {
+      daemon_connected: false,
+      state: "reconnecting",
+      target_kind: "wsl",
+      distribution: "Kali",
+      endpoint: "wsl-pipe",
+    });
+    renderApp();
+
+    const wslPill = within(screen.getByRole("banner")).getByTitle(
+      "WSL · Kali · reconnecting · wsl-pipe",
+    );
+    expect(wslPill).toHaveTextContent("WSL · Kali · reconnecting");
+    expect(wslPill.querySelector(".bridge-dot")).toHaveClass("pending");
   });
 });
