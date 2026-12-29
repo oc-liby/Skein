@@ -120,11 +120,19 @@ a {
 }
 
 .brand-copy strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-medium);
 }
 
 .brand-copy span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--sidebar-muted);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-regular);
@@ -133,7 +141,7 @@ a {
 }
 
 .menubar-nav {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -212,6 +220,9 @@ a {
 }
 
 .nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
@@ -237,7 +248,7 @@ a {
 }
 
 .menubar-actions {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -247,8 +258,10 @@ a {
 }
 
 .bridge-pill {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   height: var(--control-height);
+  min-width: 0;
+  max-width: 190px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -258,6 +271,13 @@ a {
   background: transparent;
   color: var(--sidebar-muted);
   font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.bridge-pill > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -3494,6 +3514,8 @@ a {
     padding: 0;
   }
   .menubar-actions {
+    flex: 0 1 auto;
+    min-width: 0;
     padding-left: var(--space-2);
   }
   .nav-item {
@@ -3501,6 +3523,9 @@ a {
   }
   .terminal-info-bar {
     gap: var(--space-2);
+  }
+  .terminal-info-bar .session-info-optional {
+    display: none;
   }
   .topbar {
     padding: var(--space-2) var(--space-4);
@@ -3526,12 +3551,19 @@ a {
 
 @media (max-width: 1024px) {
   .menubar-nav {
-    gap: 2px;
+    gap: 0;
   }
   .menubar-actions {
     gap: var(--space-1);
   }
-  .menubar-version span:last-child {
+  .nav-icon {
+    display: none;
+  }
+  .nav-item {
+    gap: 0;
+    padding: 0 var(--space-2);
+  }
+  .menubar-version {
     display: none;
   }
 }
@@ -3550,6 +3582,9 @@ a {
   .menubar-actions {
     gap: var(--space-1);
     padding-left: var(--space-2);
+  }
+  .nav-item {
+    padding: 0 var(--space-1);
   }
   .updated-at {
     display: none;
@@ -3593,6 +3628,9 @@ a {
     padding: 0;
     justify-content: center;
   }
+  .nav-icon {
+    display: grid;
+  }
   .nav-label {
     display: none;
   }
@@ -3607,6 +3645,7 @@ a {
   }
   .bridge-pill {
     width: var(--control-height);
+    max-width: var(--control-height);
     padding: 0;
     justify-content: center;
   }
@@ -6049,15 +6088,16 @@ a {
 }
 
 @media (max-width: 900px) {
-  .terminal-info-bar .session-info-optional {
-    display: none;
-  }
   .ssh-host-row-actions {
     flex-direction: column;
     gap: 0;
   }
   .terminal-info-bar {
     gap: var(--space-2);
+  }
+  .network-servers-table th:nth-child(3),
+  .network-servers-table td:nth-child(3) {
+    display: none;
   }
 }
 
@@ -6076,8 +6116,8 @@ a {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .network-servers-table th:nth-child(3),
-  .network-servers-table td:nth-child(3) {
+  .network-servers-table th:nth-child(2),
+  .network-servers-table td:nth-child(2) {
     display: none;
   }
   .network-servers-table td {

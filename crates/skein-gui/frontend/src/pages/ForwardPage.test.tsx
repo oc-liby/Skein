@@ -433,7 +433,7 @@ describe("ForwardPage", () => {
       .closest("section");
     expect(list).not.toBeNull();
     const listQueries = within(list as HTMLElement);
-    expect(listQueries.getByText("暂未创建内网穿透")).toBeInTheDocument();
+    expect(listQueries.getByText("暂无内网穿透")).toBeInTheDocument();
     await user.click(
       listQueries.getByRole("button", { name: "新建第一个内网穿透" }),
     );

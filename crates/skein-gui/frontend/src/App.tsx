@@ -177,7 +177,11 @@ export default function App() {
           <div className="menubar-actions">
             <div
               className="bridge-pill"
-              title={bridgeStatus.endpoint}
+              title={
+                bridgeStatus.endpoint
+                  ? `${bridgeLabel} · ${bridgeStatus.endpoint}`
+                  : bridgeLabel
+              }
               aria-label={bridgeLabel}
             >
               <span className={`bridge-dot ${dotClass}`} aria-hidden="true" />
