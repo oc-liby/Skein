@@ -17,6 +17,10 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
+authors = ["OC-Liby"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/OC-Liby/Skein"
+description = "Local-first SSH manager, terminal workbench, and virtual LAN toolkit"
 
 [workspace.dependencies]
 skein-types = { path = "crates/skein-types" }
