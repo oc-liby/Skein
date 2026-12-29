@@ -10,7 +10,7 @@ use skein_types::{
 fn persists_service_and_forward_target_binding_snapshots() {
     let store = SqliteStore::open_in_memory().unwrap();
     assert_eq!(store.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
-    assert_eq!(CURRENT_SCHEMA_VERSION, 10);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 11);
 
     let now = Utc::now();
     let network_id = NetworkId::parse("net_00000000000000000000000000000001").unwrap();

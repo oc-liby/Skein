@@ -38,8 +38,8 @@ pub use events::{
     EventEnvelope, EventReplayParams, EventReplayResult, EventSubscribe, EventSubscribeResult,
 };
 pub use ids::{
-    AuditId, CredentialRef, EventId, ForwardId, GroupId, HostId, NetworkId, NodeId, OperationId,
-    RequestId, ServiceId, SessionId, SubscriptionId, VirtualIpId,
+    AuditId, CredentialRef, EventId, ForwardId, GroupId, HostId, NetworkGroupId, NetworkId, NodeId,
+    OperationId, RequestId, ServiceId, SessionId, SubscriptionId, VirtualIpId,
 };
 pub use import_export::{
     ExportedGroup, ExportedHost, HOST_EXPORT_FORMAT, HOST_EXPORT_VERSION, HostExportDocument,
@@ -59,7 +59,10 @@ pub use network::{
     ForwardTrafficHistory, ForwardTrafficHistoryParams, ForwardTrafficRetention,
     ForwardTrafficSample, ForwardUpdate, ForwardView, LoopbackProxyEvent, LoopbackProxyState,
     LoopbackProxyStatus, LoopbackServiceProxy, NetworkConfig, NetworkConnectParams,
-    NetworkDirectModeParams, NetworkNodeList, NetworkRuntimeState, NetworkStatus, NetworkSummary,
+    NetworkDirectModeParams, NetworkGroup, NetworkGroupCreateParams, NetworkGroupDeleteParams,
+    NetworkGroupDeleteResult, NetworkGroupList, NetworkGroupListParams, NetworkGroupUpdateParams,
+    NetworkMeshGroup, NetworkNodeList, NetworkRuntimeState, NetworkServerNode,
+    NetworkServerNodeList, NetworkServerNodesParams, NetworkStatus, NetworkSummary,
     NetworkTestParams, NetworkTestResult, NetworkTokenCreateParams, NetworkTokenCreateResult,
     NodeAgentExportParams, NodeAgentExportResult, NodeDeployParams, NodeDeployResult,
     NodeEnrollParams, NodeEnrollResult, NodeInstallCommandParams, NodeInstallCommandResult,

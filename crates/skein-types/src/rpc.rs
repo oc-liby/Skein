@@ -72,6 +72,11 @@ pub mod methods {
     pub const NETWORK_CONNECT: &str = "network.connect";
     pub const NETWORK_DISCONNECT: &str = "network.disconnect";
     pub const NETWORK_NODE_LIST: &str = "network.node.list";
+    pub const NETWORK_SERVER_NODES: &str = "network.server.nodes";
+    pub const NETWORK_GROUP_CREATE: &str = "network.group.create";
+    pub const NETWORK_GROUP_LIST: &str = "network.group.list";
+    pub const NETWORK_GROUP_UPDATE: &str = "network.group.update";
+    pub const NETWORK_GROUP_DELETE: &str = "network.group.delete";
     pub const NETWORK_TOKEN_CREATE: &str = "network.token.create";
     pub const NETWORK_VIP_LIST: &str = "network.vip.list";
     pub const NETWORK_SET_DIRECT_MODE: &str = "network.set_direct_mode";
@@ -153,6 +158,11 @@ pub mod methods {
         NETWORK_CONNECT,
         NETWORK_DISCONNECT,
         NETWORK_NODE_LIST,
+        NETWORK_SERVER_NODES,
+        NETWORK_GROUP_CREATE,
+        NETWORK_GROUP_LIST,
+        NETWORK_GROUP_UPDATE,
+        NETWORK_GROUP_DELETE,
         NETWORK_TOKEN_CREATE,
         NETWORK_VIP_LIST,
         NETWORK_SET_DIRECT_MODE,

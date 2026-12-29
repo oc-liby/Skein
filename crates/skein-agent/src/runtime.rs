@@ -522,6 +522,7 @@ struct NodeShared {
     local_node: StdRwLock<Option<NodeState>>,
     nodes: StdRwLock<BTreeMap<NodeId, NodeState>>,
     peers: StdRwLock<BTreeMap<NodeId, PeerPathState>>,
+    allowed_peers: StdRwLock<HashSet<NodeId>>,
     routes: StdRwLock<HashMap<Ipv4Addr, PeerRoute>>,
     interface: StdRwLock<Option<Arc<dyn VirtualInterface>>>,
     last_error: StdRwLock<Option<SkeinError>>,
@@ -589,6 +590,7 @@ impl NodeShared {
             virtual_interface,
             peers,
             nodes,
+            mesh_group: None,
             service_proxies: Vec::new(),
             summary: NetworkSummary::default(),
             last_error: self.last_error.read().ok().and_then(|guard| guard.clone()),
@@ -696,6 +698,10 @@ impl NodeShared {
     }
 
     fn apply_peer_nodes(&self, peers: &[NodeState]) {
+        let allowed: HashSet<NodeId> = peers.iter().map(|peer| peer.node_id.clone()).collect();
+        if let Ok(mut guard) = self.allowed_peers.write() {
+            *guard = allowed.clone();
+        }
         let mut events = Vec::new();
         {
             let mut known = match self.nodes.write() {
@@ -739,6 +745,9 @@ impl NodeShared {
         }
         for (node, change) in events {
             self.emit_node_event(node, change);
+        }
+        if let Ok(mut paths) = self.peers.write() {
+            paths.retain(|node_id, _| allowed.contains(node_id));
         }
     }
 
@@ -787,6 +796,14 @@ impl NodeShared {
 #[async_trait]
 impl NodeObserver for NodeShared {
     fn update_peer(&self, state: PeerPathState) {
+        let allowed = self
+            .allowed_peers
+            .read()
+            .map(|guard| guard.contains(&state.node_id))
+            .unwrap_or(false);
+        if !allowed {
+            return;
+        }
         if let Ok(mut guard) = self.peers.write() {
             guard.insert(state.node_id.clone(), state);
         }
@@ -922,6 +939,23 @@ impl PeerRegistry {
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(Duration::from_secs(2), control.join).await;
             });
+        }
+    }
+
+    fn retain_peers(&self, keep: &HashSet<NodeId>, shared: &NodeShared) {
+        let stale: Vec<NodeId> = self
+            .peers
+            .lock()
+            .map(|guard| {
+                guard
+                    .keys()
+                    .filter(|node_id| !keep.contains(*node_id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for node_id in stale {
+            self.remove_peer(&node_id, shared);
         }
     }
 
@@ -1076,6 +1110,7 @@ pub async fn start_node(config: NodeRuntimeConfig) -> SkeinResult<RunningNode> {
         local_node: StdRwLock::new(Some(local_node)),
         nodes: StdRwLock::new(BTreeMap::new()),
         peers: StdRwLock::new(BTreeMap::new()),
+        allowed_peers: StdRwLock::new(HashSet::new()),
         routes: StdRwLock::new(HashMap::new()),
         interface: StdRwLock::new(None),
         last_error: StdRwLock::new(None),
@@ -1526,6 +1561,13 @@ async fn run_node_main(
                 .unwrap_or_else(|| enrolled.virtual_ip.clone());
         }
         *ctx.signaling.write().await = Some(Arc::clone(&client));
+        let allowed: HashSet<NodeId> = welcome
+            .peers
+            .iter()
+            .filter(|peer| peer.online)
+            .map(|peer| peer.node_id.clone())
+            .collect();
+        registry.retain_peers(&allowed, &ctx.shared);
         for peer in &welcome.peers {
             if peer.online {
                 registry.ensure_peer(&ctx, peer);
@@ -1823,6 +1865,13 @@ fn apply_peer_sync(ctx: &NodeRuntimeContext, registry: &PeerRegistry, sync: &Pee
         .set_network(sync.network.clone(), sync.server_role);
     ctx.shared.set_local_node(sync.self_node.clone());
     ctx.shared.apply_peer_nodes(&sync.peers);
+    let allowed: HashSet<NodeId> = sync
+        .peers
+        .iter()
+        .filter(|peer| peer.online)
+        .map(|peer| peer.node_id.clone())
+        .collect();
+    registry.retain_peers(&allowed, &ctx.shared);
     for peer in &sync.peers {
         if peer.online {
             registry.ensure_peer(ctx, peer);

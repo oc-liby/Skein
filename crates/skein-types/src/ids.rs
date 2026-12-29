@@ -151,6 +151,11 @@ prefixed_id!(
 prefixed_id!(NetworkId, "net", "Identifier for a virtual-LAN network.");
 prefixed_id!(NodeId, "node", "Identifier for a Skein node/agent.");
 prefixed_id!(
+    NetworkGroupId,
+    "ngrp",
+    "Stable identifier for a network-scoped mesh group."
+);
+prefixed_id!(
     VirtualIpId,
     "vip",
     "Identifier for an allocated virtual IP."

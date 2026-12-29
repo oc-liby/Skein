@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use skein_types::{SkeinError, SkeinResult};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 10;
+pub const CURRENT_SCHEMA_VERSION: u32 = 11;
 
 struct Migration {
     version: u32,
@@ -67,6 +67,11 @@ const MIGRATIONS: &[Migration] = &[
         name: "forward_traffic",
         sql: include_str!("../migrations/0010_forward_traffic.sql"),
     },
+    Migration {
+        version: 11,
+        name: "network_mesh_groups",
+        sql: include_str!("../migrations/0011_network_mesh_groups.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -112,6 +117,12 @@ const PUBLISHED_VELA_MIGRATION_CHECKSUMS: [(&str, &str); 10] = [
         "8680a8b5bbb39cabb00ff78040057da206f289ed60a53ee575d09f5a9d28edc5",
     ),
 ];
+
+#[cfg(test)]
+const PUBLISHED_SKEIN_MIGRATION_CHECKSUMS: [(&str, &str); 1] = [(
+    "network_mesh_groups",
+    "753d546a93773ac7b5643e629b35a4955bf8685b7cf8107e1f5460af426daf23",
+)];
 
 pub fn configure_connection(connection: &Connection) -> SkeinResult<()> {
     connection
@@ -245,10 +256,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn published_migrations_match_vela_checksums() {
-        assert_eq!(MIGRATIONS.len(), PUBLISHED_VELA_MIGRATION_CHECKSUMS.len());
-        for (migration, (name, expected_checksum)) in
-            MIGRATIONS.iter().zip(PUBLISHED_VELA_MIGRATION_CHECKSUMS)
+    fn published_migrations_match_published_checksums() {
+        assert_eq!(
+            MIGRATIONS.len(),
+            PUBLISHED_VELA_MIGRATION_CHECKSUMS.len() + PUBLISHED_SKEIN_MIGRATION_CHECKSUMS.len()
+        );
+        for (migration, (name, expected_checksum)) in MIGRATIONS
+            .iter()
+            .take(PUBLISHED_VELA_MIGRATION_CHECKSUMS.len())
+            .zip(PUBLISHED_VELA_MIGRATION_CHECKSUMS)
         {
             assert_eq!(migration.name, name);
             assert_eq!(
@@ -259,15 +275,30 @@ mod tests {
                 migration.name
             );
         }
+        for (migration, (name, expected_checksum)) in MIGRATIONS
+            .iter()
+            .skip(PUBLISHED_VELA_MIGRATION_CHECKSUMS.len())
+            .zip(PUBLISHED_SKEIN_MIGRATION_CHECKSUMS)
+        {
+            assert_eq!(migration.name, name);
+            assert_eq!(
+                sha256_hex(migration.sql),
+                expected_checksum,
+                "migration {} ({}) must remain byte-identical",
+                migration.version,
+                migration.name
+            );
+        }
     }
 
     #[test]
     fn migrates_legacy_schema_migrations_with_old_checksums() {
+        let legacy_migrations = &MIGRATIONS[..PUBLISHED_VELA_MIGRATION_CHECKSUMS.len()];
         let lf_checksums = PUBLISHED_VELA_MIGRATION_CHECKSUMS
             .iter()
             .map(|(_, checksum)| (*checksum).to_owned())
             .collect::<Vec<_>>();
-        let crlf_checksums = MIGRATIONS
+        let crlf_checksums = legacy_migrations
             .iter()
             .map(|migration| {
                 let lf = migration.sql.replace("\r\n", "\n");
@@ -303,7 +334,7 @@ mod tests {
                     );",
                 )
                 .unwrap();
-            for (migration, checksum) in MIGRATIONS.iter().zip(&checksums) {
+            for (migration, checksum) in legacy_migrations.iter().zip(&checksums) {
                 connection.execute_batch(migration.sql).unwrap();
                 connection
                     .execute(
@@ -329,6 +360,15 @@ mod tests {
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .unwrap();
             assert_eq!(version, CURRENT_SCHEMA_VERSION);
+            let mesh_table: i64 = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                     WHERE type = 'table' AND name = 'network_mesh_groups'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(mesh_table, 1);
         }
     }
 

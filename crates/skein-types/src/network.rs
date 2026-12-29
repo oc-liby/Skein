@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::SkeinError;
-use crate::ids::{ForwardId, HostId, NetworkId, NodeId, ServiceId, VirtualIpId};
+use crate::ids::{ForwardId, HostId, NetworkGroupId, NetworkId, NodeId, ServiceId, VirtualIpId};
 use crate::version::{
     DEFAULT_FORWARD_BIND_ADDRESS, DEFAULT_FORWARD_IDLE_TIMEOUT_MS, DEFAULT_FORWARD_MAX_CONNECTIONS,
     MAX_LOOPBACK_SERVICE_PROXIES,
@@ -26,6 +26,13 @@ pub mod namespaces {
     pub const SERVICE: &str = "service";
     pub const LOCAL_PORT: &str = "local_port";
 }
+
+/// Maximum number of explicitly selected peers plus the local node in one
+/// mesh group. The bound keeps admin RPC payloads and SQLite membership
+/// updates small and deterministic.
+pub const MAX_NETWORK_GROUP_NODES: usize = 256;
+/// Maximum printable length of a network mesh group name.
+pub const MAX_NETWORK_GROUP_NAME_CHARS: usize = 64;
 
 /// Server endpoints are always explicitly supplied by the user. Skein ships
 /// with no built-in coordination or relay endpoint.
@@ -150,6 +157,38 @@ pub struct NetworkConfig {
     pub cidr: String,
     pub mtu: u16,
     pub interface_metric: u32,
+}
+
+/// Network-scoped mesh group managed only through the admin mTLS plane.
+///
+/// A normal group lists its explicit `node_ids`. A group with `all_nodes =
+/// true` is the explicit full-mesh group: every node in the network (including
+/// nodes that register later) may see every other node, preserving the legacy
+/// full-mesh mode for operators who opt in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkGroup {
+    pub id: NetworkGroupId,
+    pub network_id: NetworkId,
+    pub name: String,
+    #[serde(default)]
+    pub node_ids: Vec<NodeId>,
+    #[serde(default)]
+    pub all_nodes: bool,
+    pub revision: u64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Local view of the mesh group currently selected for this node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkMeshGroup {
+    pub group_id: NetworkGroupId,
+    pub name: String,
+    #[serde(default)]
+    pub node_ids: Vec<NodeId>,
+    #[serde(default)]
+    pub all_nodes: bool,
+    pub updated_at: DateTime<Utc>,
 }
 
 impl Default for NetworkConfig {
@@ -421,6 +460,10 @@ pub struct NetworkStatus {
     /// local node) for `node list` / GUI node tables.
     #[serde(default)]
     pub nodes: Vec<NodeState>,
+    /// Last mesh group selected through `network.connect` for this local node.
+    /// This is a local hint; the coordination server remains authoritative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_group: Option<NetworkMeshGroup>,
     /// Runtime snapshots of target-side loopback proxies owned by the embedded
     /// node runtime. Standalone Agent events are not forwarded through this
     /// snapshot until a control channel is added.
@@ -451,6 +494,7 @@ impl Default for NetworkStatus {
             virtual_interface: VirtualInterfaceState::default(),
             peers: Vec::new(),
             nodes: Vec::new(),
+            mesh_group: None,
             service_proxies: Vec::new(),
             summary: NetworkSummary::default(),
             last_error: None,
@@ -1138,6 +1182,118 @@ pub struct NetworkConnectParams {
     /// Enabled entries require `enable_tun=true`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_proxies: Vec<LoopbackServiceProxy>,
+    /// Peer node IDs selected by the user to form a private mesh group with
+    /// this node. Empty keeps the legacy "connect and wait" behavior.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_node_ids: Vec<NodeId>,
+    /// Optional name of the mesh group. When selected nodes are present and
+    /// this is omitted, the daemon derives a stable group name from the
+    /// selected membership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_group: Option<String>,
+    /// Admin mTLS endpoint used to read the node directory and manage group
+    /// membership. Required only when selected nodes are supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_cert_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_key_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_ca_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkServerNodesParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkServerNode {
+    pub node_id: NodeId,
+    pub node_name: String,
+    pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_ip: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkServerNodeList {
+    pub network_id: NetworkId,
+    pub items: Vec<NetworkServerNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkGroupListParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkGroupCreateParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+    pub name: String,
+    #[serde(default)]
+    pub node_ids: Vec<NodeId>,
+    #[serde(default)]
+    pub all_nodes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkGroupUpdateParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+    pub group_id: NetworkGroupId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_ids: Option<Vec<NodeId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_nodes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkGroupDeleteParams {
+    pub server_url: String,
+    pub admin_cert_file: String,
+    pub admin_key_file: String,
+    pub admin_ca_file: String,
+    pub network_id: NetworkId,
+    pub group_id: NetworkGroupId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkGroupList {
+    pub items: Vec<NetworkGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkGroupDeleteResult {
+    pub group_id: NetworkGroupId,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

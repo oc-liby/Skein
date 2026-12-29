@@ -140,6 +140,10 @@ async fn start_pair(options: PairOptions) -> ServerPair {
         .await
         .unwrap();
     let network_id = config_a.network.network_id.clone();
+    server_a
+        .store
+        .create_network_group(&network_id, "legacy-full-mesh", &[], true)
+        .unwrap();
     let paths = ServerPaths::new(&data_dir);
     let ca_pem = std::fs::read_to_string(&paths.ca_cert).unwrap();
     ServerPair {
@@ -591,6 +595,10 @@ async fn coordination_allocates_configured_remote_relay_by_region() {
         .unwrap();
     let server_c = ServerRuntime::start(config_c.clone(), Some(&config_c_path), Some(&data_dir))
         .await
+        .unwrap();
+    server_a
+        .store
+        .create_network_group(&config_a.network.network_id, "legacy-full-mesh", &[], true)
         .unwrap();
 
     let token_a = token_for(

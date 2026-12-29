@@ -13,8 +13,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skein_types::{
-    CandidateAddr, DirectMode, ErrorCode, NetworkConfig, NetworkId, NodeId, NodeState,
-    RelayAllocation, RelayTicketClaims, ServerRole, SkeinError, SkeinResult,
+    CandidateAddr, DirectMode, ErrorCode, NetworkConfig, NetworkGroup, NetworkGroupId, NetworkId,
+    NodeId, NodeState, RelayAllocation, RelayTicketClaims, ServerRole, SkeinError, SkeinResult,
     version::AGENT_PROTOCOL_MAX,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -68,6 +68,10 @@ pub mod admin {
     pub const TOKEN_REVOKE: &str = "admin.token.revoke";
     pub const NODE_LIST: &str = "admin.node.list";
     pub const NODE_REVOKE: &str = "admin.node.revoke";
+    pub const GROUP_CREATE: &str = "admin.group.create";
+    pub const GROUP_LIST: &str = "admin.group.list";
+    pub const GROUP_UPDATE: &str = "admin.group.update";
+    pub const GROUP_DELETE: &str = "admin.group.delete";
     pub const VIP_LIST: &str = "admin.vip.list";
     pub const VIP_ALLOCATE: &str = "admin.vip.allocate";
     pub const VIP_RELEASE: &str = "admin.vip.release";
@@ -521,9 +525,64 @@ pub struct AdminNodeRevokeResponse {
     pub revoked_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AdminNodeListRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminNodeListResponse {
     pub items: Vec<NodeState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupCreateRequest {
+    pub network_id: NetworkId,
+    pub name: String,
+    #[serde(default)]
+    pub node_ids: Vec<NodeId>,
+    #[serde(default)]
+    pub all_nodes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupListRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_id: Option<NetworkId>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupListResponse {
+    pub items: Vec<NetworkGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupUpdateRequest {
+    pub network_id: NetworkId,
+    pub group_id: NetworkGroupId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_ids: Option<Vec<NodeId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_nodes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupDeleteRequest {
+    pub network_id: NetworkId,
+    pub group_id: NetworkGroupId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminGroupDeleteResponse {
+    pub group_id: NetworkGroupId,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

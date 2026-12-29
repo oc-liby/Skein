@@ -1,7 +1,7 @@
 //! Durable coordination server state: enrollment tokens, registered nodes,
 //! virtual IP allocations, server audit entries, idempotency, and usage.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -13,7 +13,9 @@ use serde_json::Value;
 use skein_network::crypto::constant_time_eq;
 use skein_network::vip::VirtualIpPool;
 use skein_types::{
-    ErrorCode, NetworkId, NodeId, SkeinError, SkeinResult, VirtualIpAllocation, VirtualIpId,
+    ErrorCode, NetworkGroup, NetworkGroupId, NetworkId, NodeId, SkeinError, SkeinResult,
+    VirtualIpAllocation, VirtualIpId,
+    network::{MAX_NETWORK_GROUP_NAME_CHARS, MAX_NETWORK_GROUP_NODES},
 };
 
 const TOKEN_ERROR: &str = "invalid or expired enrollment token";
@@ -82,6 +84,24 @@ pub struct RelayUsage {
     pub bytes_in: u64,
     pub bytes_out: u64,
     pub updated_at: DateTime<Utc>,
+}
+
+/// Peer visibility derived from network-scoped mesh groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeshVisibility {
+    /// An explicit full-mesh group exists (`all_nodes = true`).
+    All,
+    /// Only peers that share at least one group with the node are visible.
+    Peers(HashSet<NodeId>),
+}
+
+impl MeshVisibility {
+    pub fn allows(&self, node_id: &NodeId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Peers(peers) => peers.contains(node_id),
+        }
+    }
 }
 
 pub struct ServerStore {
@@ -243,6 +263,23 @@ impl ServerStore {
                      active_sessions INTEGER NOT NULL DEFAULT 0,
                      status TEXT NOT NULL,
                      last_heartbeat TEXT NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS network_groups (
+                     group_id TEXT PRIMARY KEY NOT NULL,
+                     network_id TEXT NOT NULL,
+                     name TEXT NOT NULL COLLATE NOCASE,
+                     all_nodes INTEGER NOT NULL DEFAULT 0,
+                     revision INTEGER NOT NULL DEFAULT 1,
+                     created_at TEXT NOT NULL,
+                     updated_at TEXT NOT NULL,
+                     UNIQUE(network_id, name)
+                 );
+                 CREATE TABLE IF NOT EXISTS network_group_members (
+                     group_id TEXT NOT NULL,
+                     node_id TEXT NOT NULL,
+                     added_at TEXT NOT NULL,
+                     PRIMARY KEY (group_id, node_id),
+                     FOREIGN KEY (group_id) REFERENCES network_groups(group_id) ON DELETE CASCADE
                  );",
             )
             .map_err(|error| db_error("create server schema", error))?;
@@ -676,6 +713,286 @@ impl ServerStore {
         Ok(record)
     }
 
+    pub fn create_network_group(
+        &self,
+        network_id: &NetworkId,
+        name: &str,
+        node_ids: &[NodeId],
+        all_nodes: bool,
+    ) -> SkeinResult<NetworkGroup> {
+        let name = normalize_group_name(name)?;
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| db_error("begin group create", error))?;
+        let node_ids = normalize_group_node_ids(&transaction, network_id, node_ids, all_nodes)?;
+        let duplicate = transaction
+            .query_row(
+                "SELECT group_id FROM network_groups WHERE network_id = ?1 AND name = ?2",
+                params![network_id.as_str(), name],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| db_error("check group name", error))?;
+        if duplicate.is_some() {
+            return Err(SkeinError::conflict(
+                "a network group with this name already exists",
+            ));
+        }
+        let id = NetworkGroupId::new();
+        let now = Utc::now();
+        transaction
+            .execute(
+                "INSERT INTO network_groups
+                    (group_id, network_id, name, all_nodes, revision, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)",
+                params![
+                    id.as_str(),
+                    network_id.as_str(),
+                    name,
+                    i64::from(all_nodes),
+                    format_ts(now),
+                ],
+            )
+            .map_err(|error| map_group_write_error(error, "create"))?;
+        insert_group_members(&transaction, &id, &node_ids, now)?;
+        let group = load_network_group(&transaction, network_id, &id)?;
+        transaction
+            .commit()
+            .map_err(|error| db_error("commit group create", error))?;
+        Ok(group)
+    }
+
+    pub fn list_network_groups(&self, network_id: &NetworkId) -> SkeinResult<Vec<NetworkGroup>> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT group_id, network_id, name, all_nodes, revision, created_at, updated_at
+                 FROM network_groups WHERE network_id = ?1 ORDER BY name COLLATE NOCASE ASC",
+            )
+            .map_err(|error| db_error("prepare group list", error))?;
+        let rows = statement
+            .query_map(params![network_id.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            })
+            .map_err(|error| db_error("query group list", error))?;
+        let mut groups = Vec::new();
+        for row in rows {
+            let row = row.map_err(|error| db_error("read group row", error))?;
+            groups.push(decode_network_group(&connection, row)?);
+        }
+        Ok(groups)
+    }
+
+    pub fn get_network_group(
+        &self,
+        network_id: &NetworkId,
+        group_id: &NetworkGroupId,
+    ) -> SkeinResult<NetworkGroup> {
+        let connection = self.lock()?;
+        load_network_group(&connection, network_id, group_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_network_group(
+        &self,
+        network_id: &NetworkId,
+        group_id: &NetworkGroupId,
+        name: Option<&str>,
+        node_ids: Option<&[NodeId]>,
+        all_nodes: Option<bool>,
+        expected_revision: Option<u64>,
+    ) -> SkeinResult<NetworkGroup> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| db_error("begin group update", error))?;
+        let existing = load_network_group(&transaction, network_id, group_id)?;
+        if let Some(expected) = expected_revision
+            && existing.revision != expected
+        {
+            return Err(SkeinError::conflict(format!(
+                "network group revision mismatch: expected {expected}, current {}",
+                existing.revision
+            )));
+        }
+        let next_name = match name {
+            Some(value) => normalize_group_name(value)?,
+            None => existing.name.clone(),
+        };
+        let next_all_nodes = all_nodes.unwrap_or(existing.all_nodes);
+        let next_node_ids = if let Some(ids) = node_ids {
+            normalize_group_node_ids(&transaction, network_id, ids, next_all_nodes)?
+        } else if next_all_nodes && !existing.all_nodes {
+            Vec::new()
+        } else {
+            existing.node_ids.clone()
+        };
+        if next_all_nodes && !next_node_ids.is_empty() {
+            return Err(SkeinError::validation(
+                "an all_nodes group must not contain explicit node_ids",
+            ));
+        }
+        let duplicate = transaction
+            .query_row(
+                "SELECT group_id FROM network_groups
+                 WHERE network_id = ?1 AND name = ?2 AND group_id != ?3",
+                params![network_id.as_str(), next_name, group_id.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| db_error("check group name", error))?;
+        if duplicate.is_some() {
+            return Err(SkeinError::conflict(
+                "a network group with this name already exists",
+            ));
+        }
+        let now = Utc::now();
+        transaction
+            .execute(
+                "UPDATE network_groups
+                 SET name = ?1, all_nodes = ?2, revision = revision + 1, updated_at = ?3
+                 WHERE group_id = ?4 AND network_id = ?5",
+                params![
+                    next_name,
+                    i64::from(next_all_nodes),
+                    format_ts(now),
+                    group_id.as_str(),
+                    network_id.as_str(),
+                ],
+            )
+            .map_err(|error| map_group_write_error(error, "update"))?;
+        transaction
+            .execute(
+                "DELETE FROM network_group_members WHERE group_id = ?1",
+                params![group_id.as_str()],
+            )
+            .map_err(|error| db_error("clear group members", error))?;
+        insert_group_members(&transaction, group_id, &next_node_ids, now)?;
+        let updated = load_network_group(&transaction, network_id, group_id)?;
+        transaction
+            .commit()
+            .map_err(|error| db_error("commit group update", error))?;
+        Ok(updated)
+    }
+
+    pub fn delete_network_group(
+        &self,
+        network_id: &NetworkId,
+        group_id: &NetworkGroupId,
+        expected_revision: Option<u64>,
+    ) -> SkeinResult<bool> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| db_error("begin group delete", error))?;
+        let existing = load_network_group(&transaction, network_id, group_id)?;
+        if let Some(expected) = expected_revision
+            && existing.revision != expected
+        {
+            return Err(SkeinError::conflict(format!(
+                "network group revision mismatch: expected {expected}, current {}",
+                existing.revision
+            )));
+        }
+        transaction
+            .execute(
+                "DELETE FROM network_group_members WHERE group_id = ?1",
+                params![group_id.as_str()],
+            )
+            .map_err(|error| db_error("delete group members", error))?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM network_groups WHERE group_id = ?1 AND network_id = ?2",
+                params![group_id.as_str(), network_id.as_str()],
+            )
+            .map_err(|error| db_error("delete group", error))?
+            > 0;
+        transaction
+            .commit()
+            .map_err(|error| db_error("commit group delete", error))?;
+        Ok(deleted)
+    }
+
+    /// Returns whether an explicit full-mesh group currently exists.
+    pub fn has_all_nodes_group(&self, network_id: &NetworkId) -> SkeinResult<bool> {
+        let connection = self.lock()?;
+        has_all_nodes_group(&connection, network_id)
+    }
+
+    /// Computes the peers visible to `node_id` from group membership. A node
+    /// outside every group sees no peers unless an explicit full-mesh group is
+    /// active.
+    pub fn mesh_visibility(
+        &self,
+        network_id: &NetworkId,
+        node_id: &NodeId,
+    ) -> SkeinResult<MeshVisibility> {
+        let connection = self.lock()?;
+        if has_all_nodes_group(&connection, network_id)? {
+            return Ok(MeshVisibility::All);
+        }
+        let mut statement = connection
+            .prepare(
+                "SELECT DISTINCT m2.node_id
+                 FROM network_group_members m1
+                 JOIN network_groups g ON g.group_id = m1.group_id
+                 JOIN network_group_members m2 ON m2.group_id = m1.group_id
+                 WHERE g.network_id = ?1 AND m1.node_id = ?2 AND m2.node_id != ?2",
+            )
+            .map_err(|error| db_error("prepare mesh visibility", error))?;
+        let rows = statement
+            .query_map(params![network_id.as_str(), node_id.as_str()], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|error| db_error("query mesh visibility", error))?;
+        let mut peers = HashSet::new();
+        for row in rows {
+            let value = row.map_err(|error| db_error("read mesh peer", error))?;
+            peers.insert(parse_group_node_id(&value)?);
+        }
+        Ok(MeshVisibility::Peers(peers))
+    }
+
+    /// Returns true when two nodes may exchange peer state or relay tickets.
+    pub fn mesh_pair_allowed(
+        &self,
+        network_id: &NetworkId,
+        node_a: &NodeId,
+        node_b: &NodeId,
+    ) -> SkeinResult<bool> {
+        if node_a == node_b {
+            return Ok(true);
+        }
+        let connection = self.lock()?;
+        if has_all_nodes_group(&connection, network_id)? {
+            return Ok(true);
+        }
+        let allowed = connection
+            .query_row(
+                "SELECT 1
+                 FROM network_group_members m1
+                 JOIN network_groups g ON g.group_id = m1.group_id
+                 JOIN network_group_members m2 ON m2.group_id = m1.group_id
+                 WHERE g.network_id = ?1 AND m1.node_id = ?2 AND m2.node_id = ?3
+                 LIMIT 1",
+                params![network_id.as_str(), node_a.as_str(), node_b.as_str()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|error| db_error("check mesh pair visibility", error))?
+            .is_some();
+        Ok(allowed)
+    }
+
     pub fn list_vip_allocations(
         &self,
         network_id: &NetworkId,
@@ -1021,6 +1338,171 @@ fn token_error() -> SkeinError {
     SkeinError::new(ErrorCode::AuthFailed, TOKEN_ERROR)
 }
 
+type RawNetworkGroupRow = (String, String, String, i64, i64, String, String);
+
+fn normalize_group_name(name: &str) -> SkeinResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_NETWORK_GROUP_NAME_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(SkeinError::validation(format!(
+            "group name must be 1-{MAX_NETWORK_GROUP_NAME_CHARS} printable characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn normalize_group_node_ids(
+    connection: &Connection,
+    network_id: &NetworkId,
+    node_ids: &[NodeId],
+    all_nodes: bool,
+) -> SkeinResult<Vec<NodeId>> {
+    if all_nodes && !node_ids.is_empty() {
+        return Err(SkeinError::validation(
+            "an all_nodes group must not contain explicit node_ids",
+        ));
+    }
+    if node_ids.len() > MAX_NETWORK_GROUP_NODES {
+        return Err(SkeinError::validation(format!(
+            "a network group supports at most {MAX_NETWORK_GROUP_NODES} explicit nodes"
+        )));
+    }
+    let mut unique = BTreeSet::new();
+    for node_id in node_ids {
+        let registered = connection
+            .query_row(
+                "SELECT 1 FROM nodes WHERE node_id = ?1 AND network_id = ?2",
+                params![node_id.as_str(), network_id.as_str()],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|error| db_error("validate group node", error))?
+            .is_some();
+        if !registered {
+            return Err(SkeinError::validation(format!(
+                "node {node_id} is not registered in this network"
+            )));
+        }
+        unique.insert(node_id.clone());
+    }
+    Ok(unique.into_iter().collect())
+}
+
+fn insert_group_members(
+    connection: &Connection,
+    group_id: &NetworkGroupId,
+    node_ids: &[NodeId],
+    now: DateTime<Utc>,
+) -> SkeinResult<()> {
+    for node_id in node_ids {
+        connection
+            .execute(
+                "INSERT INTO network_group_members (group_id, node_id, added_at)
+                 VALUES (?1, ?2, ?3)",
+                params![group_id.as_str(), node_id.as_str(), format_ts(now)],
+            )
+            .map_err(|error| db_error("insert group member", error))?;
+    }
+    Ok(())
+}
+
+fn load_network_group(
+    connection: &Connection,
+    network_id: &NetworkId,
+    group_id: &NetworkGroupId,
+) -> SkeinResult<NetworkGroup> {
+    let row = connection
+        .query_row(
+            "SELECT group_id, network_id, name, all_nodes, revision, created_at, updated_at
+             FROM network_groups WHERE group_id = ?1 AND network_id = ?2",
+            params![group_id.as_str(), network_id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| db_error("lookup network group", error))?;
+    let Some(row) = row else {
+        return Err(SkeinError::not_found(format!(
+            "network group {group_id} not found"
+        )));
+    };
+    decode_network_group(connection, row)
+}
+
+fn decode_network_group(
+    connection: &Connection,
+    row: RawNetworkGroupRow,
+) -> SkeinResult<NetworkGroup> {
+    let (group_id, network_id, name, all_nodes, revision, created_at, updated_at) = row;
+    let group_id = NetworkGroupId::parse(&group_id)
+        .map_err(|error| SkeinError::internal(error.to_string()))?;
+    let network_id =
+        NetworkId::parse(&network_id).map_err(|error| SkeinError::internal(error.to_string()))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT node_id FROM network_group_members
+             WHERE group_id = ?1 ORDER BY node_id ASC",
+        )
+        .map_err(|error| db_error("prepare group members", error))?;
+    let rows = statement
+        .query_map(params![group_id.as_str()], |row| row.get::<_, String>(0))
+        .map_err(|error| db_error("query group members", error))?;
+    let mut node_ids = Vec::new();
+    for row in rows {
+        let value = row.map_err(|error| db_error("read group member", error))?;
+        node_ids.push(parse_group_node_id(&value)?);
+    }
+    Ok(NetworkGroup {
+        id: group_id,
+        network_id,
+        name,
+        node_ids,
+        all_nodes: all_nodes != 0,
+        revision: revision.max(0) as u64,
+        created_at: parse_ts(&created_at)?,
+        updated_at: parse_ts(&updated_at)?,
+    })
+}
+
+fn parse_group_node_id(value: &str) -> SkeinResult<NodeId> {
+    NodeId::parse(value).map_err(|error| SkeinError::internal(error.to_string()))
+}
+
+fn has_all_nodes_group(connection: &Connection, network_id: &NetworkId) -> SkeinResult<bool> {
+    let exists = connection
+        .query_row(
+            "SELECT 1 FROM network_groups
+             WHERE network_id = ?1 AND all_nodes = 1 LIMIT 1",
+            params![network_id.as_str()],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|error| db_error("check all-nodes group", error))?
+        .is_some();
+    Ok(exists)
+}
+
+fn map_group_write_error(error: rusqlite::Error, action: &str) -> SkeinError {
+    if error
+        .to_string()
+        .contains("UNIQUE constraint failed: network_groups")
+    {
+        return SkeinError::conflict("a network group with this name already exists");
+    }
+    db_error(action, error)
+}
+
 fn read_node_by_id(connection: &Connection, node_id: &NodeId) -> SkeinResult<Option<NodeRecord>> {
     let row = connection
         .query_row(
@@ -1225,5 +1707,132 @@ mod tests {
         assert!(revoked.revoked);
         let vip = store.list_vip_allocations(&network).unwrap();
         assert_eq!(vip.len(), 1);
+    }
+
+    fn register_test_node(
+        store: &ServerStore,
+        pool: &VirtualIpPool,
+        network: &NetworkId,
+        name: &str,
+    ) -> NodeId {
+        let node_id = NodeId::new();
+        store
+            .register_node(
+                NodeRegistration {
+                    node_id: node_id.clone(),
+                    network_id: network.clone(),
+                    tenant_id: "tenant-a".to_owned(),
+                    node_name: name.to_owned(),
+                    public_key: "AAAA".to_owned(),
+                    node_cert_pem: "CERT".to_owned(),
+                    cert_serial: "1".to_owned(),
+                    cert_not_after: Utc::now() + chrono::Duration::hours(1),
+                    capabilities: vec!["quic".to_owned()],
+                    preferred_virtual_ip: None,
+                },
+                pool,
+            )
+            .unwrap();
+        node_id
+    }
+
+    #[test]
+    fn network_groups_enforce_isolation_and_explicit_full_mesh() {
+        let store = ServerStore::open_in_memory().unwrap();
+        let pool = VirtualIpPool::parse("10.88.0.0/29").unwrap();
+        let network = NetworkId::new();
+        let node_a = register_test_node(&store, &pool, &network, "alpha");
+        let node_b = register_test_node(&store, &pool, &network, "beta");
+        let node_c = register_test_node(&store, &pool, &network, "gamma");
+
+        assert_eq!(
+            store.mesh_visibility(&network, &node_a).unwrap(),
+            MeshVisibility::Peers(HashSet::new())
+        );
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
+
+        let ab = store
+            .create_network_group(
+                &network,
+                "mesh-ab",
+                &[node_a.clone(), node_b.clone()],
+                false,
+            )
+            .unwrap();
+        assert_eq!(ab.node_ids, vec![node_a.clone(), node_b.clone()]);
+        assert!(store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_c).unwrap());
+        assert_eq!(
+            store.mesh_visibility(&network, &node_c).unwrap(),
+            MeshVisibility::Peers(HashSet::new())
+        );
+        let conflict = store
+            .create_network_group(&network, "MESH-AB", std::slice::from_ref(&node_c), false)
+            .unwrap_err();
+        assert_eq!(conflict.code, ErrorCode::Conflict);
+        let unknown = store
+            .create_network_group(&network, "bad-node", &[NodeId::new()], false)
+            .unwrap_err();
+        assert_eq!(unknown.code, ErrorCode::ValidationFailed);
+
+        let bc = store
+            .create_network_group(
+                &network,
+                "mesh-bc",
+                &[node_b.clone(), node_c.clone()],
+                false,
+            )
+            .unwrap();
+        let visibility_b = store.mesh_visibility(&network, &node_b).unwrap();
+        assert!(visibility_b.allows(&node_a));
+        assert!(visibility_b.allows(&node_c));
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_c).unwrap());
+
+        let updated = store
+            .update_network_group(
+                &network,
+                &ab.id,
+                Some("mesh-a"),
+                Some(std::slice::from_ref(&node_a)),
+                Some(false),
+                Some(ab.revision),
+            )
+            .unwrap();
+        assert_eq!(updated.revision, ab.revision + 1);
+        assert_eq!(updated.name, "mesh-a");
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_c).unwrap());
+        assert!(store.mesh_pair_allowed(&network, &node_b, &node_c).unwrap());
+        let revision_conflict = store
+            .update_network_group(
+                &network,
+                &ab.id,
+                None,
+                Some(&[]),
+                Some(false),
+                Some(ab.revision),
+            )
+            .unwrap_err();
+        assert_eq!(revision_conflict.code, ErrorCode::Conflict);
+
+        let full = store
+            .create_network_group(&network, "all", &[], true)
+            .unwrap();
+        assert!(full.all_nodes);
+        assert_eq!(
+            store.mesh_visibility(&network, &node_a).unwrap(),
+            MeshVisibility::All
+        );
+        assert!(store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
+        assert!(store.has_all_nodes_group(&network).unwrap());
+        assert!(
+            store
+                .delete_network_group(&network, &full.id, None)
+                .unwrap()
+        );
+        assert!(!store.has_all_nodes_group(&network).unwrap());
+        assert!(!store.mesh_pair_allowed(&network, &node_a, &node_b).unwrap());
+        assert!(store.delete_network_group(&network, &bc.id, None).unwrap());
+        assert_eq!(store.list_network_groups(&network).unwrap().len(), 1);
     }
 }

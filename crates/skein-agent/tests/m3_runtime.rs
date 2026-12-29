@@ -176,6 +176,9 @@ async fn direct_relay_e2e_upgrade_and_events() {
     let paths = ServerPaths::new(&server_dir);
     let store = ServerStore::open(&paths.database).unwrap();
     let network_id = config.network.network_id;
+    store
+        .create_network_group(&network_id, "legacy-full-mesh", &[], true)
+        .unwrap();
     let token_a = token_for(&store, network_id.clone(), "alpha");
     let token_b = token_for(&store, network_id.clone(), "beta");
     let ca_pem = std::fs::read_to_string(&paths.ca_cert).unwrap();

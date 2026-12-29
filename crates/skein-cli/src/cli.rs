@@ -82,6 +82,7 @@ pub struct NetworkArgs {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum NetworkCommand {
     /// Show the complete real-time virtual-LAN snapshot.
     Status,
@@ -91,6 +92,11 @@ pub enum NetworkCommand {
     Connect(NetworkConnectArgs),
     /// Disconnect the local node and clean up its interface and routes.
     Disconnect,
+    /// List nodes registered on the coordination server (admin mTLS).
+    #[command(name = "nodes", alias = "server-nodes")]
+    Nodes(NetworkServerNodesArgs),
+    /// Manage network-scoped mesh groups on the coordination server (admin mTLS).
+    Group(NetworkGroupArgs),
     /// Generate short-lived node enrollment tokens on a self-hosted server.
     Token(NetworkTokenArgs),
     /// Switch the local peer path policy between automatic direct and relay-only.
@@ -452,11 +458,120 @@ pub struct NetworkConnectArgs {
     /// Explicit target-side 127.0.0.1 proxy allowlist for the embedded node.
     #[arg(long = "service-proxy", alias = "loopback-proxy")]
     pub service_proxies: Vec<String>,
+    /// Select a peer node to include in this node's small mesh (repeatable).
+    #[arg(long = "node-id", alias = "select-node")]
+    pub node_ids: Vec<String>,
+    /// Mesh group name; defaults to a stable hash of the selected members.
+    #[arg(long = "group")]
+    pub group: Option<String>,
+    /// Admin mTLS endpoint used for node directory and mesh group management.
+    #[arg(long = "server-url", alias = "admin-url")]
+    pub server_url: Option<String>,
+    /// Admin client certificate file (mTLS, Admin CA).
+    #[arg(long = "admin-cert-file")]
+    pub admin_cert_file: Option<String>,
+    /// Admin client private key file (mTLS, Admin CA).
+    #[arg(long = "admin-key-file")]
+    pub admin_key_file: Option<String>,
+    /// Admin CA certificate file used to verify the admin endpoint.
+    #[arg(long = "admin-ca-file")]
+    pub admin_ca_file: Option<String>,
     /// Return immediately after starting the operation.
     #[arg(long = "no-wait")]
     pub no_wait: bool,
     #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
     pub wait_timeout_ms: u64,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct AdminEndpointArgs {
+    /// Admin mTLS endpoint of the user-deployed coordination server.
+    #[arg(long = "server-url", alias = "admin-url")]
+    pub server_url: String,
+    #[arg(long = "admin-cert-file")]
+    pub admin_cert_file: String,
+    #[arg(long = "admin-key-file")]
+    pub admin_key_file: String,
+    #[arg(long = "admin-ca-file")]
+    pub admin_ca_file: String,
+    #[arg(long = "network-id")]
+    pub network_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkServerNodesArgs {
+    #[command(flatten)]
+    pub admin: AdminEndpointArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkGroupArgs {
+    #[command(subcommand)]
+    pub command: NetworkGroupCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NetworkGroupCommand {
+    /// Create a network-scoped mesh group.
+    Create(NetworkGroupCreateArgs),
+    /// List mesh groups in a network.
+    List(NetworkGroupListArgs),
+    /// Update a mesh group's name or membership.
+    Update(NetworkGroupUpdateArgs),
+    /// Delete a mesh group.
+    Delete(NetworkGroupDeleteArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkGroupCreateArgs {
+    #[command(flatten)]
+    pub admin: AdminEndpointArgs,
+    #[arg(long)]
+    pub name: String,
+    /// Explicit member node ID (repeatable).
+    #[arg(long = "node-id")]
+    pub node_ids: Vec<String>,
+    /// Create the explicit full-mesh group (every node in the network).
+    #[arg(long = "all-nodes")]
+    pub all_nodes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkGroupListArgs {
+    #[command(flatten)]
+    pub admin: AdminEndpointArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkGroupUpdateArgs {
+    #[command(flatten)]
+    pub admin: AdminEndpointArgs,
+    pub group_id: String,
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Replace the member list with these node IDs (repeatable).
+    #[arg(long = "node-id", conflicts_with = "clear_nodes")]
+    pub node_ids: Vec<String>,
+    /// Clear the explicit member list.
+    #[arg(long = "clear-nodes", conflicts_with = "node_ids")]
+    pub clear_nodes: bool,
+    /// Convert the group into the explicit full-mesh group.
+    #[arg(long = "all-nodes", conflicts_with = "explicit_nodes")]
+    pub all_nodes: bool,
+    /// Convert the group into an explicit-membership group.
+    #[arg(long = "explicit-nodes", conflicts_with = "all_nodes")]
+    pub explicit_nodes: bool,
+    #[arg(long)]
+    pub revision: Option<u64>,
+}
+
+#[derive(Debug, Args)]
+pub struct NetworkGroupDeleteArgs {
+    #[command(flatten)]
+    pub admin: AdminEndpointArgs,
+    pub group_id: String,
+    #[arg(long)]
+    pub revision: Option<u64>,
 }
 
 #[derive(Debug, Args)]

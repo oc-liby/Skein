@@ -19,6 +19,6 @@ mod settings;
 mod sqlite;
 
 pub use migrations::CURRENT_SCHEMA_VERSION;
-pub use network::StoredNetworkConfig;
+pub use network::{StoredMeshGroup, StoredNetworkConfig};
 pub use sessions::StoredSession;
 pub use sqlite::SqliteStore;

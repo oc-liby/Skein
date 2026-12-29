@@ -805,6 +805,9 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     let paths = ServerPaths::new(&server_dir);
     let store = ServerStore::open(&paths.database).unwrap();
     let network_id = server_config.network.network_id.clone();
+    store
+        .create_network_group(&network_id, "legacy-full-mesh", &[], true)
+        .unwrap();
     let token_a = token_for(&store, network_id.clone(), "m4-local");
     let token_b = token_for(&store, network_id.clone(), "m4-target");
     let coordination_url = format!("quic://{host_ip}:{coord_port}");

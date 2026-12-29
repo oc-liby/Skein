@@ -238,6 +238,9 @@ async fn linux_tun_route_kernel_icmp_single_sided_candidate_renegotiation_and_cl
     let paths = ServerPaths::new(&server_dir);
     let store = ServerStore::open(&paths.database).unwrap();
     let network_id = server_config.network.network_id;
+    store
+        .create_network_group(&network_id, "legacy-full-mesh", &[], true)
+        .unwrap();
     let ca_pem = std::fs::read_to_string(&paths.ca_cert).unwrap();
     let mut tokens = Vec::new();
     for name in ["tun-a", "tun-b"] {

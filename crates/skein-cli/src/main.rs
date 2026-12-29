@@ -17,13 +17,13 @@ use skein_types::{
 use tokio::sync::broadcast;
 
 use crate::cli::{
-    AuditCommand, AuditFilterArgs, BatchArgs, Cli, Command, CredentialCommand, EnrollmentTokenArgs,
-    EventsArgs, ExecArgs, ForwardCommand, ForwardCreateArgs, ForwardUpdateArgs, GroupCommand,
-    HostCommand, HostCreateArgs, HostExportArgs, HostUpdateArgs, NetworkCommand,
-    NetworkTokenCommand, NodeCommand, OperationCommand, ServiceCommand, ServiceCreateArgs,
-    ServiceUpdateArgs, SessionCommand, SessionOpenArgs, SessionReadArgs, SessionResizeArgs,
-    SessionSendArgs, SettingsCommand, SftpCommand, SftpGetArgs, SftpListArgs, SftpPutArgs,
-    TransferVerifyArg, VipCommand,
+    AdminEndpointArgs, AuditCommand, AuditFilterArgs, BatchArgs, Cli, Command, CredentialCommand,
+    EnrollmentTokenArgs, EventsArgs, ExecArgs, ForwardCommand, ForwardCreateArgs,
+    ForwardUpdateArgs, GroupCommand, HostCommand, HostCreateArgs, HostExportArgs, HostUpdateArgs,
+    NetworkCommand, NetworkGroupCommand, NetworkTokenCommand, NodeCommand, OperationCommand,
+    ServiceCommand, ServiceCreateArgs, ServiceUpdateArgs, SessionCommand, SessionOpenArgs,
+    SessionReadArgs, SessionResizeArgs, SessionSendArgs, SettingsCommand, SftpCommand, SftpGetArgs,
+    SftpListArgs, SftpPutArgs, TransferVerifyArg, VipCommand,
 };
 use crate::render::{OutputShape, print_json, render_response};
 
@@ -764,6 +764,75 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                 request_with_flags(cli, methods::NETWORK_DISCONNECT, json!({})),
                 OutputShape::Pretty,
             )),
+            NetworkCommand::Nodes(nodes) => Ok(single(
+                request_with_flags(
+                    cli,
+                    methods::NETWORK_SERVER_NODES,
+                    admin_endpoint_params(&nodes.admin),
+                ),
+                OutputShape::Pretty,
+            )),
+            NetworkCommand::Group(group) => match &group.command {
+                NetworkGroupCommand::Create(create) => {
+                    let mut params = admin_endpoint_params(&create.admin);
+                    if let Some(object) = params.as_object_mut() {
+                        object.insert("name".to_owned(), json!(create.name));
+                        object.insert("node_ids".to_owned(), json!(create.node_ids));
+                        object.insert("all_nodes".to_owned(), json!(create.all_nodes));
+                    }
+                    Ok(single(
+                        request_with_flags(cli, methods::NETWORK_GROUP_CREATE, params),
+                        OutputShape::Pretty,
+                    ))
+                }
+                NetworkGroupCommand::List(list) => Ok(single(
+                    request_with_flags(
+                        cli,
+                        methods::NETWORK_GROUP_LIST,
+                        admin_endpoint_params(&list.admin),
+                    ),
+                    OutputShape::Pretty,
+                )),
+                NetworkGroupCommand::Update(update) => {
+                    let mut params = admin_endpoint_params(&update.admin);
+                    if let Some(object) = params.as_object_mut() {
+                        object.insert("group_id".to_owned(), json!(update.group_id));
+                        if let Some(name) = &update.name {
+                            object.insert("name".to_owned(), json!(name));
+                        }
+                        if update.clear_nodes {
+                            object.insert("node_ids".to_owned(), json!(Vec::<String>::new()));
+                        } else if !update.node_ids.is_empty() {
+                            object.insert("node_ids".to_owned(), json!(update.node_ids));
+                        }
+                        if update.all_nodes {
+                            object.insert("all_nodes".to_owned(), json!(true));
+                        } else if update.explicit_nodes {
+                            object.insert("all_nodes".to_owned(), json!(false));
+                        }
+                        if let Some(revision) = update.revision {
+                            object.insert("expected_revision".to_owned(), json!(revision));
+                        }
+                    }
+                    Ok(single(
+                        request_with_flags(cli, methods::NETWORK_GROUP_UPDATE, params),
+                        OutputShape::Pretty,
+                    ))
+                }
+                NetworkGroupCommand::Delete(delete) => {
+                    let mut params = admin_endpoint_params(&delete.admin);
+                    if let Some(object) = params.as_object_mut() {
+                        object.insert("group_id".to_owned(), json!(delete.group_id));
+                        if let Some(revision) = delete.revision {
+                            object.insert("expected_revision".to_owned(), json!(revision));
+                        }
+                    }
+                    Ok(single(
+                        request_with_flags(cli, methods::NETWORK_GROUP_DELETE, params),
+                        OutputShape::Pretty,
+                    ))
+                }
+            },
             NetworkCommand::Connect(connect) => {
                 validate_wait_timeout(connect.wait_timeout_ms)?;
                 let token = resolve_optional_token(&connect.enrollment)?;
@@ -783,6 +852,12 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     "enable_tun": !connect.no_tun,
                     "auto_connect": connect.auto_connect,
                     "service_proxies": service_proxies,
+                    "selected_node_ids": connect.node_ids,
+                    "network_group": connect.group,
+                    "server_url": connect.server_url,
+                    "admin_cert_file": connect.admin_cert_file,
+                    "admin_key_file": connect.admin_key_file,
+                    "admin_ca_file": connect.admin_ca_file,
                 });
                 Ok(Prepared::OperationStart {
                     request: request_with_flags(cli, methods::NETWORK_CONNECT, params),
@@ -1126,6 +1201,16 @@ fn request_with_flags(cli: &Cli, method: &str, params: Value) -> Request {
     request.dry_run = cli.dry_run;
     request.idempotency_key = cli.idempotency_key.clone();
     request
+}
+
+fn admin_endpoint_params(admin: &AdminEndpointArgs) -> Value {
+    json!({
+        "server_url": admin.server_url,
+        "admin_cert_file": admin.admin_cert_file,
+        "admin_key_file": admin.admin_key_file,
+        "admin_ca_file": admin.admin_ca_file,
+        "network_id": admin.network_id,
+    })
 }
 
 fn validate_wait_timeout(value: u64) -> SkeinResult<()> {

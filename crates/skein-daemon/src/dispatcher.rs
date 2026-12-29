@@ -42,10 +42,12 @@ use skein_types::{
 };
 use skein_types::{
     ForwardCreate, ForwardDeleteParams, ForwardIdParams, ForwardList, ForwardStatusParams,
-    ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams, NetworkNodeList,
-    NetworkTestParams, NetworkTokenCreateParams, NodeAgentExportParams, NodeDeployParams,
-    NodeEnrollParams, NodeInstallCommandParams, NodeListQuery, NodeRevokeParams, ServiceCreate,
-    ServiceDeleteParams, ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
+    ForwardTrafficHistoryParams, NetworkConnectParams, NetworkDirectModeParams,
+    NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupListParams,
+    NetworkGroupUpdateParams, NetworkNodeList, NetworkServerNodesParams, NetworkTestParams,
+    NetworkTokenCreateParams, NodeAgentExportParams, NodeDeployParams, NodeEnrollParams,
+    NodeInstallCommandParams, NodeListQuery, NodeRevokeParams, ServiceCreate, ServiceDeleteParams,
+    ServiceIdParams, ServiceList, ServiceUpdate, VirtualIpList,
 };
 use zeroize::Zeroizing;
 
@@ -99,6 +101,8 @@ pub const CAPABILITIES: &[&str] = &[
     "network.disconnect",
     "network.status",
     "network.node.list",
+    "network.server.nodes",
+    "network.group",
     "network.token.create",
     "network.vip.list",
     "network.set_direct_mode",
@@ -637,7 +641,7 @@ impl Dispatcher {
                         replayed: false,
                     })
                 }
-                methods::NETWORK_CONNECT => self.network_connect(request, ctx),
+                methods::NETWORK_CONNECT => self.network_connect(request, ctx).await,
                 methods::NETWORK_DISCONNECT => self.network_disconnect(request, ctx).await,
                 methods::NETWORK_NODE_LIST => {
                     let _query: NodeListQuery = parse_params(&request.method, &request.params)?;
@@ -648,6 +652,11 @@ impl Dispatcher {
                         replayed: false,
                     })
                 }
+                methods::NETWORK_SERVER_NODES => self.network_server_nodes(request, ctx).await,
+                methods::NETWORK_GROUP_CREATE => self.network_group_create(request, ctx).await,
+                methods::NETWORK_GROUP_LIST => self.network_group_list(request, ctx).await,
+                methods::NETWORK_GROUP_UPDATE => self.network_group_update(request, ctx).await,
+                methods::NETWORK_GROUP_DELETE => self.network_group_delete(request, ctx).await,
                 methods::NETWORK_TOKEN_CREATE => self.network_token_create(request, ctx).await,
                 methods::NETWORK_VIP_LIST => {
                     ensure_empty_params(&request.method, &request.params)?;
@@ -1964,7 +1973,7 @@ impl Dispatcher {
         })
     }
 
-    fn network_connect(
+    async fn network_connect(
         &self,
         request: &Request,
         ctx: &RequestContext,
@@ -1987,6 +1996,7 @@ impl Dispatcher {
             });
         }
         let stored = self.network.validate_connect(&params)?;
+        let requires_mesh_group = !params.selected_node_ids.is_empty();
         let details = json!({
             "network_id": params.network_id,
             "node_name": params.node_name,
@@ -1996,6 +2006,9 @@ impl Dispatcher {
             "enable_tun": params.enable_tun,
             "auto_connect": params.auto_connect,
             "service_proxies": params.service_proxies,
+            "selected_node_ids": params.selected_node_ids,
+            "network_group": params.network_group,
+            "requires_mesh_group": requires_mesh_group,
             "requires_enrollment": params.enrollment_token.is_some(),
         });
         if request.dry_run {
@@ -2010,6 +2023,9 @@ impl Dispatcher {
                 "enable_tun": stored.enable_tun,
                 "auto_connect": stored.auto_connect,
                 "service_proxies": stored.service_proxies,
+                "selected_node_ids": params.selected_node_ids,
+                "network_group": params.network_group,
+                "requires_mesh_group": requires_mesh_group,
                 "requires_enrollment": params.enrollment_token.is_some(),
             });
             self.audit_simple(
@@ -2026,6 +2042,7 @@ impl Dispatcher {
                 replayed: false,
             });
         }
+        let mesh_group = self.network.ensure_mesh_group(&params).await?;
         let operation = self.operations.start_network_connect(
             Arc::clone(&self.network),
             params,
@@ -2034,6 +2051,15 @@ impl Dispatcher {
         let operation_id = operation.id.clone();
         let value = to_value("operation", &operation)?;
         self.save_cached(request, &operation)?;
+        let mut details = details;
+        if let (Some(object), Some(group)) = (details.as_object_mut(), mesh_group.as_ref()) {
+            object.insert("mesh_group_id".to_owned(), json!(group.id));
+            object.insert("mesh_group".to_owned(), json!(group.name));
+            object.insert(
+                "mesh_group_node_count".to_owned(),
+                json!(group.node_ids.len()),
+            );
+        }
         self.audit_simple(
             request,
             ctx,
@@ -2146,6 +2172,220 @@ impl Dispatcher {
         );
         Ok(DispatchOutcome {
             result: to_value("network token", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_server_nodes(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkServerNodesParams = parse_params(&request.method, &request.params)?;
+        let result = self.network.server_nodes(params).await?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network"),
+            Some(result.network_id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "action": "network.server.nodes",
+                "node_count": result.items.len(),
+                "online_count": result.items.iter().filter(|node| node.online).count(),
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network server nodes", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_group_create(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkGroupCreateParams = parse_params(&request.method, &request.params)?;
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_group"),
+                None,
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "action": "network.group.create",
+                    "network_id": &params.network_id,
+                    "name": &params.name,
+                    "node_count": params.node_ids.len(),
+                    "all_nodes": params.all_nodes,
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.group.create",
+                    "network_id": &params.network_id,
+                    "name": &params.name,
+                    "node_ids": &params.node_ids,
+                    "all_nodes": params.all_nodes,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.group_create(params).await?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_group"),
+            Some(result.id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "network_id": &result.network_id,
+                "name": &result.name,
+                "node_count": result.node_ids.len(),
+                "all_nodes": result.all_nodes,
+                "revision": result.revision,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network group", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_group_list(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkGroupListParams = parse_params(&request.method, &request.params)?;
+        let network_id = params.network_id.clone();
+        let result = self.network.group_list(params).await?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network"),
+            Some(network_id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "action": "network.group.list",
+                "group_count": result.items.len(),
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network group list", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_group_update(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkGroupUpdateParams = parse_params(&request.method, &request.params)?;
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_group"),
+                Some(params.group_id.as_str()),
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "action": "network.group.update",
+                    "network_id": &params.network_id,
+                    "name": &params.name,
+                    "node_count": params.node_ids.as_ref().map(Vec::len),
+                    "all_nodes": params.all_nodes,
+                    "expected_revision": params.expected_revision,
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.group.update",
+                    "network_id": &params.network_id,
+                    "group_id": &params.group_id,
+                    "name": &params.name,
+                    "node_ids": &params.node_ids,
+                    "all_nodes": params.all_nodes,
+                    "expected_revision": params.expected_revision,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.group_update(params).await?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_group"),
+            Some(result.id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({
+                "network_id": &result.network_id,
+                "name": &result.name,
+                "node_count": result.node_ids.len(),
+                "all_nodes": result.all_nodes,
+                "revision": result.revision,
+            })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network group", &result)?,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn network_group_delete(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: NetworkGroupDeleteParams = parse_params(&request.method, &request.params)?;
+        if request.dry_run {
+            self.audit_simple(
+                request,
+                ctx,
+                Some("network_group"),
+                Some(params.group_id.as_str()),
+                AuditOutcome::DryRun,
+                Some(json!({
+                    "action": "network.group.delete",
+                    "network_id": &params.network_id,
+                    "expected_revision": params.expected_revision,
+                })),
+            );
+            return Ok(DispatchOutcome {
+                result: json!({
+                    "dry_run": true,
+                    "action": "network.group.delete",
+                    "network_id": &params.network_id,
+                    "group_id": &params.group_id,
+                    "expected_revision": params.expected_revision,
+                }),
+                operation_id: None,
+                replayed: false,
+            });
+        }
+        let result = self.network.group_delete(params).await?;
+        self.audit_simple(
+            request,
+            ctx,
+            Some("network_group"),
+            Some(result.group_id.as_str()),
+            AuditOutcome::Success,
+            Some(json!({ "deleted": result.deleted })),
+        );
+        Ok(DispatchOutcome {
+            result: to_value("network group delete", &result)?,
             operation_id: None,
             replayed: false,
         })
@@ -2628,6 +2868,11 @@ impl Dispatcher {
                     | methods::CREDENTIAL_EXPORT
                     | methods::CREDENTIAL_IMPORT_BUNDLE
                     | methods::NETWORK_TOKEN_CREATE
+                    | methods::NETWORK_SERVER_NODES
+                    | methods::NETWORK_GROUP_CREATE
+                    | methods::NETWORK_GROUP_LIST
+                    | methods::NETWORK_GROUP_UPDATE
+                    | methods::NETWORK_GROUP_DELETE
                     | methods::NODE_AGENT_EXPORT
             ) {
                 return Err(SkeinError::validation(format!(
@@ -2927,6 +3172,9 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::NETWORK_CONNECT
             | methods::NETWORK_DISCONNECT
             | methods::NETWORK_TOKEN_CREATE
+            | methods::NETWORK_GROUP_CREATE
+            | methods::NETWORK_GROUP_UPDATE
+            | methods::NETWORK_GROUP_DELETE
             | methods::NODE_ENROLL
             | methods::NODE_DEPLOY
             | methods::NODE_AGENT_EXPORT

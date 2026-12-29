@@ -12,8 +12,10 @@ use chrono::Utc;
 use serde_json::{Value, json};
 use skein_network::crypto::generate_enrollment_token;
 use skein_network::protocol::{
-    ALPN_ADMIN, AdminConfigReloadResponse, AdminDrainRequest, AdminInstanceSummary,
-    AdminInstancesResponse, AdminNodeListResponse, AdminNodeRevokeRequest, AdminNodeRevokeResponse,
+    ALPN_ADMIN, AdminConfigReloadResponse, AdminDrainRequest, AdminGroupCreateRequest,
+    AdminGroupDeleteRequest, AdminGroupDeleteResponse, AdminGroupListRequest,
+    AdminGroupListResponse, AdminGroupUpdateRequest, AdminInstanceSummary, AdminInstancesResponse,
+    AdminNodeListRequest, AdminNodeListResponse, AdminNodeRevokeRequest, AdminNodeRevokeResponse,
     AdminRelaySummary, AdminRelaysResponse, AdminRolloutSetRequest, AdminRolloutSetResponse,
     AdminRolloutState, AdminStatusResponse, AdminTokenCreateRequest, AdminTokenCreateResponse,
     AdminTokenListResponse, AdminTokenRevokeRequest, AdminTokenSummary, AdminVipAllocateRequest,
@@ -23,7 +25,8 @@ use skein_network::protocol::{
 use skein_network::transport::{build_client_tls_config, build_server_tls_config, tls_acceptor};
 use skein_network::vip::VirtualIpPool;
 use skein_types::{
-    ErrorCode, NetworkId, NodeId, NodeState, SkeinError, SkeinResult, VirtualIpAllocation,
+    ErrorCode, NetworkGroup, NetworkGroupId, NetworkId, NodeId, NodeState, SkeinError, SkeinResult,
+    VirtualIpAllocation,
     version::{AGENT_PROTOCOL_MAX, VERSION},
 };
 use tokio::net::{TcpListener, TcpStream};
@@ -304,6 +307,18 @@ impl AdminInner {
                 json!({ "token_id": request.token_id, "revoked": revoked })
             }
             admin_kinds::NODE_LIST => {
+                let request = if envelope.body.is_null() {
+                    AdminNodeListRequest::default()
+                } else {
+                    envelope.parse_body::<AdminNodeListRequest>()?
+                };
+                if let Some(requested) = &request.network_id
+                    && requested != &network_id
+                {
+                    return Err(SkeinError::not_found(
+                        "network_id does not match this server",
+                    ));
+                }
                 let items = self.coordination.node_states()?;
                 to_value(AdminNodeListResponse { items })?
             }
@@ -321,6 +336,114 @@ impl AdminInner {
                     node_id: record.node_id,
                     revoked: record.revoked,
                     revoked_at: record.updated_at,
+                })?
+            }
+            admin_kinds::GROUP_CREATE => {
+                let request: AdminGroupCreateRequest = envelope.parse_body()?;
+                if request.network_id != network_id {
+                    return Err(SkeinError::not_found(
+                        "network_id does not match this server",
+                    ));
+                }
+                let group = self.store.create_network_group(
+                    &network_id,
+                    &request.name,
+                    &request.node_ids,
+                    request.all_nodes,
+                )?;
+                let _ = self.store.record_audit(
+                    &format!("admin:{remote}"),
+                    "group.create",
+                    Some(group.id.as_str()),
+                    "success",
+                    Some(json!({
+                        "network_id": &network_id,
+                        "name": &group.name,
+                        "node_count": group.node_ids.len(),
+                        "all_nodes": group.all_nodes,
+                    })),
+                );
+                self.coordination.notify_mesh_groups_changed();
+                to_value(group)?
+            }
+            admin_kinds::GROUP_LIST => {
+                let request = if envelope.body.is_null() {
+                    AdminGroupListRequest { network_id: None }
+                } else {
+                    envelope.parse_body::<AdminGroupListRequest>()?
+                };
+                if let Some(requested) = &request.network_id
+                    && requested != &network_id
+                {
+                    return Err(SkeinError::not_found(
+                        "network_id does not match this server",
+                    ));
+                }
+                let items = self.store.list_network_groups(&network_id)?;
+                to_value(AdminGroupListResponse { items })?
+            }
+            admin_kinds::GROUP_UPDATE => {
+                let request: AdminGroupUpdateRequest = envelope.parse_body()?;
+                if request.network_id != network_id {
+                    return Err(SkeinError::not_found(
+                        "network_id does not match this server",
+                    ));
+                }
+                if request.name.is_none()
+                    && request.node_ids.is_none()
+                    && request.all_nodes.is_none()
+                {
+                    return Err(SkeinError::validation(
+                        "group update requires at least one of name, node_ids, or all_nodes",
+                    ));
+                }
+                let group = self.store.update_network_group(
+                    &network_id,
+                    &request.group_id,
+                    request.name.as_deref(),
+                    request.node_ids.as_deref(),
+                    request.all_nodes,
+                    request.expected_revision,
+                )?;
+                let _ = self.store.record_audit(
+                    &format!("admin:{remote}"),
+                    "group.update",
+                    Some(group.id.as_str()),
+                    "success",
+                    Some(json!({
+                        "network_id": &network_id,
+                        "name": &group.name,
+                        "node_count": group.node_ids.len(),
+                        "all_nodes": group.all_nodes,
+                        "revision": group.revision,
+                    })),
+                );
+                self.coordination.notify_mesh_groups_changed();
+                to_value(group)?
+            }
+            admin_kinds::GROUP_DELETE => {
+                let request: AdminGroupDeleteRequest = envelope.parse_body()?;
+                if request.network_id != network_id {
+                    return Err(SkeinError::not_found(
+                        "network_id does not match this server",
+                    ));
+                }
+                let deleted = self.store.delete_network_group(
+                    &network_id,
+                    &request.group_id,
+                    request.expected_revision,
+                )?;
+                let _ = self.store.record_audit(
+                    &format!("admin:{remote}"),
+                    "group.delete",
+                    Some(request.group_id.as_str()),
+                    if deleted { "success" } else { "not_found" },
+                    Some(json!({ "network_id": &network_id })),
+                );
+                self.coordination.notify_mesh_groups_changed();
+                to_value(AdminGroupDeleteResponse {
+                    group_id: request.group_id,
+                    deleted,
                 })?
             }
             admin_kinds::VIP_LIST => {
@@ -574,6 +697,141 @@ impl AdminClient {
             SkeinError::internal(format!("invalid node list response: {error}"))
         })?;
         Ok(response.items)
+    }
+
+    pub async fn list_nodes_for_network(
+        server_url: &str,
+        admin_cert_file: &str,
+        admin_key_file: &str,
+        admin_ca_file: &str,
+        network_id: &NetworkId,
+    ) -> SkeinResult<Vec<NodeState>> {
+        let value = Self::call(
+            server_url,
+            admin_cert_file,
+            admin_key_file,
+            admin_ca_file,
+            admin_kinds::NODE_LIST,
+            json!({ "network_id": network_id }),
+        )
+        .await?;
+        let response: AdminNodeListResponse = serde_json::from_value(value).map_err(|error| {
+            SkeinError::internal(format!("invalid node list response: {error}"))
+        })?;
+        Ok(response.items)
+    }
+
+    pub async fn list_groups(
+        server_url: &str,
+        admin_cert_file: &str,
+        admin_key_file: &str,
+        admin_ca_file: &str,
+        network_id: &NetworkId,
+    ) -> SkeinResult<Vec<NetworkGroup>> {
+        let value = Self::call(
+            server_url,
+            admin_cert_file,
+            admin_key_file,
+            admin_ca_file,
+            admin_kinds::GROUP_LIST,
+            json!({ "network_id": network_id }),
+        )
+        .await?;
+        let response: AdminGroupListResponse = serde_json::from_value(value).map_err(|error| {
+            SkeinError::internal(format!("invalid group list response: {error}"))
+        })?;
+        Ok(response.items)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_group(
+        server_url: &str,
+        admin_cert_file: &str,
+        admin_key_file: &str,
+        admin_ca_file: &str,
+        network_id: &NetworkId,
+        name: &str,
+        node_ids: &[NodeId],
+        all_nodes: bool,
+    ) -> SkeinResult<NetworkGroup> {
+        let value = Self::call(
+            server_url,
+            admin_cert_file,
+            admin_key_file,
+            admin_ca_file,
+            admin_kinds::GROUP_CREATE,
+            json!({
+                "network_id": network_id,
+                "name": name,
+                "node_ids": node_ids,
+                "all_nodes": all_nodes,
+            }),
+        )
+        .await?;
+        serde_json::from_value(value).map_err(|error| {
+            SkeinError::internal(format!("invalid group create response: {error}"))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_group(
+        server_url: &str,
+        admin_cert_file: &str,
+        admin_key_file: &str,
+        admin_ca_file: &str,
+        network_id: &NetworkId,
+        group_id: &NetworkGroupId,
+        name: Option<&str>,
+        node_ids: Option<&[NodeId]>,
+        all_nodes: Option<bool>,
+        expected_revision: Option<u64>,
+    ) -> SkeinResult<NetworkGroup> {
+        let value = Self::call(
+            server_url,
+            admin_cert_file,
+            admin_key_file,
+            admin_ca_file,
+            admin_kinds::GROUP_UPDATE,
+            json!({
+                "network_id": network_id,
+                "group_id": group_id,
+                "name": name,
+                "node_ids": node_ids,
+                "all_nodes": all_nodes,
+                "expected_revision": expected_revision,
+            }),
+        )
+        .await?;
+        serde_json::from_value(value).map_err(|error| {
+            SkeinError::internal(format!("invalid group update response: {error}"))
+        })
+    }
+
+    pub async fn delete_group(
+        server_url: &str,
+        admin_cert_file: &str,
+        admin_key_file: &str,
+        admin_ca_file: &str,
+        network_id: &NetworkId,
+        group_id: &NetworkGroupId,
+        expected_revision: Option<u64>,
+    ) -> SkeinResult<AdminGroupDeleteResponse> {
+        let value = Self::call(
+            server_url,
+            admin_cert_file,
+            admin_key_file,
+            admin_ca_file,
+            admin_kinds::GROUP_DELETE,
+            json!({
+                "network_id": network_id,
+                "group_id": group_id,
+                "expected_revision": expected_revision,
+            }),
+        )
+        .await?;
+        serde_json::from_value(value).map_err(|error| {
+            SkeinError::internal(format!("invalid group delete response: {error}"))
+        })
     }
 
     pub async fn list_vips(

@@ -132,6 +132,10 @@ async fn start_env(
     let server = ServerRuntime::start(config.clone(), Some(Path::new(&init.config_path)), None)
         .await
         .unwrap();
+    server
+        .store
+        .create_network_group(&config.network.network_id, "legacy-full-mesh", &[], true)
+        .unwrap();
     let ca_pem = std::fs::read_to_string(&server.paths.ca_cert).unwrap();
     TestEnv {
         _temp: temp,

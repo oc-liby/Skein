@@ -808,6 +808,17 @@ impl CoordinationRuntime {
         );
         Ok(record)
     }
+
+    /// Re-evaluates group-derived peer visibility for every live node after
+    /// an admin group mutation. Disallowed pending relays are revoked so the
+    /// server cannot pair nodes that no longer share a mesh group.
+    pub fn notify_mesh_groups_changed(&self) {
+        if let Ok(mut state) = self.inner.state.lock() {
+            state.seq = state.seq.saturating_add(1);
+        }
+        self.inner.prune_disallowed_pending_relays();
+        self.inner.broadcast_peer_update();
+    }
 }
 
 impl CoordinationInner {
@@ -1052,6 +1063,9 @@ impl CoordinationInner {
     fn build_peer_sync(&self, for_node: &NodeId) -> SkeinResult<PeerSyncResponse> {
         let settings = self.settings();
         let persisted = self.store.list_nodes(Some(&self.network.network_id))?;
+        let visibility = self
+            .store
+            .mesh_visibility(&self.network.network_id, for_node)?;
         let now = Utc::now();
         let ttl = self.presence_ttl();
         let presence = self
@@ -1083,7 +1097,7 @@ impl CoordinationInner {
             .ok_or_else(|| SkeinError::new(ErrorCode::NotFound, "node is not registered"))?;
         let mut peers = Vec::new();
         for record in &persisted {
-            if &record.node_id == for_node {
+            if &record.node_id == for_node || !visibility.allows(&record.node_id) {
                 continue;
             }
             let node = live_snapshot
@@ -1108,6 +1122,8 @@ impl CoordinationInner {
         for pending in local_pending {
             if pending.claims.expires_at > now
                 && (pending.claims.node_a == *for_node || pending.claims.node_b == *for_node)
+                && pending_peer_for(&pending.claims, for_node)
+                    .is_some_and(|peer| visibility.allows(peer))
                 && seen_sessions.insert(pending.claims.relay_session_id.clone())
             {
                 pending_relays.push(allocation_for(
@@ -1124,7 +1140,10 @@ impl CoordinationInner {
             .list_pending_relays(for_node, now)
             .unwrap_or_default()
         {
-            if seen_sessions.insert(pending.claims.relay_session_id.clone()) {
+            if pending_peer_for(&pending.claims, for_node)
+                .is_some_and(|peer| visibility.allows(peer))
+                && seen_sessions.insert(pending.claims.relay_session_id.clone())
+            {
                 pending_relays.push(allocation_for(
                     &pending.claims,
                     &pending.ticket,
@@ -1167,6 +1186,63 @@ impl CoordinationInner {
                     self.clear_event_sender(&node_id, &tx);
                 }
             }
+        }
+    }
+
+    fn prune_disallowed_pending_relays(&self) {
+        let now = Utc::now();
+        let (local_pending, live_ids) = {
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (
+                state.pending_relays.clone(),
+                state.live.keys().cloned().collect::<Vec<_>>(),
+            )
+        };
+        let mut disallowed = HashSet::new();
+        for pending in &local_pending {
+            let allowed = self
+                .store
+                .mesh_pair_allowed(
+                    &self.network.network_id,
+                    &pending.claims.node_a,
+                    &pending.claims.node_b,
+                )
+                .unwrap_or(false);
+            if !allowed {
+                disallowed.insert(pending.claims.relay_session_id.clone());
+            }
+        }
+        if !disallowed.is_empty()
+            && let Ok(mut state) = self.state.lock()
+        {
+            state
+                .pending_relays
+                .retain(|pending| !disallowed.contains(&pending.claims.relay_session_id));
+        }
+        for node_id in live_ids {
+            for pending in self
+                .weak
+                .list_pending_relays(&node_id, now)
+                .unwrap_or_default()
+            {
+                let allowed = self
+                    .store
+                    .mesh_pair_allowed(
+                        &self.network.network_id,
+                        &pending.claims.node_a,
+                        &pending.claims.node_b,
+                    )
+                    .unwrap_or(false);
+                if !allowed {
+                    disallowed.insert(pending.claims.relay_session_id.clone());
+                }
+            }
+        }
+        for session_id in disallowed {
+            let _ = self.weak.remove_pending_relay(&session_id);
         }
     }
 
@@ -2370,6 +2446,15 @@ impl CoordinationInner {
                 "peer node is not available in this network",
             ));
         }
+        if !self.store.mesh_pair_allowed(
+            &self.network.network_id,
+            &auth.node_id,
+            &request.peer_node_id,
+        )? {
+            return Err(SkeinError::not_found(
+                "peer node is not in the same network group",
+            ));
+        }
         let now_utc = Utc::now();
         if !self.peer_is_online(&request.peer_node_id, now_utc) {
             return Err(SkeinError::unavailable("peer node is currently offline"));
@@ -2733,6 +2818,16 @@ impl CoordinationInner {
             request.reason.as_deref().unwrap_or("goodbye"),
         );
         Ok(json!({ "disconnected": true }))
+    }
+}
+
+fn pending_peer_for<'a>(claims: &'a RelayTicketClaims, for_node: &NodeId) -> Option<&'a NodeId> {
+    if &claims.node_a == for_node {
+        Some(&claims.node_b)
+    } else if &claims.node_b == for_node {
+        Some(&claims.node_a)
+    } else {
+        None
     }
 }
 

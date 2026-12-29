@@ -1,12 +1,14 @@
 //! Daemon-owned local virtual-LAN node runtime, status snapshots, event
 //! forwarding, and deployment/admin entrypoints.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use skein_agent::background::display_data_dir as agent_default_data_dir;
 use skein_agent::identity::{NodeFiles, load_enrolled};
 use skein_agent::install::{AgentRunCommand, render_agent_run_command};
@@ -19,16 +21,20 @@ use skein_core::{HealthRepository, OperationRepository};
 use skein_network::crypto::parse_certificates_pem;
 use skein_network::protocol::ClientRuntimeConfig;
 use skein_server::AdminClient;
-use skein_store::{SqliteStore, StoredNetworkConfig};
+use skein_store::{SqliteStore, StoredMeshGroup, StoredNetworkConfig};
 use skein_types::{
     AgentConfig, DirectMode, ErrorCode, EventEnvelope, NetworkConfig, NetworkConnectParams,
-    NetworkNodeList, NetworkRuntimeState, NetworkStatus, NetworkSummary, NetworkTestParams,
-    NetworkTestResult, NetworkTokenCreateParams, NetworkTokenCreateResult, NodeAgentExportParams,
+    NetworkGroup, NetworkGroupCreateParams, NetworkGroupDeleteParams, NetworkGroupDeleteResult,
+    NetworkGroupList, NetworkGroupListParams, NetworkGroupUpdateParams, NetworkMeshGroup,
+    NetworkNodeList, NetworkRuntimeState, NetworkServerNode, NetworkServerNodeList,
+    NetworkServerNodesParams, NetworkStatus, NetworkSummary, NetworkTestParams, NetworkTestResult,
+    NetworkTokenCreateParams, NetworkTokenCreateResult, NodeAgentExportParams,
     NodeAgentExportResult, NodeEnrollParams, NodeEnrollResult, NodeId, NodeInstallCommandParams,
     NodeInstallCommandResult, NodeRevokeParams, NodeRevokeResult, NodeState, PathKind,
     PeerPathState, ServerEndpoints, SkeinError, SkeinResult, VirtualIpAllocation, VirtualIpList,
     VirtualIpView,
     events::topics,
+    network::{MAX_NETWORK_GROUP_NAME_CHARS, MAX_NETWORK_GROUP_NODES},
     version::{AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -115,6 +121,20 @@ impl NetworkManager {
                 failover_relay_urls: stored.failover_relay_urls,
             });
         }
+        if let Ok(Some(group)) = self.store.load_mesh_group()
+            && status
+                .network_id
+                .as_ref()
+                .is_none_or(|network_id| network_id == &group.network_id)
+        {
+            status.mesh_group = Some(NetworkMeshGroup {
+                group_id: group.group_id,
+                name: group.group_name,
+                node_ids: group.node_ids,
+                all_nodes: group.all_nodes,
+                updated_at: group.updated_at,
+            });
+        }
         if status.runtime == NetworkRuntimeState::Disconnected && starting {
             status.runtime = NetworkRuntimeState::Connecting;
         }
@@ -161,6 +181,7 @@ impl NetworkManager {
                 "virtual-LAN node is already connected or connecting",
             ));
         }
+        validate_mesh_selection(params)?;
         let config = connect_params_to_agent(params, &self.node_dir);
         validate_agent_config(&config)?;
         if params.service_proxies.iter().any(|proxy| proxy.enabled) && !params.enable_tun {
@@ -211,6 +232,278 @@ impl NetworkManager {
         let stored = self.validate_connect(params)?;
         self.store.save_network_config(&stored)?;
         Ok(stored)
+    }
+
+    /// Enrolls the local node when necessary and upserts the selected small
+    /// mesh group through the admin mTLS plane. Admin credentials are used
+    /// only for this call and are never persisted or logged.
+    pub async fn ensure_mesh_group(
+        &self,
+        params: &NetworkConnectParams,
+    ) -> SkeinResult<Option<NetworkGroup>> {
+        let (selected, requested_name) = validate_mesh_selection(params)?;
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let server_url = params
+            .server_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                SkeinError::validation(
+                    "selecting nodes requires server_url for admin-authenticated group management",
+                )
+            })?;
+        let admin_cert = params
+            .admin_cert_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| SkeinError::validation("admin_cert_file is required"))?;
+        let admin_key = params
+            .admin_key_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| SkeinError::validation("admin_key_file is required"))?;
+        let admin_ca = params
+            .admin_ca_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| SkeinError::validation("admin_ca_file is required"))?;
+
+        let files = NodeFiles::new(&self.node_dir);
+        let local_node_id = if files.is_enrolled() {
+            load_enrolled(&files)?.node_id
+        } else {
+            let token = params.enrollment_token.as_deref().ok_or_else(|| {
+                SkeinError::new(
+                    ErrorCode::AuthFailed,
+                    "node is not enrolled; provide an enrollment_token for the first connection",
+                )
+            })?;
+            let ca_pem = resolve_ca_pem(
+                &self.node_dir,
+                params.ca_cert_pem.as_deref(),
+                params.ca_file.as_deref(),
+            )?;
+            let agent = connect_params_to_agent(params, &self.node_dir);
+            let enrolled = enroll_agent(
+                agent,
+                self.node_dir.clone(),
+                ca_pem,
+                token,
+                params.enable_tun,
+                &ClientRuntimeConfig::default(),
+            )
+            .await?;
+            enrolled.node_id
+        };
+
+        let nodes = AdminClient::list_nodes_for_network(
+            server_url,
+            admin_cert,
+            admin_key,
+            admin_ca,
+            &params.network_id,
+        )
+        .await?;
+        let known: BTreeSet<NodeId> = nodes.into_iter().map(|node| node.node_id).collect();
+        if !known.contains(&local_node_id) {
+            return Err(SkeinError::not_found(
+                "local node is not registered on the server; check network_id or re-enroll",
+            ));
+        }
+        for node_id in &selected {
+            if !known.contains(node_id) {
+                return Err(SkeinError::validation(format!(
+                    "selected node {node_id} is not registered in network {}",
+                    params.network_id
+                )));
+            }
+        }
+        let mut members = BTreeSet::new();
+        members.insert(local_node_id);
+        members.extend(selected);
+        if members.len() > MAX_NETWORK_GROUP_NODES {
+            return Err(SkeinError::validation(format!(
+                "a mesh group supports at most {MAX_NETWORK_GROUP_NODES} nodes including the local node"
+            )));
+        }
+        let members: Vec<NodeId> = members.into_iter().collect();
+        let name = match requested_name {
+            Some(name) => name,
+            None => derived_mesh_group_name(&params.network_id, &members),
+        };
+        let groups = AdminClient::list_groups(
+            server_url,
+            admin_cert,
+            admin_key,
+            admin_ca,
+            &params.network_id,
+        )
+        .await?;
+        let existing = groups
+            .into_iter()
+            .find(|group| group.name.eq_ignore_ascii_case(&name));
+        let group = match existing {
+            Some(existing) if existing.all_nodes => {
+                return Err(SkeinError::conflict(
+                    "cannot replace an explicit all-nodes group from network.connect",
+                ));
+            }
+            Some(existing) if existing.node_ids == members => existing,
+            Some(existing) => {
+                AdminClient::update_group(
+                    server_url,
+                    admin_cert,
+                    admin_key,
+                    admin_ca,
+                    &params.network_id,
+                    &existing.id,
+                    None,
+                    Some(&members),
+                    Some(false),
+                    Some(existing.revision),
+                )
+                .await?
+            }
+            None => {
+                AdminClient::create_group(
+                    server_url,
+                    admin_cert,
+                    admin_key,
+                    admin_ca,
+                    &params.network_id,
+                    &name,
+                    &members,
+                    false,
+                )
+                .await?
+            }
+        };
+        let stored = StoredMeshGroup {
+            network_id: params.network_id.clone(),
+            group_id: group.id.clone(),
+            group_name: group.name.clone(),
+            node_ids: group.node_ids.clone(),
+            all_nodes: group.all_nodes,
+            updated_at: group.updated_at,
+        };
+        self.store.save_mesh_group(&stored)?;
+        Ok(Some(group))
+    }
+
+    pub async fn server_nodes(
+        &self,
+        params: NetworkServerNodesParams,
+    ) -> SkeinResult<NetworkServerNodeList> {
+        let nodes = AdminClient::list_nodes_for_network(
+            &params.server_url,
+            &params.admin_cert_file,
+            &params.admin_key_file,
+            &params.admin_ca_file,
+            &params.network_id,
+        )
+        .await?;
+        let mut items: Vec<NetworkServerNode> = nodes
+            .into_iter()
+            .filter(|node| node.network_id == params.network_id)
+            .map(|node| NetworkServerNode {
+                node_id: node.node_id,
+                node_name: node.node_name,
+                online: node.online,
+                virtual_ip: node.virtual_ip,
+            })
+            .collect();
+        items.sort_by(|left, right| {
+            right
+                .online
+                .cmp(&left.online)
+                .then_with(|| {
+                    left.node_name
+                        .to_lowercase()
+                        .cmp(&right.node_name.to_lowercase())
+                })
+                .then_with(|| left.node_id.cmp(&right.node_id))
+        });
+        Ok(NetworkServerNodeList {
+            network_id: params.network_id,
+            items,
+        })
+    }
+
+    pub async fn group_list(
+        &self,
+        params: NetworkGroupListParams,
+    ) -> SkeinResult<NetworkGroupList> {
+        let items = AdminClient::list_groups(
+            &params.server_url,
+            &params.admin_cert_file,
+            &params.admin_key_file,
+            &params.admin_ca_file,
+            &params.network_id,
+        )
+        .await?;
+        Ok(NetworkGroupList { items })
+    }
+
+    pub async fn group_create(
+        &self,
+        params: NetworkGroupCreateParams,
+    ) -> SkeinResult<NetworkGroup> {
+        AdminClient::create_group(
+            &params.server_url,
+            &params.admin_cert_file,
+            &params.admin_key_file,
+            &params.admin_ca_file,
+            &params.network_id,
+            &params.name,
+            &params.node_ids,
+            params.all_nodes,
+        )
+        .await
+    }
+
+    pub async fn group_update(
+        &self,
+        params: NetworkGroupUpdateParams,
+    ) -> SkeinResult<NetworkGroup> {
+        AdminClient::update_group(
+            &params.server_url,
+            &params.admin_cert_file,
+            &params.admin_key_file,
+            &params.admin_ca_file,
+            &params.network_id,
+            &params.group_id,
+            params.name.as_deref(),
+            params.node_ids.as_deref(),
+            params.all_nodes,
+            params.expected_revision,
+        )
+        .await
+    }
+
+    pub async fn group_delete(
+        &self,
+        params: NetworkGroupDeleteParams,
+    ) -> SkeinResult<NetworkGroupDeleteResult> {
+        let response = AdminClient::delete_group(
+            &params.server_url,
+            &params.admin_cert_file,
+            &params.admin_key_file,
+            &params.admin_ca_file,
+            &params.network_id,
+            &params.group_id,
+            params.expected_revision,
+        )
+        .await?;
+        Ok(NetworkGroupDeleteResult {
+            group_id: response.group_id,
+            deleted: response.deleted,
+        })
     }
 
     pub async fn connect_runtime(
@@ -365,6 +658,12 @@ impl NetworkManager {
         if !stored.auto_connect || !NodeFiles::new(&self.node_dir).is_enrolled() {
             return;
         }
+        let stored_group = self
+            .store
+            .load_mesh_group()
+            .ok()
+            .flatten()
+            .filter(|group| group.network_id == stored.network_id);
         let params = NetworkConnectParams {
             network_id: stored.network_id,
             node_name: stored.node_name,
@@ -381,6 +680,15 @@ impl NetworkManager {
             enable_tun: stored.enable_tun,
             auto_connect: true,
             service_proxies: stored.service_proxies,
+            selected_node_ids: stored_group
+                .as_ref()
+                .map(|group| group.node_ids.clone())
+                .unwrap_or_default(),
+            network_group: stored_group.map(|group| group.group_name),
+            server_url: None,
+            admin_cert_file: None,
+            admin_key_file: None,
+            admin_ca_file: None,
         };
         let manager = Arc::clone(self);
         tokio::spawn(async move {
@@ -1021,6 +1329,81 @@ fn connect_params_to_agent(
     }
 }
 
+fn normalize_selected_node_ids(node_ids: &[NodeId]) -> Vec<NodeId> {
+    let mut unique = BTreeSet::new();
+    for node_id in node_ids {
+        unique.insert(node_id.clone());
+    }
+    unique.into_iter().collect()
+}
+
+fn validate_group_name(name: &str) -> SkeinResult<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_NETWORK_GROUP_NAME_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(SkeinError::validation(format!(
+            "network_group must be 1-{MAX_NETWORK_GROUP_NAME_CHARS} printable characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn validate_mesh_selection(
+    params: &NetworkConnectParams,
+) -> SkeinResult<(Vec<NodeId>, Option<String>)> {
+    let selected = normalize_selected_node_ids(&params.selected_node_ids);
+    if selected.len() > MAX_NETWORK_GROUP_NODES {
+        return Err(SkeinError::validation(format!(
+            "selected_node_ids supports at most {MAX_NETWORK_GROUP_NODES} entries"
+        )));
+    }
+    let requested_name = params
+        .network_group
+        .as_deref()
+        .map(validate_group_name)
+        .transpose()?;
+    if selected.is_empty() {
+        if requested_name.is_some() {
+            return Err(SkeinError::validation(
+                "network_group requires at least one selected_node_id",
+            ));
+        }
+        return Ok((selected, None));
+    }
+    let admin_configured = [
+        params.server_url.as_deref(),
+        params.admin_cert_file.as_deref(),
+        params.admin_key_file.as_deref(),
+        params.admin_ca_file.as_deref(),
+    ]
+    .into_iter()
+    .all(|value| value.is_some_and(|text| !text.trim().is_empty()));
+    if !admin_configured {
+        return Err(SkeinError::validation(
+            "selecting nodes requires server_url, admin_cert_file, admin_key_file, and admin_ca_file for admin-authenticated mesh group management",
+        ));
+    }
+    Ok((selected, requested_name))
+}
+
+fn derived_mesh_group_name(network_id: &skein_types::NetworkId, members: &[NodeId]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(network_id.as_str().as_bytes());
+    hasher.update([0]);
+    let mut sorted = members.to_vec();
+    sorted.sort();
+    for (index, node_id) in sorted.iter().enumerate() {
+        if index > 0 {
+            hasher.update(*b",");
+        }
+        hasher.update(node_id.as_str().as_bytes());
+    }
+    let digest = hex::encode(hasher.finalize());
+    format!("mesh-{}", &digest[..12])
+}
+
 fn resolve_ca_pem(
     node_dir: &std::path::Path,
     ca_cert_pem: Option<&str>,
@@ -1175,6 +1558,12 @@ mod tests {
                 loopback_port: 3000,
                 enabled: true,
             }],
+            selected_node_ids: Vec::new(),
+            network_group: None,
+            server_url: None,
+            admin_cert_file: None,
+            admin_key_file: None,
+            admin_ca_file: None,
         }
     }
 
@@ -1238,6 +1627,54 @@ mod tests {
         assert_eq!(loaded.service_proxies, connect.service_proxies);
         assert!(loaded.auto_connect);
         assert!(loaded.enable_tun);
+    }
+
+    #[test]
+    fn mesh_selection_requires_nodes_and_admin_credentials() {
+        let mut connect = params(true);
+        connect.network_group = Some("mesh".to_owned());
+        let error = validate_mesh_selection(&connect).unwrap_err();
+        assert!(error.message.contains("selected_node_id"));
+
+        connect.selected_node_ids = vec![
+            NodeId::parse("node_00000000000000000000000000000002").unwrap(),
+            NodeId::parse("node_00000000000000000000000000000001").unwrap(),
+            NodeId::parse("node_00000000000000000000000000000002").unwrap(),
+        ];
+        let error = validate_mesh_selection(&connect).unwrap_err();
+        assert!(error.message.contains("server_url"));
+
+        connect.server_url = Some("https://127.0.0.1:7445".to_owned());
+        connect.admin_cert_file = Some("admin.crt".to_owned());
+        connect.admin_key_file = Some("admin.key".to_owned());
+        connect.admin_ca_file = Some("admin-ca.crt".to_owned());
+        let (selected, group) = validate_mesh_selection(&connect).unwrap();
+        assert_eq!(selected.len(), 2);
+        assert_eq!(
+            selected[0].as_str(),
+            "node_00000000000000000000000000000001"
+        );
+        assert_eq!(group.as_deref(), Some("mesh"));
+
+        connect.network_group = Some("bad\nname".to_owned());
+        let error = validate_mesh_selection(&connect).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+    }
+
+    #[test]
+    fn derived_mesh_group_name_is_stable_across_member_order() {
+        let network_a = NetworkId::new();
+        let network_b = NetworkId::new();
+        let node_a = NodeId::parse("node_00000000000000000000000000000001").unwrap();
+        let node_b = NodeId::parse("node_00000000000000000000000000000002").unwrap();
+        let name = derived_mesh_group_name(&network_a, &[node_a.clone(), node_b.clone()]);
+        assert!(name.starts_with("mesh-"));
+        assert_eq!(name.len(), "mesh-".len() + 12);
+        assert_eq!(
+            name,
+            derived_mesh_group_name(&network_a, &[node_b.clone(), node_a.clone()])
+        );
+        assert_ne!(name, derived_mesh_group_name(&network_b, &[node_a, node_b]));
     }
 
     #[test]
