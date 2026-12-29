@@ -62,8 +62,11 @@ if ($SkipWintun) {
             Copy-Item -Force -LiteralPath $licenseCandidate -Destination (Join-Path $ResourceDir "wintun-LICENSE.txt")
         }
     } else {
+        $LASTEXITCODE = 0
         & (Join-Path $RootDir "scripts\fetch-wintun.ps1") -OutDir $ResourceDir
-        if ($LASTEXITCODE -ne 0) { throw "fetch-wintun.ps1 failed" }
+        if (-not $? -or ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)) {
+            throw "fetch-wintun.ps1 failed"
+        }
     }
     $WintunStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun.dll")
     $WintunLicenseStaged = Test-Path -LiteralPath (Join-Path $ResourceDir "wintun-LICENSE.txt")
@@ -90,6 +93,7 @@ if (-not $SkipLinuxSidecars) {
             throw "Linux sidecars are missing under $LinuxResourceDir ($($missingLinux -join ', ')); run scripts\stage-linux-sidecars.ps1 before packaging with -SkipBuild or remove -SkipLinuxSidecars"
         }
     } else {
+        $LASTEXITCODE = 0
         & (Join-Path $RootDir "scripts\stage-linux-sidecars.ps1") `
             -OutDir $LinuxResourceDir `
             -WslDistro $WslDistro `
@@ -99,7 +103,9 @@ if (-not $SkipLinuxSidecars) {
             -ServerBinary $LinuxServerBinary `
             -DaemonBinary $LinuxDaemonBinary `
             -CliBinary $LinuxCliBinary
-        if ($LASTEXITCODE -ne 0) { throw "stage-linux-sidecars.ps1 failed" }
+        if (-not $? -or ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)) {
+            throw "stage-linux-sidecars.ps1 failed"
+        }
     }
     foreach ($linuxName in $LinuxSidecarNames) {
         $linuxPath = Join-Path $LinuxResourceDir $linuxName
@@ -197,8 +203,11 @@ if ($Installers.Count -eq 0) {
 }
 
 if (-not $SkipSign) {
+    $LASTEXITCODE = 0
     & (Join-Path $RootDir "scripts\sign-windows.ps1") -Paths $Installers
-    if ($LASTEXITCODE -ne 0) { throw "Windows signing failed" }
+    if (-not $? -or ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)) {
+        throw "Windows signing failed"
+    }
 }
 
 $Version = (Select-String -Path (Join-Path $RootDir "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value

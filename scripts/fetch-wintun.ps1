@@ -52,3 +52,4 @@ try {
 } finally {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath $TempDir
 }
+exit 0
