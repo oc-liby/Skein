@@ -9,6 +9,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   Search,
   Server,
   Settings2,
@@ -37,6 +38,7 @@ import { GroupDialog } from "./GroupDialog";
 import { HostEditor } from "./HostEditor";
 import { HostTransferDialog } from "./HostTransferDialog";
 import { HostWizard } from "./HostWizard";
+import { DeployAgentDialog } from "./DeployAgentDialog";
 
 const PAGE_SIZE = 200;
 
@@ -87,6 +89,9 @@ export function HostsPage() {
   );
   const [testingHostId, setTestingHostId] = useState<string | null>(null);
   const [openingHostId, setOpeningHostId] = useState<string | null>(null);
+  const [deployHost, setDeployHost] = useState<Host | null | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -107,6 +112,9 @@ export function HostsPage() {
     } else if (intent === "import-hosts") {
       clearIntent();
       setTransferMode("import");
+    } else if (intent === "deploy-agent") {
+      clearIntent();
+      setDeployHost(null);
     }
   }, [clearIntent, intent]);
 
@@ -329,6 +337,14 @@ export function HostsPage() {
           >
             <Settings2 size={14} />
             {t("hosts.manageButton")}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => setDeployHost(null)}
+          >
+            <Rocket size={14} />
+            {t("hosts.deployAgent")}
           </button>
           <button
             type="button"
@@ -701,6 +717,17 @@ export function HostsPage() {
                             role="menuitem"
                             onClick={() => {
                               setMenuHostId(null);
+                              setDeployHost(host);
+                            }}
+                          >
+                            <Rocket size={14} />
+                            {t("hosts.deployAgent")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuHostId(null);
                               navigate("hosts", `host:${host.id}`);
                             }}
                           >
@@ -790,6 +817,15 @@ export function HostsPage() {
           allHosts={allHosts}
           onClose={() => setWizardOpen(false)}
           onSaved={handleHostSaved}
+        />
+      ) : null}
+
+      {deployHost !== undefined ? (
+        <DeployAgentDialog
+          key={deployHost?.id ?? "deploy-agent"}
+          initialHost={deployHost}
+          hosts={allHosts}
+          onClose={() => setDeployHost(undefined)}
         />
       ) : null}
 

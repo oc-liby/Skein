@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Host } from "../../api/types";
@@ -17,6 +17,7 @@ vi.mock("../../state/store", () => ({
 vi.mock("../../api/daemon", () => ({
   daemonApi: {
     hostList: mocks.hostList,
+    networkServerList: vi.fn().mockResolvedValue({ items: [] }),
     hostDelete: vi.fn(),
     groupDelete: vi.fn(),
     hostCreate: vi.fn(),
@@ -106,6 +107,9 @@ describe("HostsPage", () => {
     expect(screen.getByText("未测试")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "连接" })).toBeInTheDocument();
     expect(
+      screen.getByRole("button", { name: "一键部署 Agent" }),
+    ).toBeInTheDocument();
+    expect(
       screen.queryByText("分组、标签与导入导出"),
     ).not.toBeInTheDocument();
 
@@ -115,11 +119,29 @@ describe("HostsPage", () => {
     expect(screen.getByRole("button", { name: "导出" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "更多操作" }));
-    for (const label of ["编辑", "复制地址", "测试连接", "文件传输", "删除"]) {
+    for (const label of [
+      "编辑",
+      "复制地址",
+      "测试连接",
+      "一键部署 Agent",
+      "文件传输",
+      "删除",
+    ]) {
       expect(
         screen.getByRole("menuitem", { name: label }),
       ).toBeInTheDocument();
     }
+
+    await user.click(
+      screen.getByRole("menuitem", { name: "一键部署 Agent" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "一键部署 Agent" }),
+    ).toBeInTheDocument();
+    const deployDialog = screen.getByRole("dialog");
+    await user.click(
+      within(deployDialog).getByRole("button", { name: "关闭" }),
+    );
 
     await user.click(screen.getByRole("button", { name: "连接" }));
     expect(mocks.state.openHostSession).toHaveBeenCalledWith(sampleHost);

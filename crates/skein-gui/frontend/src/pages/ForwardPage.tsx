@@ -62,6 +62,7 @@ import {
   serviceProxyEventSummary,
   sortServiceProxyStatuses,
 } from "../utils/serviceProxyState";
+import { ConnectionParamsPanel } from "./network/ConnectionParamsPanel";
 
 type AdvancedTab = "services" | "details" | "history" | "proxy" | "events";
 
@@ -134,6 +135,8 @@ export function ForwardPage() {
     refreshForwards,
     showToast,
     navigate,
+    intent,
+    clearIntent,
   } = useAppStore();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -161,6 +164,9 @@ export function ForwardPage() {
   const [manualTargetIp, setManualTargetIp] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [connectionParamsForwardId, setConnectionParamsForwardId] = useState<
+    string | null
+  >(null);
   const quickCardRef = useRef<HTMLElement>(null);
   const targetSelectRef = useRef<HTMLSelectElement>(null);
 
@@ -276,7 +282,28 @@ export function ForwardPage() {
     networkStatus?.runtime === "connected" &&
     Boolean(networkStatus?.virtual_interface.present);
 
+  const pendingNodeId =
+    intent?.startsWith("forward:node:")
+      ? intent.slice("forward:node:".length)
+      : null;
+
   useEffect(() => {
+    if (pendingNodeId) {
+      if (remoteNodes.some((node) => node.node_id === pendingNodeId)) {
+        setSelectedNodeId(pendingNodeId);
+        clearIntent();
+        window.setTimeout(() => {
+          quickCardRef.current?.scrollIntoView?.({
+            behavior: "smooth",
+            block: "start",
+          });
+          targetSelectRef.current?.focus();
+        }, 0);
+      } else if (remoteNodes.length > 0) {
+        clearIntent();
+      }
+      return;
+    }
     if (
       selectedNodeId &&
       remoteNodes.some((node) => node.node_id === selectedNodeId)
@@ -285,7 +312,7 @@ export function ForwardPage() {
     }
     const preferred = remoteNodes.find((node) => node.online) ?? remoteNodes[0];
     setSelectedNodeId(preferred?.node_id ?? "");
-  }, [remoteNodes, selectedNodeId]);
+  }, [pendingNodeId, remoteNodes, selectedNodeId, clearIntent]);
 
   const remotePortNumber = Number(remotePort);
   useEffect(() => {
@@ -299,6 +326,29 @@ export function ForwardPage() {
 
   const selectedNode =
     remoteNodes.find((node) => node.node_id === selectedNodeId) ?? null;
+  const connectionParamsForward = useMemo(() => {
+    if (connectionParamsForwardId) {
+      const selected = forwards.find(
+        (forward) =>
+          forward.id === connectionParamsForwardId &&
+          forward.status === "active",
+      );
+      if (selected) return selected;
+    }
+    return forwards.find((forward) => forward.status === "active") ?? null;
+  }, [forwards, connectionParamsForwardId]);
+  const connectionParamsNode = connectionParamsForward
+    ? remoteNodes.find(
+        (node) => node.node_id === connectionParamsForward.node_id,
+      )
+    : null;
+  const connectionParamsPath = connectionParamsForward
+    ? (connectionParamsForward.peer_path ??
+      networkStatus?.peers.find(
+        (peer) => peer.node_id === connectionParamsForward.node_id,
+      )?.path ??
+      null)
+    : null;
   const targetVirtualIp =
     manualTargetIp.trim() || selectedNode?.virtual_ip?.trim() || "";
   const canQuickCreate =
@@ -405,6 +455,7 @@ export function ForwardPage() {
       await daemonApi.forwardStart(forwardOutcome.result.id, {
         idempotency_key: newIdempotencyKey("gui-forward-quick-start"),
       });
+      setConnectionParamsForwardId(forwardOutcome.result.id);
       await Promise.all([
         refreshServices(),
         refreshForwards(),
@@ -714,6 +765,32 @@ export function ForwardPage() {
           </div>
         </form>
       </section>
+
+      {connectionParamsForward ? (
+        <section className="card forward-connection-card">
+          <div className="card-body">
+            <ConnectionParamsPanel
+              value={{
+                nodeName:
+                  connectionParamsNode?.node_name ??
+                  shortId(connectionParamsForward.node_id, 12),
+                nodeId: connectionParamsForward.node_id,
+                virtualIp:
+                  connectionParamsNode?.virtual_ip ??
+                  connectionParamsForward.remote_virtual_ip,
+                online: connectionParamsNode?.online ?? null,
+                path: connectionParamsPath,
+                localAddress: `${connectionParamsForward.bind_address}:${connectionParamsForward.local_port}`,
+              }}
+              footer={
+                <div className="cell-sub">
+                  {t("forward.connectionParamsNote")}
+                </div>
+              }
+            />
+          </div>
+        </section>
+      ) : null}
 
       <section className="card forward-list-card">
         <div className="card-header">

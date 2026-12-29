@@ -5,6 +5,7 @@ import {
   KeyRound,
   Play,
   RefreshCw,
+  Rocket,
   ShieldCheck,
   SquareTerminal,
   Trash2,
@@ -45,6 +46,7 @@ export function HostDetail({
   onDelete,
   onTest,
   onOpenTerminal,
+  onDeployAgent,
   onTransfer,
   onCancelOperation,
 }: {
@@ -57,6 +59,7 @@ export function HostDetail({
   onDelete: () => void;
   onTest: () => void;
   onOpenTerminal: () => void;
+  onDeployAgent: () => void;
   onTransfer: () => void;
   onCancelOperation: (id: string) => void;
 }) {
@@ -119,6 +122,10 @@ export function HostDetail({
         <button type="button" className="btn primary sm" onClick={onOpenTerminal}>
           <SquareTerminal size={14} />
           {t("hosts.openTerminal")}
+        </button>
+        <button type="button" className="btn secondary sm" onClick={onDeployAgent}>
+          <Rocket size={14} />
+          {t("hosts.deployAgent")}
         </button>
         <button
           type="button"

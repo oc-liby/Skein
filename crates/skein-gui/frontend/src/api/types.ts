@@ -946,6 +946,48 @@ export interface NetworkServerNodeList {
   items: NetworkServerNode[];
 }
 
+export interface NetworkServer {
+  id: string;
+  name: string;
+  coordination_url: string;
+  relay_url?: string | null;
+  failover_coordination_urls: string[];
+  failover_relay_urls: string[];
+  ca_file?: string | null;
+  network_id?: string | null;
+  network_name?: string | null;
+  admin_url?: string | null;
+  admin_cert_file?: string | null;
+  admin_key_file?: string | null;
+  admin_ca_file?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NetworkServerInput {
+  name: string;
+  coordination_url: string;
+  relay_url?: string | null;
+  failover_coordination_urls?: string[];
+  failover_relay_urls?: string[];
+  ca_file?: string | null;
+  network_id?: string | null;
+  network_name?: string | null;
+  admin_url?: string | null;
+  admin_cert_file?: string | null;
+  admin_key_file?: string | null;
+  admin_ca_file?: string | null;
+}
+
+export interface NetworkServerList {
+  items: NetworkServer[];
+}
+
+export interface NetworkServerDeleteResult {
+  id: string;
+  deleted: boolean;
+}
+
 export interface NetworkGroup {
   id: string;
   network_id: string;

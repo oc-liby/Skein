@@ -43,6 +43,10 @@ import type {
   NetworkNodeList,
   NetworkServerNodeList,
   NetworkServerNodesParams,
+  NetworkServerDeleteResult,
+  NetworkServerInput,
+  NetworkServerList,
+  NetworkServer,
   NetworkStatus,
   NetworkTestParams,
   NetworkTestResult,
@@ -325,6 +329,26 @@ export const daemonApi = {
     invokeBridgeRpc<NetworkServerNodeList>(RPC.NETWORK_SERVER_NODES, params).then(
       (r) => r.result,
     ),
+  networkServerList: (): Promise<NetworkServerList> =>
+    invokeBridgeRpc<NetworkServerList>(RPC.NETWORK_SERVER_LIST).then(
+      (r) => r.result,
+    ),
+  networkServerCreate: (params: NetworkServerInput): Promise<NetworkServer> =>
+    invokeBridgeRpc<NetworkServer>(RPC.NETWORK_SERVER_CREATE, params).then(
+      (r) => r.result,
+    ),
+  networkServerUpdate: (
+    id: string,
+    params: NetworkServerInput,
+  ): Promise<NetworkServer> =>
+    invokeBridgeRpc<NetworkServer>(RPC.NETWORK_SERVER_UPDATE, {
+      id,
+      ...params,
+    }).then((r) => r.result),
+  networkServerDelete: (id: string): Promise<NetworkServerDeleteResult> =>
+    invokeBridgeRpc<NetworkServerDeleteResult>(RPC.NETWORK_SERVER_DELETE, {
+      id,
+    }).then((r) => r.result),
   networkGroupList: (params: NetworkGroupListParams): Promise<NetworkGroupList> =>
     invokeBridgeRpc<NetworkGroupList>(RPC.NETWORK_GROUP_LIST, params).then(
       (r) => r.result,

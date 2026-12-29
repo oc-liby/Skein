@@ -65,7 +65,7 @@ describe("OverviewPage", () => {
       screen.getByRole("heading", { name: "组虚拟局域网" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "P2P 转发" }),
+      screen.getByRole("heading", { name: "P2P 内网穿透" }),
     ).toBeInTheDocument();
     expect(screen.getByText("未创建")).toBeInTheDocument();
     expect(screen.getByText("0 个")).toBeInTheDocument();

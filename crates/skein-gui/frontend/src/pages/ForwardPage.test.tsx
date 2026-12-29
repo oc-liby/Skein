@@ -188,6 +188,8 @@ function baseState(overrides: Record<string, unknown> = {}) {
     refreshForwards: vi.fn().mockResolvedValue(undefined),
     showToast: vi.fn(),
     navigate: vi.fn(),
+    intent: null,
+    clearIntent: vi.fn(),
     ...overrides,
   };
 }
@@ -386,7 +388,7 @@ describe("ForwardPage", () => {
     renderPage();
 
     const list = screen
-      .getByRole("heading", { name: "本地转发" })
+      .getByRole("heading", { name: "内网穿透规则" })
       .closest("section");
     expect(list).not.toBeNull();
     const listQueries = within(list as HTMLElement);
@@ -427,11 +429,11 @@ describe("ForwardPage", () => {
     renderPage();
 
     const list = screen
-      .getByRole("heading", { name: "本地转发" })
+      .getByRole("heading", { name: "内网穿透规则" })
       .closest("section");
     expect(list).not.toBeNull();
     const listQueries = within(list as HTMLElement);
-    expect(listQueries.getByText("暂无端口转发")).toBeInTheDocument();
+    expect(listQueries.getByText("暂未创建内网穿透")).toBeInTheDocument();
     await user.click(
       listQueries.getByRole("button", { name: "创建第一个转发" }),
     );
@@ -504,7 +506,7 @@ describe("ForwardPage", () => {
       within(details as HTMLElement).getByRole("tab", { name: /转发详情/ }),
     );
     const advancedCreate = within(details as HTMLElement).getByRole("button", {
-      name: "高级新建转发",
+      name: "高级新建内网穿透",
     });
     expect(advancedCreate).toBeInTheDocument();
     await user.click(advancedCreate);
@@ -539,5 +541,62 @@ describe("ForwardPage", () => {
       }),
     );
     expect(mocks.state.navigate).toHaveBeenCalledWith("settings", "audit");
+  });
+
+  it("preselects a node from intent and shows connection parameters without server endpoints", async () => {
+    const clearIntent = vi.fn();
+    const nodeA = makeNode();
+    const nodeB = makeNode({
+      node_id: "node_2",
+      node_name: "beta",
+      virtual_ip: "10.88.0.3",
+    });
+    const status = makeStatus({
+      server: {
+        coordination_url: "quic://coord.secret.example:7443",
+        relay_url: "quic://relay.secret.example:7444",
+      },
+      nodes: [nodeA as NetworkStatus["nodes"][number], nodeB as NetworkStatus["nodes"][number]],
+      peers: [
+        {
+          network_id: "net_1",
+          node_id: "node_2",
+          virtual_ip: "10.88.0.3",
+          online: true,
+          path: "relayed",
+          candidate_addrs: [],
+          metrics: {},
+          updated_at: "2026-12-29T00:00:00Z",
+        },
+      ],
+    });
+    mocks.state = baseState({
+      networkStatus: status,
+      intent: "forward:node:node_2",
+      clearIntent,
+      forwards: [
+        makeForward({
+          node_id: "node_2",
+          local_port: 18080,
+          peer_path: "relayed",
+        }),
+      ],
+    });
+    renderPage();
+
+    await waitFor(() => expect(clearIntent).toHaveBeenCalled());
+    expect(screen.getByRole("combobox", { name: "目标节点" })).toHaveValue(
+      "node_2",
+    );
+
+    const params = screen.getByRole("region", { name: "连接参数" });
+    const paramsQueries = within(params);
+    expect(paramsQueries.getByText("beta")).toBeInTheDocument();
+    expect(paramsQueries.getByText("node_2")).toBeInTheDocument();
+    expect(paramsQueries.getByText("10.88.0.3")).toBeInTheDocument();
+    expect(paramsQueries.getByText("127.0.0.1:18080")).toBeInTheDocument();
+    expect(paramsQueries.getAllByText("中继").length).toBeGreaterThan(0);
+    expect(paramsQueries.queryByText(/coord\.secret/)).not.toBeInTheDocument();
+    expect(paramsQueries.queryByText(/relay\.secret/)).not.toBeInTheDocument();
   });
 });

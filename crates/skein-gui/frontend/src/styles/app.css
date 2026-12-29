@@ -4327,6 +4327,102 @@ a {
   margin-right: 4px;
 }
 
+.network-server-row.active {
+  background: var(--accent-soft);
+}
+
+.network-local-node-row {
+  background: var(--surface-2);
+}
+
+.network-node-row {
+  cursor: context-menu;
+}
+
+.network-node-row:hover {
+  background: var(--surface-hover);
+}
+
+.network-runtime-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.network-server-admin-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.network-server-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.connection-params-panel {
+  padding: 12px;
+  border: 1px solid var(--accent-border, var(--border));
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.node-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+.node-context-menu-title {
+  padding: 4px 8px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.node-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.node-context-menu button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.node-context-menu button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.node-context-menu .cell-sub {
+  padding: 2px 8px 4px;
+}
+
 @media (max-width: 760px) {
   .network-mode-switch {
     grid-template-columns: 1fr;
