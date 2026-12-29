@@ -21,12 +21,46 @@ use skein_types::{
         MAX_TRANSFER_RATE_LIMIT_BPS, MIN_TRANSFER_CHUNK_BYTES, MIN_TRANSFER_RATE_LIMIT_BPS,
     },
 };
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 const PREFIX_READ_CHUNK: usize = 64 * 1024;
 const VERIFY_CHUNK_MIN: usize = 64 * 1024;
 const VERIFY_CHUNK_MAX: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SftpSessionConfig {
+    pub max_packet_len: u32,
+    pub max_concurrent_reads: usize,
+    pub max_concurrent_writes: usize,
+    pub max_write_packet_len: u32,
+    pub request_timeout_secs: u64,
+}
+
+impl Default for SftpSessionConfig {
+    fn default() -> Self {
+        let config = russh_sftp::client::Config::default();
+        Self {
+            max_packet_len: config.max_packet_len,
+            max_concurrent_reads: config.max_concurrent_reads,
+            max_concurrent_writes: config.max_concurrent_writes,
+            max_write_packet_len: config.max_write_packet_len,
+            request_timeout_secs: config.request_timeout_secs,
+        }
+    }
+}
+
+impl From<SftpSessionConfig> for russh_sftp::client::Config {
+    fn from(config: SftpSessionConfig) -> Self {
+        Self {
+            max_packet_len: config.max_packet_len,
+            max_concurrent_reads: config.max_concurrent_reads,
+            max_concurrent_writes: config.max_concurrent_writes,
+            max_write_packet_len: config.max_write_packet_len,
+            request_timeout_secs: config.request_timeout_secs,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct SftpTransferOptions {
@@ -145,9 +179,54 @@ pub async fn sftp_put(
     local_path: &str,
     remote_path: &str,
     options: SftpTransferOptions,
-    mut cancel: Option<&mut oneshot::Receiver<()>>,
+    cancel: Option<&mut oneshot::Receiver<()>>,
     on_progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> SkeinResult<SftpTransferOutcome> {
+    sftp_put_with_session_config(
+        channel,
+        local_path,
+        remote_path,
+        options,
+        SftpSessionConfig::default(),
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+pub async fn sftp_put_with_session_config(
+    channel: Channel<Msg>,
+    local_path: &str,
+    remote_path: &str,
+    options: SftpTransferOptions,
+    session_config: SftpSessionConfig,
+    cancel: Option<&mut oneshot::Receiver<()>>,
+    on_progress: &mut (dyn FnMut(u64, u64) + Send),
+) -> SkeinResult<SftpTransferOutcome> {
+    sftp_put_on_stream(
+        channel.into_stream(),
+        local_path,
+        remote_path,
+        options,
+        session_config,
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+async fn sftp_put_on_stream<S>(
+    stream: S,
+    local_path: &str,
+    remote_path: &str,
+    options: SftpTransferOptions,
+    session_config: SftpSessionConfig,
+    mut cancel: Option<&mut oneshot::Receiver<()>>,
+    on_progress: &mut (dyn FnMut(u64, u64) + Send),
+) -> SkeinResult<SftpTransferOutcome>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     options.validate()?;
     validate_transfer_paths(local_path, remote_path)?;
     let started = Instant::now();
@@ -164,7 +243,7 @@ pub async fn sftp_put(
         return Err(size_limit_error(total_bytes, options.max_bytes));
     }
 
-    let sftp = open_session(channel).await?;
+    let sftp = open_session_with_config(stream, session_config).await?;
     let destination_exists = remote_exists(&sftp, remote_path).await?;
     if destination_exists && !options.overwrite {
         return Err(SkeinError::conflict(format!(
@@ -526,7 +605,17 @@ pub async fn sftp_get(
 }
 
 async fn open_session(channel: Channel<Msg>) -> SkeinResult<SftpSession> {
-    SftpSession::new(channel.into_stream())
+    open_session_with_config(channel.into_stream(), SftpSessionConfig::default()).await
+}
+
+async fn open_session_with_config<S>(
+    stream: S,
+    config: SftpSessionConfig,
+) -> SkeinResult<SftpSession>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    SftpSession::new_with_config(stream, config.into())
         .await
         .map_err(|error| map_sftp_error(error, "initialize SFTP subsystem"))
 }
@@ -1123,5 +1212,355 @@ mod list_tests {
         assert!(!truncated);
         assert_eq!(all.len(), 4);
         assert_eq!(all[3].name, "zeta.txt");
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use std::collections::HashMap;
+    use std::future::Future;
+    use std::sync::{Arc, Mutex};
+
+    use russh_sftp::protocol::{
+        Attrs, Data, FileAttributes, Handle, OpenFlags, SftpHandle, SftpString, Status, StatusCode,
+    };
+    use russh_sftp::server::{Handler, StatusReply};
+    use tokio::io::duplex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MemorySftpState {
+        files: HashMap<String, Vec<u8>>,
+        read_requests: usize,
+        read_opens: usize,
+        write_request_sizes: Vec<usize>,
+    }
+
+    struct MemorySftp {
+        state: Arc<Mutex<MemorySftpState>>,
+    }
+
+    impl MemorySftp {
+        fn new(state: Arc<Mutex<MemorySftpState>>) -> Self {
+            Self { state }
+        }
+
+        fn ok(id: u32) -> Result<Status, StatusReply> {
+            Ok(Status {
+                id,
+                status_code: StatusCode::Ok,
+                error_message: String::new(),
+                language_tag: "en-US".to_owned(),
+            })
+        }
+
+        fn attrs(id: u32, state: &MemorySftpState, path: &str) -> Result<Attrs, StatusReply> {
+            let Some(data) = state.files.get(path) else {
+                return Err(StatusReply::new(StatusCode::NoSuchFile));
+            };
+            let attrs = FileAttributes {
+                size: Some(data.len() as u64),
+                permissions: Some(0o100644),
+                ..FileAttributes::default()
+            };
+            Ok(Attrs { id, attrs })
+        }
+    }
+
+    fn path_string(path: SftpString) -> Result<String, StatusReply> {
+        String::from_utf8(path.into_bytes()).map_err(|_| StatusReply::new(StatusCode::NoSuchFile))
+    }
+
+    impl Handler for MemorySftp {
+        type Error = StatusReply;
+
+        fn unimplemented(&self) -> Self::Error {
+            StatusReply::new(StatusCode::OpUnsupported)
+        }
+
+        fn open(
+            &mut self,
+            id: u32,
+            filename: SftpString,
+            pflags: OpenFlags,
+            _attrs: FileAttributes,
+        ) -> impl Future<Output = Result<Handle, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let path = path_string(filename)?;
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                if pflags.contains(OpenFlags::READ) {
+                    guard.read_opens += 1;
+                }
+                if pflags.contains(OpenFlags::CREATE) {
+                    let file = guard.files.entry(path.clone()).or_default();
+                    if pflags.contains(OpenFlags::TRUNCATE) {
+                        file.clear();
+                    }
+                } else if !guard.files.contains_key(&path) {
+                    return Err(StatusReply::new(StatusCode::NoSuchFile));
+                }
+                Ok(Handle {
+                    id,
+                    handle: SftpHandle::from(path.as_bytes()),
+                })
+            }
+        }
+
+        async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, StatusReply> {
+            Self::ok(id)
+        }
+
+        fn read(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            len: u32,
+        ) -> impl Future<Output = Result<Data, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let path = String::from_utf8(handle.as_bytes().to_vec())
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                guard.read_requests += 1;
+                let file = guard
+                    .files
+                    .get(&path)
+                    .ok_or_else(|| StatusReply::new(StatusCode::NoSuchFile))?;
+                let start = usize::try_from(offset).unwrap_or(usize::MAX);
+                if start >= file.len() {
+                    return Err(StatusReply::new(StatusCode::Eof));
+                }
+                let end = start.saturating_add(len as usize).min(file.len());
+                Ok(Data {
+                    id,
+                    data: file[start..end].to_vec(),
+                })
+            }
+        }
+
+        fn write(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            data: Vec<u8>,
+        ) -> impl Future<Output = Result<Status, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let path = String::from_utf8(handle.as_bytes().to_vec())
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                guard.write_request_sizes.push(data.len());
+                let file = guard.files.entry(path).or_default();
+                let start = usize::try_from(offset).unwrap_or(usize::MAX);
+                if start == usize::MAX {
+                    return Err(StatusReply::new(StatusCode::Failure));
+                }
+                let end = start
+                    .checked_add(data.len())
+                    .ok_or_else(|| StatusReply::new(StatusCode::Failure))?;
+                if file.len() < end {
+                    file.resize(end, 0);
+                }
+                file[start..end].copy_from_slice(&data);
+                drop(guard);
+                Self::ok(id)
+            }
+        }
+
+        fn stat(
+            &mut self,
+            id: u32,
+            path: SftpString,
+        ) -> impl Future<Output = Result<Attrs, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let path = path_string(path)?;
+                let guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                Self::attrs(id, &guard, &path)
+            }
+        }
+
+        fn rename(
+            &mut self,
+            id: u32,
+            oldpath: SftpString,
+            newpath: SftpString,
+        ) -> impl Future<Output = Result<Status, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let oldpath = path_string(oldpath)?;
+                let newpath = path_string(newpath)?;
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                let Some(data) = guard.files.remove(&oldpath) else {
+                    return Err(StatusReply::new(StatusCode::NoSuchFile));
+                };
+                guard.files.insert(newpath, data);
+                drop(guard);
+                Self::ok(id)
+            }
+        }
+
+        fn remove(
+            &mut self,
+            id: u32,
+            filename: SftpString,
+        ) -> impl Future<Output = Result<Status, StatusReply>> + Send {
+            let state = Arc::clone(&self.state);
+            async move {
+                let path = path_string(filename)?;
+                let mut guard = state
+                    .lock()
+                    .map_err(|_| StatusReply::new(StatusCode::Failure))?;
+                guard.files.remove(&path);
+                drop(guard);
+                Self::ok(id)
+            }
+        }
+    }
+
+    fn test_payload(bytes: usize) -> Vec<u8> {
+        (0..bytes).map(|index| (index % 251) as u8).collect()
+    }
+
+    fn tuned_session_config() -> SftpSessionConfig {
+        SftpSessionConfig {
+            max_write_packet_len: 128 * 1024,
+            max_concurrent_writes: 32,
+            request_timeout_secs: 45,
+            ..SftpSessionConfig::default()
+        }
+    }
+
+    #[test]
+    fn default_session_config_matches_russh_sftp_defaults() {
+        let config = SftpSessionConfig::default();
+        assert_eq!(config.max_packet_len, 256 * 1024);
+        assert_eq!(config.max_concurrent_reads, 16);
+        assert_eq!(config.max_concurrent_writes, 16);
+        assert_eq!(config.max_write_packet_len, 32 * 1024);
+        assert_eq!(config.request_timeout_secs, 10);
+
+        let mapped: russh_sftp::client::Config = tuned_session_config().into();
+        assert_eq!(mapped.max_write_packet_len, 128 * 1024);
+        assert_eq!(mapped.max_concurrent_writes, 32);
+        assert_eq!(mapped.request_timeout_secs, 45);
+    }
+
+    #[tokio::test]
+    async fn size_verified_upload_uses_large_write_packets_without_readback() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("skein-server");
+        let payload = test_payload(768 * 1024);
+        std::fs::write(&source, &payload).unwrap();
+
+        let state = Arc::new(Mutex::new(MemorySftpState::default()));
+        let (client, server) = duplex(512 * 1024);
+        russh_sftp::server::run(server, MemorySftp::new(Arc::clone(&state))).await;
+
+        let options = SftpTransferOptions {
+            chunk_size_bytes: 256 * 1024,
+            max_bytes: 4 * 1024 * 1024,
+            verify: TransferVerifyMode::Size,
+            resume: false,
+            overwrite: true,
+            rate_limit_bps: None,
+        };
+        let mut progress = |_transferred: u64, _total: u64| {};
+        let outcome = sftp_put_on_stream(
+            client,
+            source.to_str().unwrap(),
+            "/home/deploy/.local/bin/skein-server",
+            options,
+            tuned_session_config(),
+            None,
+            &mut progress,
+        )
+        .await
+        .unwrap();
+
+        let guard = state.lock().unwrap();
+        assert_eq!(outcome.verified_by, TransferVerifyMode::Size);
+        assert_eq!(outcome.sha256.len(), 64);
+        assert_eq!(
+            guard.files.get("/home/deploy/.local/bin/skein-server"),
+            Some(&payload)
+        );
+        assert_eq!(
+            guard.read_requests, 0,
+            "size verification must not read the remote file back"
+        );
+        assert_eq!(
+            guard.read_opens, 0,
+            "size verification must not open a remote read handle"
+        );
+        assert!(
+            guard
+                .write_request_sizes
+                .iter()
+                .all(|size| *size <= 128 * 1024)
+        );
+        assert!(
+            guard
+                .write_request_sizes
+                .iter()
+                .any(|size| *size > 32 * 1024),
+            "tuned session should use write packets larger than the 32 KiB default: {:?}",
+            guard.write_request_sizes
+        );
+    }
+
+    #[tokio::test]
+    async fn sha256_verified_upload_still_reads_back_for_compatibility() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("artifact.bin");
+        let payload = test_payload(192 * 1024);
+        std::fs::write(&source, &payload).unwrap();
+
+        let state = Arc::new(Mutex::new(MemorySftpState::default()));
+        let (client, server) = duplex(512 * 1024);
+        russh_sftp::server::run(server, MemorySftp::new(Arc::clone(&state))).await;
+
+        let options = SftpTransferOptions {
+            chunk_size_bytes: 64 * 1024,
+            max_bytes: 4 * 1024 * 1024,
+            verify: TransferVerifyMode::Sha256,
+            resume: false,
+            overwrite: true,
+            rate_limit_bps: None,
+        };
+        let mut progress = |_transferred: u64, _total: u64| {};
+        let outcome = sftp_put_on_stream(
+            client,
+            source.to_str().unwrap(),
+            "/tmp/artifact.bin",
+            options,
+            SftpSessionConfig::default(),
+            None,
+            &mut progress,
+        )
+        .await
+        .unwrap();
+
+        let guard = state.lock().unwrap();
+        assert_eq!(outcome.verified_by, TransferVerifyMode::Sha256);
+        assert_eq!(guard.files.get("/tmp/artifact.bin"), Some(&payload));
+        assert!(
+            guard.read_requests > 0,
+            "sha256 verification keeps reading back the remote file"
+        );
     }
 }
