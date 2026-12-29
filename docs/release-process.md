@@ -62,6 +62,10 @@ xvfb-run -a timeout 8s skein-gui || true
 # 自动下载并 SHA-256 校验 Wintun 0.14.1
 .\scripts\package-windows.ps1
 
+# 默认经 WSL Kali 构建并随包 Linux Agent/Server（预构建时传入两个路径）
+.\scripts\stage-linux-sidecars.ps1
+.\scripts\stage-linux-sidecars.ps1 -AgentBinary C:\path\skein-agent -ServerBinary C:\path\skein-server
+
 # 自备 Wintun / 离线
 .\scripts\package-windows.ps1 -WintunDll C:\deps\wintun.dll
 
@@ -72,14 +76,15 @@ $env:SKEIN_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
 
 脚本流程：
 
-1. 构建前端与 release 二进制；
+1. 构建前端与 release 二进制；默认调用 `stage-linux-sidecars.ps1` 经 WSL 构建 `x86_64-unknown-linux-musl` 的 `skein-agent`/`skein-server` 到 gitignore 的 `crates/skein-gui/tauri-resources/linux/`（`-SkipLinuxSidecars` 可跳过）；
 2. 将 `skein-daemon.exe`、`skein.exe` 以 Tauri sidecar 形式暂存（目标 triple 后缀），GUI 可在同目录发现 daemon/CLI；
 3. 通过 `fetch-wintun.ps1` 固定校验 Wintun ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256；以 Tauri resource 映射放到安装目录资源根（可执行文件同目录），`LoadLibraryW("wintun.dll")` 可命中；
-4. `cargo/tauri build --config <override> --bundles nsis,msi`：
+4. 以 Tauri resource 映射把 `linux/skein-agent`、`linux/skein-server` 放入安装资源并在便携 zip 复制 `linux/` 目录；
+5. `cargo/tauri build --config <override> --bundles nsis,msi`：
    - NSIS：`currentUser`、中英语言选择、WebView2 `downloadBootstrapper`（静默）、`deploy/windows/nsis-hooks.nsh`；
    - MSI：WiX `en-US`/`zh-CN`，`allowDowngrades=false`；
-5. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`；
-6. 生成便携 zip 与 `dist/windows/SHA256SUMS.txt`。
+6. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`；
+7. 生成便携 zip 与 `dist/windows/SHA256SUMS.txt`。
 
 Windows 原生已实际执行并验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携 zip 与 SHA256SUMS、NSIS currentUser 安装/覆盖升级/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell（`portable-pty`/ConPTY，3 项端到端测试）、SFTP 目录列表契约/前端目录浏览与目标侧代理引擎/服务绑定契约，以及当前基线 201 项可运行 Rust / 16 个文件 / 53 项前端测试（见 `docs/operations/windows-acceptance.md`）；2026-12-27 管理员验收通过单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期与 MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP，见该文档第 15 节）；WSL Kali Linux（root）补充验证了真实 OpenSSH `sftp.list` 与真实 TUN/netns 双节点 loopback 代理。仍未在 Windows 实机验证：Windows 真实 Wintun 跨机数据面/代理路径、WebView2 引导器真实下载安装（本机已预装 WebView2）以及 Authenticode 验签（无签名证书）。
 

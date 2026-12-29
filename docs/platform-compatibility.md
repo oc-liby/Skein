@@ -101,6 +101,7 @@ cargo check -p skein-network -p skein-agent -p skein-core -p skein-store \
 - Rust MSVC 工具链（推荐 `x86_64-pc-windows-msvc`）+ Visual Studio Build Tools（C++）；Tauri 2 使用系统 WebView2 Runtime（Windows 11 预装，Windows 10 需引导安装）。
 - 当前已在 Windows 10 19045 x64 原生（非管理员 + 2026-12-27 管理员提权）完成：Rust 1.100.1 + MSVC 14.44 + Windows 11 SDK 10.0.22621 + Node 26.12.1；`cargo fmt/test/clippy`（201 项可运行 Rust 测试）、前端 16 个文件 / 53 项测试与 Vite 构建、`scripts/package-windows.ps1`（NSIS/MSI/便携 zip）全部通过（详见 `docs/operations/windows-acceptance.md`）。
 - 已验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/一键启动 daemon/已运行 daemon 自动连接、托盘窗口注册与关闭到托盘、单实例激活、`--minimized`、HKCU 自启、Named Pipe 仅当前用户 DACL 与令牌文件受保护 ACL、本机 PTY shell（`portable-pty`/ConPTY）、`skein-server`/`skein-agent`/daemon `--no-tun` 双节点直连 QUIC 与 VIP 分配；2026-12-27 管理员提权验收通过真实 Wintun 单机网卡/IP/路由/MTU/metric/清理、WinSW `install/start/status/uninstall`、MSI `perMachine` 安装/卸载（28 PASS / 0 FAIL / 0 SKIP）。
+- 2026-12-30 GUI 批次补充：Windows 打包脚本默认经 WSL 构建并随包携带 `linux/skein-agent` 与 `linux/skein-server`（`crates/skein-gui/tauri-resources/` 已 gitignore，不入库），便携 zip 含 `linux/`；Windows GUI 一键部署 Linux SSH 主机时自动定位并校验 ELF/PE/Mach-O 文件头，缺失时明确报错并可手填路径。导出平台判定、Linux 二进制自动定位、部署前置与多服务器选择已有自动化测试；**未重新打包并做实机 GUI 点击复验**。
 - 仍待完成：
   1. Windows 真实 Wintun 跨机数据面/转发与目标侧 `loopback_proxy` 跨机路径（本次只验证单机适配器/IP/路由/清理与本地协调连接）；
   2. 数据库文件 ACL 的额外运行时校验（当前依赖用户数据目录 ACL）；
@@ -155,7 +156,7 @@ npm test --prefix crates/skein-gui/frontend
 - M4 真实双节点转发集成测试（`crates/skein-cli/tests/m4_forward.rs`）：宿主节点（TUN）+ 独立 `ip netns` 目标节点（TUN）+ 本地 TCP/UDP echo 服务，验证直连与仅中继路径下 `127.0.0.1:<local_port>` 转发、长连接跨中继→直连升级、对端离线 `degraded` 与自动恢复、虚拟局域网断开 `failed` 与重连恢复、策略拒绝/端口冲突错误码、显式非回环确认与审计、服务引用保护、指数快照 `seq`、事件全序列、端口释放，以及转发启停前后宿主/netns 网卡与默认路由不变；
 - Windows 目标上完整 workspace（含 daemon/store/CLI/GUI、`russh`、`russh-sftp`、Windows ACL FFI、`keyring` Windows 后端、Wintun 代码路径）历史 M4 阶段曾通过交叉编译；**后续已在 Windows 10 原生实机运行，见本文末尾“Windows 原生实测补充（2026-12-25）”与 `docs/operations/windows-acceptance.md`**；
 - macOS 目标上 `skein-network`（含 utun 代码路径）、`skein-agent`、`skein-core`、`skein-store`、`skein-daemon` 与 `skein-cli` 交叉检查通过（按 §4.3 环境变量用主机 ABI 编译 C 依赖）；`skein-gui` 的 Apple SDK 依赖、Keychain/utun/转发路径的原生运行未在本环境验证，需在 macOS CI/原生环境补充；
-- 阶段四 GUI 在 Linux Xvfb + D-Bus 下真实启动 daemon 与 GUI，验证 health/version、CLI 写入后 GUI 实时同步（host/group 事件）、主机 CRUD 与连通性测试、凭据掩码单向导入且 SQLite/保险库无明文、真实 `sshd` 多标签终端交互与 fit resize、SFTP 512 KiB 上传与 SHA-256 校验、操作/事件/审计展示、主题与语言切换、单实例激活信号与窗口状态；M4 新增虚拟局域网与 P2P 转发页面通过类型检查、25 项前端单测与生产构建，并复用同一事件/RPC 桥接；未在真实托盘桌面环境做 M4 页面鼠标点击/多显示器验证。该条为历史 Linux 记录；Windows 原生 GUI 生命周期后续已实测（见文末），macOS 原生桌面仍未运行；
+- 阶段四 GUI 在 Linux Xvfb + D-Bus 下真实启动 daemon 与 GUI，验证 health/version、CLI 写入后 GUI 实时同步（host/group 事件）、主机 CRUD 与连通性测试、凭据掩码单向导入且 SQLite/保险库无明文、真实 `sshd` 多标签终端交互与 fit resize、SFTP 512 KiB 上传与 SHA-256 校验、操作/事件/审计展示、主题与语言切换、单实例激活信号与窗口状态；M4 新增虚拟局域网与 P2P 内网穿透页面通过类型检查、25 项前端单测与生产构建，并复用同一事件/RPC 桥接；未在真实托盘桌面环境做 M4 页面鼠标点击/多显示器验证。该条为历史 Linux 记录；Windows 原生 GUI 生命周期后续已实测（见文末），macOS 原生桌面仍未运行；
 - 远端 SFTP 目录浏览已实现（`sftp.list`/`skein sftp ls`/GUI 目录浏览器；Windows 契约、核心排序/权限单测与前端导航测试通过；WSL Kali Linux 真实 OpenSSH 目录列表集成测试通过）；导出 JSON/NDJSON 由 `save_export_file` 写入系统下载目录（不可用时回退到应用数据目录）、避免同名覆盖并在 UI 返回实际路径，Linux 已验证写入逻辑，Windows/macOS 待原生实测。
 
 ### M5 本机实测补充（2026-12-21，Linux x86_64 容器，Rust 1.100.1）

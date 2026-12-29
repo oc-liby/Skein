@@ -108,6 +108,8 @@
 | `network.connect`/`network.disconnect` | `success` / `dry_run` / `replayed` | 分发层（只记 network_id/node_name/URL/模式/是否需注册，不记令牌） |
 | `network.token.create` | `success` / `dry_run` | 分发层（只记 token_id/network/tenant/expires/max_uses，不含 token 明文） |
 | `network.set_direct_mode` | `success` / `dry_run` / `replayed` | 分发层（只记 direct_mode） |
+| `network.server.list/create/update/delete` | `success` / `dry_run` / `replayed` / `failure` | 分发层（只记 id/名称/URL/网络/`admin_configured`/deleted；不记 `admin_*_file` 路径或证书内容；list 只读不写审计） |
+| `network.server.deploy` 启动 | `success` / `dry_run` | 分发层（主机 ID、服务器名、公网地址、网络名、端口、`force`、二进制大小/架构/SHA-256；不记 Admin 密钥/令牌/文件内容） |
 | `sftp.list` | `success` / `dry_run` / `failure` | 分发层（记目标 host/session、路径、返回/总条数、是否截断、上限/超时；不记文件内容） |
 | `service.create/update/delete` | `success` / `dry_run` / `replayed` | 分发层（记 service_id/名称/节点/协议/目标 VIP/端口与 `target_binding`；更新记录 patch；策略拒绝在失败审计中记录 `error_code=permission_denied`） |
 | `forward.create/update/delete/start/stop` | `success` / `dry_run` / `replayed` | 分发层（记 forward_id/service_id、监听地址/端口、并发/空闲限制、`allow_non_loopback`、状态；不记载荷；端口冲突/策略拒绝在失败审计中记录稳定 error_code） |
@@ -137,7 +139,7 @@
 - **健康检查**：`system.health`（CLI `skein health --json`、GUI 控制台）返回：
   - 状态（`ok`/`degraded`）、版本、API 版本、协议版本；
   - PID、uptime、存储 `ok` 与 schema 版本；
-  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.server.nodes`/`network.group`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.traffic.history`/`forward.events`/`metrics`）与可选 `metrics_listen`。
+  - 活跃 IPC 连接数、event seq、运行中操作数、能力集（含 `credentials`/`sessions`/`pty`/`ssh`/`exec`/`sftp`/`sftp.list`/`proxy`/`proxy_jump`/`settings`/`audit`/`event.replay`/`diagnose`/`network`/`network.connect`/`network.disconnect`/`network.status`/`network.set_direct_mode`/`network.node.list`/`network.server`/`network.server.crud`/`network.server.deploy`/`network.server.nodes`/`network.group`/`network.token.create`/`network.vip.list`/`node.enroll`/`node.deploy`/`node.install_command`/`node.revoke`/`service`/`forward`/`forward.start`/`forward.stop`/`forward.status`/`forward.traffic.history`/`forward.events`/`metrics`）与可选 `metrics_listen`。
   - 会话快照：`kind`（`ssh`/`local`）、本机会话 `shell`、`status`、PTY 尺寸、编码、环形缓冲 offset/丢弃字节、输出 chunk seq、重连次数、最后错误、主机密钥指纹。
 - **结构化诊断**：`system.diagnose` / `skein diagnose --json` 返回脱敏版本、daemon、SQLite（schema/journal/大小/表计数）、凭据后端状态、事件保留边界与最近 512 条脱敏日志；日志捕获同时覆盖 `tracing` layer（daemon 进程）与关键控制面显式记录。
 - **桌面生命周期诊断（M6）**：`skein-gui` 的 `daemon_control_status` 报告 daemon 是否运行、系统服务安装/活跃状态、可执行文件路径、启动方式与登录自启状态；daemon 启动时逐个记录会话检查点恢复成功/失败原因。
@@ -153,7 +155,7 @@
   - 弱状态：`skein_server_shared_state_up`、`skein_server_shared_state_degraded`、`skein_server_shared_state_errors_total`；`/status` 新增 `shared_state: {backend, up, degraded, errors_total}`。外部后端凭据只从 `shared_state.password_file` 读取，不进入日志、状态或指标；键内容（含短期中继票据）不导出到指标标签。
   - `health_listen`（默认 `127.0.0.1:8080`）提供 `/livez`、`/readyz`（排水或未就绪返回 503）与 `/status`（JSON 实例状态）；`metrics_listen` 也提供 `/status`。
   - `health_listen`、`metrics_listen` 与 `rollout.admin_listen` 默认并在配置校验中强制为回环地址（`127.0.0.1`/`::1`）；仅容器/K8s 配置显式设置 `observability.allow_non_loopback_management=true` 时才允许容器内部全接口监听，宿主端口/NetworkPolicy 必须阻止公网访问 7445/8080/9100。
-  - 协调/中继结构化日志记录 `instance_id`、region、错误码、节点/会话 ID、字节数与耗时，不记录载荷、令牌、Admin 私钥或组管理请求中的 Admin 文件路径/内容。
+  - 协调/中继结构化日志记录 `instance_id`、region、错误码、节点/会话 ID、字节数与耗时，不记录载荷、令牌、Admin 私钥或组管理/服务器部署请求中的 Admin 文件路径/内容。daemon 的 `network.server.deploy` 日志只记录主机 ID/服务器元数据/二进制大小与哈希/错误码，不打印 downloaded 文件内容或 SSH 私钥。
 - **daemon 本地 Prometheus `/metrics`（只读）**：`skein-daemon --metrics-listen`（默认 `127.0.0.1:9187`，`off`/`none` 禁用，或 `SKEIN_DAEMON_METRICS_LISTEN`）在**仅回环地址**启动只读 HTTP 监听（非回环配置以 `validation_failed` 拒绝；端口被占用时记录 warning 并禁用监听，不影响 daemon 核心；仅响应 `GET /metrics`，其它路径 404、其它方法 405，不提供业务 Web API）。实际监听地址写入 `system.health.metrics_listen`。指标包括：`skein_daemon_build_info{version}`、`skein_daemon_uptime_seconds`、`skein_daemon_schema_version`、`skein_daemon_ipc_connections_active`、`skein_daemon_event_seq`、`skein_daemon_event_subscribers`、`skein_daemon_operations_running`、`skein_daemon_forward_*`（连接/拒绝/字节/数据报聚合与历史样本数）、`skein_daemon_rpc_requests_total`/`skein_daemon_rpc_errors_total`/`skein_daemon_idempotent_replays_total`，以及按方法的 `skein_daemon_rpc_method_requests_total{method}`、`skein_daemon_rpc_request_duration_seconds{method}`（直方图）、`skein_daemon_rpc_method_errors_total{method,code}`。方法标签只使用 `methods::ALL` 白名单，未知方法归一为 `unknown`（防止高基数）；不包含密钥、路径、参数或载荷。
 - **指标埋点位置**：IPC 连接数、事件 seq、运行中操作数同时通过 `system.health` 与 daemon `/metrics` 暴露；daemon RPC 计数/延迟/错误在 `Dispatcher::dispatch` 统一记录。
 

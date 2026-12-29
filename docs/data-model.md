@@ -15,7 +15,7 @@ PRAGMA temp_store = MEMORY;
 ```
 
 - 并发模型：daemon 内单连接由 `Mutex` 保护；写事务使用 `BEGIN IMMEDIATE` 串行化。桌面单用户场景优先保证一致性与可预测性，而不是多写并发吞吐。
-- schema 当前版本：**11**（`PRAGMA user_version = 11`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`），`0010_forward_traffic.sql` 增加 `forward_traffic_samples`，`0011_network_mesh_groups.sql` 新增本地 `network_mesh_groups` 表；均只新增表/列/索引（或删除时级联），不修改旧列语义。
+- schema 当前版本：**12**（`PRAGMA user_version = 12`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`），`0010_forward_traffic.sql` 增加 `forward_traffic_samples`，`0011_network_mesh_groups.sql` 新增本地 `network_mesh_groups` 表，`0012_network_servers.sql` 新增本地 `network_servers` 表（含托管 SSH Admin 隧道元数据）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
 
 ## 2. 迁移机制
 
@@ -39,7 +39,7 @@ CREATE TABLE schema_migrations (
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
 - 迁移 SQL 保持原文以兼容旧库：产品由 Vela 更名为 Skein 时，已发布迁移保留 `f5c12dc` 的原始字节（含 `-- Vela schema vN` 注释）与 LF 行尾，不随产品名调整；校验同时兼容旧 Windows 构建的 CRLF 行尾校验和，但历史迁移文件本身不得修改。
 
-## 3. 当前 schema（v11）
+## 3. 当前 schema（v12）
 
 ### 3.1 `groups`
 
@@ -348,8 +348,39 @@ CREATE TABLE network_mesh_groups (
 ```
 
 - 单行表（`id = 1`）只记录本机最近一次通过 `network.connect` 选择的小网组名、成员与 `all_nodes` 标志，用于 `NetworkStatus.mesh_group` 展示与 `auto_connect` 恢复时的本地提示；服务端 `network_groups` 仍是成员关系的权威来源。
-- **不保存** Admin 证书/私钥、口令、私钥口令或注册令牌；Admin TLS 材料只在单次 RPC 调用期间从调用方提供的文件路径读取，不写入数据库、审计、事件或日志。
+- 本表**不保存** Admin 证书/私钥、口令、私钥口令或注册令牌；Admin TLS 内容只在单次 RPC 调用期间从调用方提供的文件路径读取，不写入数据库、审计、事件或日志。用户显式保存的服务器配置仅在 `network_servers` 表中保存 `admin_*_file` 本地路径（仍不保存文件内容）。
 - `0011` 迁移由 `skein-store` 固定 SHA-256 校验；`0001`–`0010` 保持已发布字节不变。
+
+### 3.10.2 `network_servers`（v12 新增）
+
+```sql
+CREATE TABLE network_servers (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    coordination_url TEXT NOT NULL,
+    relay_url TEXT,
+    failover_coordination_urls_json TEXT NOT NULL DEFAULT '[]',
+    failover_relay_urls_json TEXT NOT NULL DEFAULT '[]',
+    ca_file TEXT,
+    network_id TEXT,
+    network_name TEXT,
+    admin_url TEXT,
+    admin_cert_file TEXT,
+    admin_key_file TEXT,
+    admin_ca_file TEXT,
+    ssh_host_id TEXT,
+    admin_remote_host TEXT,
+    admin_remote_port INTEGER,
+    tunnel_local_port INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+```
+
+- 保存用户在 GUI 中添加的多条协调服务器配置；`network.server.list/create/update/delete` 读写本表。`admin_*_file`/`ca_file` 只保存本地文件路径，证书、私钥、口令与令牌**内容**不进入本表；凭据路径不出现在审计/事件/日志或 localStorage。
+- `ssh_host_id`/`admin_remote_host`/`admin_remote_port`/`tunnel_local_port` 只在 `network.server.deploy` 一键部署成功后写入，用于 daemon 启动时重新建立仅监听 `127.0.0.1` 的 SSH 本地 Admin 隧道并更新 `admin_url`；手工添加的服务器这些列为 `NULL`。
+- 一键部署拉回的 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 位于 `<data_dir>/servers/<server_id>/`（Unix 目录 `0700`、文件 `0600`），DB 只保存路径；`network.server.deploy` 失败不写入本表。
+- `0012` 迁移校验和固定为 `0fba55c1145ce88974757b8f51d9494979a6ed3ab92da395429960d17dba3cf6`；`0001`–`0011` 字节不变。
 
 ### 3.11 `services`（M4 新增）
 
@@ -572,8 +603,8 @@ CREATE TABLE sessions (
 | 凭据 | 元数据表已启用、信封加密保险库、引用存在性校验、单向 CLI 导入、DEK/KEK 手工与周期轮换、Argon2id 加密迁移包 | 真实 OS Keychain 轮换桌面端实测 |
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*`；转发流量另以 `forward_traffic_samples` 周期落库并可查询 | 归档/压缩与哈希链（后续） |
-| 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `network_mesh_groups`（v11 本地小网提示）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计/小网组在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
+| 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`、`network.server.deploy` | 更多网络运维操作（M5） |
+| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `network_mesh_groups`（v11 本地小网提示）+ `network_servers`（v12 多服务器配置与托管 SSH Admin 隧道元数据）+ `<data_dir>/network/` 节点材料 + `<data_dir>/servers/<id>/` 部署拉回的 CA/Admin 文件路径；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计/小网组在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。

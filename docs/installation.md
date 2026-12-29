@@ -58,13 +58,13 @@ skein-daemon --data-dir /tmp/skein-demo --log info
 
 托盘菜单包含：连接状态、显示 Skein、启动守护进程、重新连接守护进程、开机自启、重置窗口位置、退出 Skein。关闭窗口默认隐藏到托盘，不退出 daemon；单实例激活、托盘左键或任务栏恢复会先取消最小化再显示并聚焦已有窗口。窗口最小化时不会覆盖上次保存的尺寸与位置，启动时若保存位置不在任一显示器工作区内会回退为居中显示。Windows 下 GUI 探测服务与读写自启项时隐藏控制台窗口，不闪烁黑框。
 
-GUI 侧栏一级入口为 **开始 / SSH 连接 / 虚拟局域网 / P2P 转发 / 设置**。SSH 连接页内可切换 **主机 / 终端会话 / 文件传输**；点主机卡片“连接”直接打开终端，点“新建 SSH 连接”可粘贴 `user@host:port` 自动拆分并完成三步向导（地址 → 认证并测试连接 → 保存并打开终端），分组、标签、导入导出与跳板/代理等高级项收在折叠区。P2P 转发页默认是“选目标节点 → 选常用/填远程端口 → 自动建议空闲本机端口 → 创建并开启”的三步表单与精简列表；服务定义、协议/绑定地址、`target_binding`、目标策略、实时连接/路径详情、流量历史、目标代理与事件审计收在默认折叠的“高级”区。设置页默认只显示外观、语言、守护进程与开机自启；“高级 / 安全与维护”统一进入凭据保险库、操作中心、软件更新与诊断版本，底层参数和诊断详情默认折叠。
+GUI 侧栏一级入口为 **开始 / SSH 连接 / 虚拟局域网 / P2P 内网穿透 / 设置**。SSH 连接页内可切换 **主机 / 终端会话 / 文件传输**；点主机卡片“连接”直接打开终端，点“新建 SSH 连接”可粘贴 `user@host:port` 自动拆分并完成三步向导（地址 → 认证并测试连接 → 保存并打开终端），分组、标签、导入导出与跳板/代理等高级项收在折叠区；主机卡片菜单/详情提供「一键部署 Agent」（需先在虚拟局域网连接服务器并加载节点目录，多服务器可选目标服务器）与「一键部署中继服务器」。虚拟局域网页进入即显示「服务器列表」与「添加服务器」/「从 SSH 主机一键部署」：服务器行可连接/断开、编辑、删除；“连接”只测试连通性并读取节点目录，不 enroll、不建 TUN、不分配本机 IP；连接后显示在线节点目录，支持多选节点组建小网，在线节点右键「尝试开启 P2P」并在成功后携带预选节点进入 P2P 内网穿透页；Agent/P2P 结果的「连接参数」不含协调/中继地址。P2P 内网穿透页默认是“选目标节点 → 选常用/填远程端口 → 自动建议空闲本机端口 → 创建并开启”的三步表单与规则列表，活动规则展示节点名、`node_id`、VIP、在线状态、P2P 路径与本机访问地址；服务定义、协议/绑定地址、`target_binding`、目标策略、实时连接/路径详情、流量历史、目标代理与事件审计收在默认折叠的“高级”区。设置页默认只显示外观、语言、守护进程与开机自启；“高级 / 安全与维护”统一进入凭据保险库、操作中心、软件更新与诊断版本，底层参数和诊断详情默认折叠。
 
 ### 2.3.1 本地只读指标与转发流量历史
 
 - `skein-daemon` 默认在 `127.0.0.1:9187` 启动 Prometheus 文本端点 `GET /metrics`；`--metrics-listen 127.0.0.1:<port>` 或 `SKEIN_DAEMON_METRICS_LISTEN` 可覆盖，`off`/`none` 禁用。监听地址必须是回环地址（非回环配置被拒绝）；端口占用时只记录 warning 并禁用指标监听，不影响 daemon 核心。实际地址写入 `skein health` / `system.health` 的 `metrics_listen`。端点只提供 `GET /metrics`，不提供业务 Web API。
 - 指标覆盖 RPC 方法请求数/错误码/延迟直方图、幂等重放、IPC 连接、事件 seq/订阅者、运行中操作、转发连接/字节/数据报聚合与历史样本数；README 与 `docs/security-observability.md` 列出完整指标名。
-- 转发流量历史由 daemon 周期落库：`forward.traffic_sample_interval_s`（默认 10 秒）控制采样间隔，`forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制保留；`skein forward history [FORWARD_ID] [--since RFC3339] [--until RFC3339] [--limit N]`、GUI P2P 转发页“高级 → 流量历史”或 `forward.traffic.history` RPC 查询。实时流量仍以 `forward.traffic` 事件与 `forward status` 为准。
+- 内网穿透流量历史由 daemon 周期落库：`forward.traffic_sample_interval_s`（默认 10 秒）控制采样间隔，`forward.traffic_retention_max_rows`（默认 50000）与 `forward.traffic_retention_max_age_hours`（默认 168，0 关闭年龄清理）控制保留；`skein forward history [FORWARD_ID] [--since RFC3339] [--until RFC3339] [--limit N]`、GUI P2P 内网穿透页“高级 → 流量历史”或 `forward.traffic.history` RPC 查询。实时流量仍以 `forward.traffic` 事件与 `forward status` 为准。
 
 ### 2.4 用户级 systemd 服务（推荐桌面用户）
 
@@ -81,7 +81,7 @@ scripts/install-daemon.sh status --mode user
 scripts/install-daemon.sh uninstall --mode user
 ```
 
-用户级服务不提升权限；它适合 SSH 管理、会话、SFTP、P2P 端口转发与 CLI/AI 控制。若需要创建 TUN 虚拟网卡，使用系统服务或为 `skein-daemon` 配置受控的 `CAP_NET_ADMIN`。
+用户级服务不提升权限；它适合 SSH 管理、会话、SFTP、P2P 内网穿透与 CLI/AI 控制。若需要创建 TUN 虚拟网卡，使用系统服务或为 `skein-daemon` 配置受控的 `CAP_NET_ADMIN`。
 
 ### 2.5 系统级 systemd 服务（可选）
 
@@ -131,6 +131,7 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 - WebView2 使用 `downloadBootstrapper` 引导（需要联网；本机已预装 WebView2 159.0.4402.78，安装器会跳过引导步骤，离线/无 WebView2 环境的引导安装未实机验证）；
 - Tauri sidecar 会把 `skein-daemon.exe` 与 `skein.exe` 安装到应用目录；GUI 在应用同目录查找 daemon；
 - Wintun：`scripts/fetch-wintun.ps1` 下载官方 Wintun 0.14.1、固定校验 ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256，打包脚本把 `wintun.dll` 和许可证作为资源放在资源根目录（即安装后 `skein-gui.exe` 同目录），因此 `LoadLibraryW("wintun.dll")` 可直接加载；`deploy/windows/nsis-hooks.nsh` 也兼容复制 `resources\wintun.dll`。
+- Linux 随包 sidecar：打包脚本默认调用 `scripts\stage-linux-sidecars.ps1`，经 WSL（默认 `kali`）构建 `x86_64-unknown-linux-musl` 的 `skein-agent` 与 `skein-server` 到 `crates\skein-gui\tauri-resources\linux\`（已 gitignore，不提交二进制）；安装包资源映射为 `linux/skein-agent`、`linux/skein-server`，便携 zip 也包含 `linux/` 目录。Windows GUI 一键部署 Linux SSH 主机时无需手填路径：daemon 会从显式路径/`SKEIN_AGENT_BIN`/`SKEIN_SERVER_BIN`、可执行文件同目录、`linux/`、`bin/`、`resources/` 与 `PATH` 自动定位并校验 ELF 文件头；缺失时明确报错，可在高级选项手动填写路径。也可先单独运行 `scripts\stage-linux-sidecars.ps1`，或传入 `-AgentBinary`/`-ServerBinary` 使用预构建二进制；`-SkipLinuxSidecars` 可跳过该步骤。
 
 ```powershell
 .\scripts\package-windows.ps1
@@ -138,6 +139,10 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 .\scripts\package-windows.ps1 -WintunDll C:\path\to\wintun.dll
 # 或明确跳过 Wintun（仅 SSH/SFTP/转发，无虚拟局域网 TUN）：
 .\scripts\package-windows.ps1 -SkipWintun
+# 仅重新打包已有 Linux sidecar（先运行 staging 脚本）：
+.\scripts\package-windows.ps1 -SkipBuild
+# 明确不携带 Linux sidecar（Windows 端一键部署 Linux 时改用手动路径）：
+.\scripts\package-windows.ps1 -SkipLinuxSidecars
 ```
 
 已在 Windows 10 x64 原生（非管理员 + 2026-12-27 管理员提权）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）；`skein-agent`/`skein-server`/daemon `--no-tun` 原生运行通过；2026-12-27 管理员验收通过 MSI `perMachine` 安装/卸载、WinSW 服务生命周期与真实 Wintun 单机网卡/IP/路由/MTU/metric/清理（28 PASS / 0 FAIL / 0 SKIP，见 `docs/operations/windows-acceptance.md` 第 15 节）。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Skein\Skein` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Skein`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。

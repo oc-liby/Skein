@@ -271,6 +271,8 @@ Node                                     Coordinator
 - 服务器证书 `server.crt`/`server.key`；中继票据签名密钥 `ticket.key`/`ticket.pub`；
 - `server.json`（配置）与 `server.db`（SQLite 状态）。
 
+`skein-server --json quickstart --background --public-host <host>` 的报告包含 `network_id`、`network_name`、`coordination_url`/`relay_url`、`ca_cert_file`、`admin_cert_file`/`admin_key_file`/`admin_ca_file`、`admin_listen`、`pid`、`log_file` 与 `ready`，供 GUI `network.server.deploy` 校验、拉回文件并保存服务器列表；Admin/健康/指标仍只监听回环。
+
 运行与运维子命令：
 
 ```bash

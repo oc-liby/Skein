@@ -263,9 +263,10 @@ cargo check -p skein-ipc -p skein-cli -p skein-agent -p skein-server --target x8
 ### 交付
 
 - [x] 完整 GUI：主机/分组、凭据、多标签会话、SFTP、操作中心、审计/日志、设置、主题与中英文、虚拟局域网/转发页面；
-- [x] GUI 界面重构批次 1（2026-12-29，仅自动化验证，未重新打包实机复验）：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 转发/设置）；开始页 3 张任务卡 + 精简状态 + 最近主机一键连接/空状态；SSH 连接页主机卡片、默认折叠的管理面板与 `user@host:port` 自动拆分三步向导（认证/测试连接/保存并打开终端、高级选项折叠）；终端会话与文件传输作为 SSH 连接二级分区，凭据保险库与操作中心并入设置子页；前端测试 22 个文件 / 78 项通过；
+- [x] GUI 界面重构批次 1（2026-12-29，仅自动化验证，未重新打包实机复验）：侧栏收敛为 5 个一级入口（开始/SSH 连接/虚拟局域网/P2P 内网穿透/设置）；开始页 3 张任务卡 + 精简状态 + 最近主机一键连接/空状态；SSH 连接页主机卡片、默认折叠的管理面板与 `user@host:port` 自动拆分三步向导（认证/测试连接/保存并打开终端、高级选项折叠）；终端会话与文件传输作为 SSH 连接二级分区，凭据保险库与操作中心并入设置子页；前端测试 22 个文件 / 78 项通过；
 - [x] GUI 界面重构批次 2（2026-12-29，仅自动化验证，未重新打包实机复验）：虚拟局域网页改为 3 步向导（服务器测试/保存、单文件 Agent 导出/打开文件夹/复制启动命令/SSH 部署、连接与节点状态），CA/网络 ID/租户/多端点与诊断等进阶项默认折叠；`skein-agent` 支持无配置文件单二进制运行与 `--background`；前端新增向导/Agent 测试；
-- [x] GUI 界面重构批次 3（2026-12-29，仅自动化验证，未重新打包与实机点击复验）：P2P 转发默认一句话说明 + “新建转发”三步极简表单（目标节点、常用 Web 8080/SSH 22/RDP 3389 或自填远程端口、自动建议空闲本机端口）→ 一次“创建并开启”（按需复用/创建 service 后调用既有 forward create/start）；精简列表显示映射、状态、直连/中继、流量、启停/复制/编辑/删除与空状态引导；服务定义 CRUD、协议/绑定地址、`target_binding`、目标策略、实时详情、流量历史、目标代理与事件/审计入口保留在默认折叠的“高级”区。设置页默认仅呈现外观/语言/守护进程/开机自启，凭据保险库/操作中心/软件更新/诊断与版本收进“高级 / 安全与维护”，底层参数与“诊断详情”默认折叠；中英文与浅深主题同步；前端测试 27 个文件 / 100 项通过；
+- [x] GUI 界面重构批次 3（2026-12-29，仅自动化验证，未重新打包与实机点击复验）：P2P 内网穿透默认一句话说明 + “新建转发”三步极简表单（目标节点、常用 Web 8080/SSH 22/RDP 3389 或自填远程端口、自动建议空闲本机端口）→ 一次“创建并开启”（按需复用/创建 service 后调用既有 forward create/start）；精简列表显示映射、状态、直连/中继、流量、启停/复制/编辑/删除与空状态引导；服务定义 CRUD、协议/绑定地址、`target_binding`、目标策略、实时详情、流量历史、目标代理与事件/审计入口保留在默认折叠的“高级”区。设置页默认仅呈现外观/语言/守护进程/开机自启，凭据保险库/操作中心/软件更新/诊断与版本收进“高级 / 安全与维护”，底层参数与“诊断详情”默认折叠；中英文与浅深主题同步；前端测试 27 个文件 / 100 项通过；
+- [x] GUI 批次 4 服务器列表、P2P 内网穿透与一键部署（2026-12-30，基于 `56e3d93`，仅自动化验证）：虚拟局域网进入即显示多服务器列表（`network_servers` v12，增删改查 RPC）与添加/从 SSH 主机一键部署；连接只做 `network.test` + 节点目录读取（不自动入网/建 TUN），记住当前/已连接服务器；节点目录支持多选组建小网与在线节点右键「尝试开启 P2P」，展示 direct/relayed 并可携带预选节点进入「P2P 内网穿透」；「P2P 转发」全量改名「P2P 内网穿透」，Agent/P2P 连接参数不含协调/中继（节点名/`node_id`/VIP/在线/P2P 路径/本机地址）；SSH 主机列表/详情一键部署 Agent（需先连接服务器，多服务器可选，自动 token→单文件导出→SSH 启动→目录确认，无需手写服务器地址）与一键部署中继服务器（Linux ELF/架构校验→上传/quickstart→0600 拉回 CA/Admin→仅回环 SSH Admin 隧道→成功后写列表，失败不写）；`skein-server --json quickstart` 增加 `network_name`；新增 `network.server.list/create/update/delete/deploy` RPC 与 `network_servers` 的 SSH Admin 隧道元数据列；同步 ipc/cli/data-model/architecture/network-boundaries/security/deployment/installation/README 文档；真实 Linux VPS SSH 一键部署与 Windows 打包后 GUI 实机点击待复验；
 - [x] 桌面生命周期：单实例激活、关闭到托盘、托盘状态/菜单（显示、启动守护进程、重连、自启、重置窗口、退出）、GUI 检测 daemon/服务并一键启动/自动重连；
 - [x] 开机自启：Linux XDG autostart、macOS LaunchAgent、Windows HKCU Run；`--minimized` 进入托盘；
 - [x] 系统服务：`deploy/systemd/skein-daemon-{user,system}.service`、`deploy/launchd/dev.skein.daemon.plist`、`deploy/windows/skein-daemon-service.xml`；`scripts/install-daemon.sh`、`.ps1` 支持 install/uninstall/status/幂等；
@@ -307,6 +308,6 @@ cargo check -p skein-ipc -p skein-cli -p skein-agent -p skein-server --target x8
 - 不做模拟 GUI 点击的 AI 接口；
 - 不把节点 Agent 设计成 C2 载荷或隐蔽后门；
 - 不并行维护两套打洞/中继/虚拟网卡/默认路由实现；
-- 不混淆“机器互通（虚拟局域网）”与“服务/端口互通（P2P 转发）”；
+- 不混淆“机器互通（虚拟局域网）”与“服务/端口互通（P2P 内网穿透）”；
 - 不在客户端内置官方协调/中继服务器默认地址；
 - 不以“最小可用 demo”为借口跳过错误码、幂等、审计、安全与可观测性。

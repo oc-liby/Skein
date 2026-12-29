@@ -40,6 +40,7 @@ skein-server quickstart --force                       # 仅此开关会重建配
 - **幂等**：已有有效 `server.json`、证书/密钥与数据库时，再次运行不会重建，会保留密钥、已注册节点与令牌并直接启动；如果目录里只有不完整或损坏的旧数据，会报 `conflict` 并提示使用 `--force`，不会静默覆盖。`--force` 会生成新的 CA/票据密钥，现有节点将失效。
 - `--listen` 优先于 `--port`，`--relay-listen` 优先于 `--relay-port`；`--public-host` 同时用于广告地址和 TLS SAN。其余覆盖项（`--region`、`--network-id`、`--network-name`、`--cidr`、`--mtu`、`--metric`、`--server-name`、`--config-out`）与 `init` 语义一致。
 - 默认对外监听 `0.0.0.0:7443/7444`，请在系统防火墙或云安全组放行对应 UDP（QUIC）与 TCP（TLS 回退）端口；管理、健康、指标端口默认仅本机回环可访问。
+- `--json quickstart` 返回 `network_id`、`network_name`、`coordination_url`、`relay_url`、`ca_cert_file`、`admin_cert_file`、`admin_key_file`、`admin_ca_file`、`admin_listen`、日志路径/PID/就绪状态；GUI 一键部署据此生成服务器列表条目。
 - **验证范围**：零参数解析、默认目录/配置/双 SAN/广告 URL、幂等与 `--force` 已由单元测试、Windows 本机 CLI 集成测试及前台/后台启动冒烟覆盖；**尚未在真实 Linux/macOS VPS、公网云主机或真实 NAT/防火墙环境中实机验证**。首次上线前请在目标环境检查局域网 IP 检测、端口放行与远程节点接入。进阶多实例、systemd/容器与外部弱状态部署见下文。
 
 ## 1. 角色与部署拓扑
@@ -55,7 +56,7 @@ skein-server quickstart --force                       # 仅此开关会重建配
 - 客户端与服务器分离；客户端只保存用户填写的服务器配置。
 - 协调与中继使用独立监听器；中继只做透明字节转发，不解析 SSH/IP/应用协议；端到端加密在节点之间建立。
 - 所有实例必须使用相同的 `network.network_id`、`network.cidr`、Node CA 与中继票据验签公钥。
-- 虚拟局域网（机器互通）与 P2P 端口转发（服务互通）仍由同一数据面复用，不创建第二张虚拟网卡或默认路由。
+- 虚拟局域网（机器互通）与 P2P 内网穿透（服务互通）仍由同一数据面复用，不创建第二张虚拟网卡或默认路由。
 
 ## 2. 配置与 CLI 概览
 
@@ -247,6 +248,13 @@ systemd 单元停止超时大于默认 `drain_timeout_s`。单机服务器默认
    - 验证后恢复协调服务/防火墙规则。注意：中继兜底路径的**新票据分配/重新配对**依赖协调服务器；协调停机期间只能保证已建立的数据面继续，不保证新建连接或重新打洞。
 
 **验证边界（如实标注）**：上述命令与配置已通过自动化配置校验、回环多节点集成测试（组隔离、多选互见、跨组 `relay.allocate` 拒绝、直连/中继与 Admin 鉴权）和静态文档检查；**真实公网 VPS、真实 NAT 后无公网 IP 上线、外部 7445/8080/9100 网络不可达与停协调端口后的跨机直连持续性尚未在本机环境中实机验证**，首次上线必须按本节在目标网络逐项执行并记录结果。
+
+### 3.2 GUI 一键部署中继服务器与 Agent
+
+- **一键部署中继服务器**：在虚拟局域网页的「服务器列表 → 添加服务器 → 从 SSH 主机一键部署」（也可从 SSH 主机卡片菜单/详情进入）选择已有 SSH 主机；`public_host` 默认取该主机地址且可编辑。daemon 校验 Linux `skein-server` ELF 与目标 `uname -s`/`uname -m` 架构一致后，上传到远端 `~/.local/bin/skein-server` 并执行 `skein-server --json quickstart --background --public-host <host>`（可指定数据目录/端口/`--force`）。成功后拉回 `ca.crt`/`admin.crt`/`admin.key`/`admin-ca.crt` 到本机 `<data_dir>/servers/<server_id>/`（Unix `0600`），为远端仅回环的 Admin 端口建立仅监听 `127.0.0.1` 的 SSH 本地隧道，再把服务器配置写入本地 `network_servers` 表；任一步失败都不会写入服务器列表。`admin_key`/token 内容不进 DB、日志或审计，服务器公网只暴露 7443/7444，7445/8080/9100 保持远端回环。
+- **一键部署 Agent**：SSH 主机列表/详情提供「一键部署 Agent」，但必须先在虚拟局域网连接服务器并加载节点目录；多服务器时选择目标已连接服务器。流程自动完成 `network.token.create` → `node.agent.export`（单文件）→ `node.deploy`（SSH 单文件启动）→ 目录确认。Agent 是单二进制节点程序，用户无需手写服务器地址或配置文件：协调/中继地址、CA、`network_id` 与一次性令牌由流程作为启动参数传给 Agent，首次启动自动注册、领取证书与虚拟 IP 并本地持久化身份。
+- **Windows 自动定位 Linux Agent/Server 与随包资源**：`scripts/package-windows.ps1` 默认调用 `scripts/stage-linux-sidecars.ps1`，经 WSL（默认 `kali`）构建 `x86_64-unknown-linux-musl` 的 `skein-agent`/`skein-server` 到 `crates/skein-gui/tauri-resources/linux/`（目录已 gitignore，二进制不入库），并作为 Tauri `linux/skein-agent`、`linux/skein-server` 资源与便携 zip 的 `linux/` 目录一并发布；`-SkipLinuxSidecars` 可显式跳过。运行时 daemon 按目标平台查找：显式路径 / `SKEIN_AGENT_BIN`（或 `SKEIN_SERVER_BIN`）→ 可执行文件同目录、`linux/`、`bin/`、`resources/`（macOS 含 `Resources`/`Helpers`）→ `PATH`，并校验 ELF/PE/Mach-O 文件头；未找到匹配目标平台的二进制时明确报错，GUI 高级选项仍可手动填写路径。`node.agent.export` 的 `platform`、默认数据目录、日志与停止提示均按实际二进制文件头判定（Windows 宿主导出 Linux ELF 时按 Linux 返回），Wintun 内嵌校验仅用于 Windows 二进制；GUI 一键部署 Agent 自动传入 `platform=linux`。
+- **连接参数口径**：Agent 部署与 P2P 成功结果展示节点名、`node_id`、虚拟 IP（上线后）、在线状态、P2P 路径（`direct`/`relayed`）和本机访问地址（如 `127.0.0.1:<port>`）；**不把协调/中继地址列为连接参数**，它们仅作为 Agent 入网引导信息放在折叠的「部署详情/引导参数」中。服务器一键部署结果则展示服务器返回的协调/中继地址、`network_id`、CA/Admin 文件路径与 SSH 隧道 Admin URL，用于保存和立即连接该服务器。
 
 ## 4. 多实例与多区域
 
