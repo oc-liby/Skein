@@ -66,7 +66,7 @@ skein-server quickstart --force                       # 仅此开关会重建配
 - `relay`（本地中继配置，含 `relay_id`、`listen`、`advertise_url`、`max_sessions`、`ticket_public_key_file`、可选 `ticket_public_key_previous_file`、`region`、`weight`、`priority`）；
 - `relays`（远端中继目录：`relay_id`、`region`、`url`、`max_sessions`、`weight`、`priority`、`enabled`）；
 - `limits`（带宽、并发、会话时长、月度字节、连接速率、待配对会话、黑白名单）；
-- `observability`（metrics/health 监听、日志格式、采样率、OTLP、是否输出按节点标签）；
+- `observability`（metrics/health 监听、日志格式、采样率、OTLP、是否输出按节点标签、`allow_non_loopback_management` 容器显式 opt-in）；
 - `rollout`（排水超时、协议范围、admin 监听、热加载开关、证书/票据 TTL、`instance_id`、`advertise_coordination_url`、`canary`、`canary_traffic_percent`）；
 - `shared_state`（`backend`: `sqlite`（默认）/ `memory` / `redis` / `etcd`，外部端点、`key_prefix`、`username`/`password_file`、`ca_file`、连接/请求超时、`on_unavailable`、实例心跳间隔与 TTL）。
 
@@ -126,27 +126,127 @@ skein-server --json cert ca-cutover status --config /etc/skein/server.json
 
    ```bash
    sudo useradd --system --home /var/lib/skein-server --shell /usr/sbin/nologin skein
-   sudo install -d -o skein -g skein -m 0750 /var/lib/skein-server /etc/skein
+   sudo install -d -o skein -g skein -m 0700 /var/lib/skein-server
+   sudo install -d -o root -g skein -m 0750 /etc/skein
    ```
 
 3. 生成 CA、证书、票据密钥与配置（不要将私钥输出到终端/日志；文件权限应为 `0600`）：
 
    ```bash
-   sudo SKEIN_SERVER_BIN=/usr/local/bin/skein-server \
+   sudo -u skein env SKEIN_SERVER_BIN=/usr/local/bin/skein-server \
      deploy/scripts/gen-certs.sh --data-dir /var/lib/skein-server \
      --server-name coord.example.com --server-name relay.example.com
    ```
 
-4. 按实际地址、区域、中继目录与网络参数编辑 `/etc/skein/coordination.json` 与 `/etc/skein/relay.json`。协调实例配置 `role=signaling_only` 且不要配置 `relay`；中继实例配置 `role=signaling_and_relay` 与 `relay` 段，并设置 `relay.tls.client_ca_file`（强制 mTLS）。
-5. 安装 `deploy/systemd/skein-server-coordination.service` 与 `deploy/systemd/skein-server-relay.service`（单实例便利模式可用 `skein-server.service`），然后：
+4. 将生成的配置安装到 `/etc/skein`（`server.json` 不含私钥内容，私钥仍留在 `0700` 数据目录内且 `0600`）：
+
+   ```bash
+   sudo install -o root -g skein -m 0640 /var/lib/skein-server/server.json /etc/skein/server.json
+   ```
+
+   单机模板使用 `/etc/skein/server.json`。分离部署时按实际地址、区域、中继目录与网络参数编辑 `/etc/skein/coordination.json` 与 `/etc/skein/relay.json`（同样 `root:skein 0640`）。协调实例配置 `role=signaling_only` 且不要配置 `relay`；中继实例配置 `role=signaling_and_relay` 与 `relay` 段，并设置 `relay.tls.client_ca_file`（强制 mTLS）。
+5. 安装 systemd 单元并确保数据目录 `0700`、私钥 `0600`（`install -m 0600` 或 `chmod 0600 /var/lib/skein-server/*.key`）：
+
+   - 单机加固模板：`deploy/linux/skein-server.service`（专用非 root 用户 `skein`、`UMask=0077`、`StateDirectoryMode=0700`、`NoNewPrivileges=true`、`CapabilityBoundingSet=`/`AmbientCapabilities=` 空能力集、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/skein-server`、`PrivateTmp=true`、`PrivateDevices=true`、`ProtectKernel*`、`RestrictAddressFamilies`、`LockPersonality`）；
+   - 协调/中继分离部署：`deploy/systemd/skein-server-coordination.service` 与 `deploy/systemd/skein-server-relay.service`（同样启用上述最小能力与文件系统加固）。
 
    ```bash
    sudo systemctl daemon-reload
-   sudo systemctl enable --now skein-server-coordination skein-server-relay
-   sudo systemctl reload skein-server-coordination   # SIGHUP 触发热加载
+   sudo systemctl enable --now skein-server        # 单机模板
+   # 或分离部署：
+   # sudo systemctl enable --now skein-server-coordination skein-server-relay
+   sudo systemctl is-active skein-server
+   sudo systemctl reload skein-server              # SIGHUP 触发热加载
    ```
 
-systemd 单元已启用 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`RestrictAddressFamilies` 等加固项，停止超时大于默认 `drain_timeout_s`。
+systemd 单元停止超时大于默认 `drain_timeout_s`。单机服务器默认只对外监听 `0.0.0.0:7443`/`0.0.0.0:7444`（UDP+TCP）；`rollout.admin_listen`（7445）、`observability.health_listen`（8080）、`observability.metrics_listen`（9100）必须保持 `127.0.0.1`。仅容器/K8s 在私有容器网络内需要监听全接口时，才显式设置 `observability.allow_non_loopback_management=true`（此时必须通过宿主端口仅绑定回环、NetworkPolicy/安全组确保 7445/8080/9100 不暴露公网）。
+
+### 3.1 启动后验证连接与公网安全检查
+
+以下流程用于单机/VPS 首次上线与变更后复验。示例假设协调 `7443`、中继 `7444`、admin `7445`、health `8080`、metrics `9100`，公网地址为 `<PUBLIC_IP>`，CA 为 `/etc/skein/ca.crt`，网络 ID 为 `<NET_ID>`。
+
+1. **服务存活与本地健康**（在服务器本机执行）：
+
+   ```bash
+   systemctl is-active skein-server                       # 期望 active
+   curl -fsS http://127.0.0.1:8080/livez                  # 期望 ok
+   curl -fsS http://127.0.0.1:8080/readyz                 # 期望 ready；排水时 503
+   sudo -u skein /usr/local/bin/skein-server --json \
+     status --config /etc/skein/server.json --live        # 期望 ready=true，admin mTLS 正常
+   ```
+
+2. **公网端点与延迟**（在另一台已运行 `skein-daemon` 的外网客户端执行）：
+
+   ```bash
+   skein --json network test \
+     --coordination-url quic://<PUBLIC_IP>:7443 \
+     --relay-url quic://<PUBLIC_IP>:7444 \
+     --ca-file /path/to/ca.crt --network-id <NET_ID>
+   ```
+
+   期望 `ok=true`、`network_id` 匹配且返回 `latency_ms`；QUIC 成功即证明 `7443/UDP` 可达，`network test` 的 TCP/TLS 回退路径可另用 `--coordination-url https://<PUBLIC_IP>:7443` 或防火墙放行 `7443/TCP` 验证。中继 `7444` 需在防火墙/云安全组同时放行 UDP 与 TCP（中继可达性在节点连接/申请票据时验证）。
+
+3. **节点上线列表**：
+
+   ```bash
+   # 服务器本机（离线读 server.db，需同一用户权限）
+   sudo -u skein /usr/local/bin/skein-server --json node list \
+     --config /etc/skein/server.json
+
+   # 或经客户端 daemon 的 Admin mTLS 节点目录（Admin 文件仅本机可读；远程访问请走 SSH 本地转发）
+   skein --json network nodes \
+     --server-url https://127.0.0.1:7445 \
+     --admin-cert-file /path/admin.crt --admin-key-file /path/admin.key \
+     --admin-ca-file /path/admin-ca.crt --network-id <NET_ID>
+   ```
+
+   期望已部署节点 `online=true` 并显示 `node_id`、`node_name`、`virtual_ip`；普通节点证书访问 `network nodes`/admin 端口必须失败。
+
+4. **小网连接与路径/TUN 验证**（客户端执行；仅在显式 connect 时 enroll/建 TUN）：
+
+   ```bash
+   skein --json network connect \
+     --network-id <NET_ID> --node-name <THIS_NODE> \
+     --coordination-url quic://<PUBLIC_IP>:7443 \
+     --relay-url quic://<PUBLIC_IP>:7444 \
+     --ca-file /path/to/ca.crt --token-stdin \
+     --node-id <NODE_B> --node-id <NODE_C> --group office \
+     --server-url https://127.0.0.1:7445 \
+     --admin-cert-file /path/admin.crt --admin-key-file /path/admin.key \
+     --admin-ca-file /path/admin-ca.crt
+   skein --json network status
+   ```
+
+   期望 `mesh_group.name="office"` 且成员恰为本机 + 所选节点；`peers[]` 仅包含所选节点，`path` 为 `direct`（P2P 打洞成功）或 `relayed`（回退中继），TUN 启用时 `virtual_interface.present=true`；未选节点执行 `skein network status` 时 `peers` 为空或仅含其自己所在组成员。Admin 可在需要旧式全网互通时显式创建全量组：
+
+   ```bash
+   skein --json network group create --name legacy-all --all-nodes \
+     --server-url https://127.0.0.1:7445 \
+     --admin-cert-file /path/admin.crt --admin-key-file /path/admin.key \
+     --admin-ca-file /path/admin-ca.crt --network-id <NET_ID>
+   ```
+
+5. **公网暴露面检查**（服务器与外部主机）：
+
+   ```bash
+   # 服务器本机：7445/8080/9100 只应绑定 127.0.0.1，7443/7444 对外
+   sudo ss -lntup | grep -E ':(7443|7444|7445|8080|9100)\b'
+   # 外部主机：管理/健康/指标必须超时或被拒绝
+   nc -vz -w 3 <PUBLIC_IP> 7445
+   nc -vz -w 3 <PUBLIC_IP> 8080
+   nc -vz -w 3 <PUBLIC_IP> 9100
+   ```
+
+   期望外部对 7445/8080/9100 均不可达；防火墙/云安全组入站只放行 7443、7444 的 **UDP+TCP**。若使用容器/K8s 的 `allow_non_loopback_management=true`，还必须确认宿主端口仅绑定 127.0.0.1 或集群 NetworkPolicy 仅允许监控/运维命名空间访问，并同样从公网验证 7445/8080/9100 不可达。
+
+6. **直连建立后停协调端口，数据面应继续**：
+
+   - 先在双方 `skein network status` 确认对端 `path="direct"`（或至少 `direct_peers >= 1`）。
+   - 在服务器临时停止协调服务或封禁 7443（如 `sudo systemctl stop skein-server-coordination`；单机模板可临时 `iptables`/`nft` 丢弃 7443 TCP/UDP，注意不要断开管理连接）。
+   - 随后继续通过虚拟 IP 执行 ping/SSH/转发测试：已建立的直连 QUIC 数据面与节点间 E2E 隧道不经过协调/中继，应在协调不可达期间继续传输；`network.status` 可能显示 `reconnecting`，这是信令重连状态，不代表已有直连中断。
+   - 验证后恢复协调服务/防火墙规则。注意：中继兜底路径的**新票据分配/重新配对**依赖协调服务器；协调停机期间只能保证已建立的数据面继续，不保证新建连接或重新打洞。
+
+**验证边界（如实标注）**：上述命令与配置已通过自动化配置校验、回环多节点集成测试（组隔离、多选互见、跨组 `relay.allocate` 拒绝、直连/中继与 Admin 鉴权）和静态文档检查；**真实公网 VPS、真实 NAT 后无公网 IP 上线、外部 7445/8080/9100 网络不可达与停协调端口后的跨机直连持续性尚未在本机环境中实机验证**，首次上线必须按本节在目标网络逐项执行并记录结果。
 
 ## 4. 多实例与多区域
 
@@ -249,6 +349,8 @@ docker compose -f deploy/docker/compose.yaml --profile observability up -d
 
 Compose 内 `otel-collector` 暴露 OTLP/HTTP（4318）与 Prometheus exporter（8889），`prometheus` 抓取四个实例的 `/metrics`（9090）。默认配置关闭 OTLP；需要时在对应实例设置 `SKEIN_OTLP_ENDPOINT=http://otel-collector:4318`（或写入 `observability.otlp_endpoint`）。
 
+容器内进程为让 Docker 端口映射/同网络 Prometheus 可达，`deploy/scripts/bootstrap-cluster.sh` 生成的配置显式设置 `observability.allow_non_loopback_management=true`，同时 `deploy/docker/compose.yaml` 将所有宿主端口映射限定在 `127.0.0.1`。这是本地多实例示例；生产部署不要让 7445/8080/9100 映射到公网接口，并保持外部防火墙 default-deny。
+
 停止与升级：`docker compose stop coord-a` 会发送 SIGTERM，`stop_grace_period: 330s` 大于默认 `drain_timeout_s=300`，实例会先进入排水（`/readyz` 503、通知节点迁移）再等待中继会话结束。
 
 ## 6. Kubernetes
@@ -279,6 +381,7 @@ kubectl apply -k deploy/k8s
 - StatefulSet 名称固定为 `coordination` / `relay`，headless Service DNS 形如 `relay-0.skein-relay-headless.skein-system.svc.cluster.local`；`SKEIN_RELAY_ID=$(POD_NAME)`、`SKEIN_INSTANCE_ID=$(POD_NAME)` 与 `SKEIN_RELAY_ADVERTISE_URL` 使多副本拥有唯一 ID 与地址。`coordinator.json` 的静态 `relays` 与示例中的 `relay-0/1` 对应；新增 relay 副本后如果共享 SQLite，`relay_load` 心跳会自动发现新实例（也可同步更新 ConfigMap）。
 - 外部真实客户端需要可路由的中继/协调地址：将 `SKEIN_RELAY_ADVERTISE_URL`、`SKEIN_COORDINATION_ADVERTISE_URL` 改为外部 DNS/LoadBalancer/NodePort 地址，并按需把 `skein-relay` / `skein-coordination` Service 改为 `LoadBalancer` 或使用 L4 入口。示例中的 ClusterIP 仅适合集群内冒烟。
 - 当前 `networkpolicies` 允许集群内任意来源访问 `7443/7444`、以及任意命名空间访问 `8080/9100`；生产环境应收紧为节点出口 IP 与监控命名空间。
+- K8s ConfigMap 为 Pod 内监听显式设置 `observability.allow_non_loopback_management=true`（Service 探针/ServiceMonitor 需要访问 Pod IP）；这仅限集群内部。不要通过 LoadBalancer/NodePort 暴露 7445/9100/8080，并按上述 NetworkPolicy 收紧来源；从集群外验证这些端口不可达。
 - 多区域部署建议按区域使用独立 StatefulSet（覆盖 `SKEIN_REGION` / `SKEIN_RELAY_REGION`）与独立共享存储；跨区域共享一个 SQLite 文件不适合高延迟链路。
 - 本仓库的开发环境没有 Docker/Kubernetes 运行时，因此上述清单做了 YAML/JSON 静态校验，但**未在本环境实际拉起 Docker 或 K8s 集群验证**。
 
@@ -368,6 +471,8 @@ deploy/scripts/rotate-certs.sh --config /etc/skein/server.json --kind ticket --r
 - `GET /status` → JSON（region、role、instance_id、version、draining、ready、config_generation、uptime、online_nodes、active_relay_sessions）。
 
 `observability.metrics_listen`：`/metrics`（Prometheus 文本）、`/livez`、`/status`。
+
+`observability.health_listen`、`observability.metrics_listen` 与 `rollout.admin_listen` 默认且在校验中要求绑定回环（`127.0.0.1`/`::1`）；仅当显式设置 `observability.allow_non_loopback_management=true`（容器/K8s 内部）时才允许非回环地址。单机/公网入口通常只暴露协调 `7443` 与中继 `7444`（UDP+TCP）。
 
 ### 10.2 Prometheus 指标
 

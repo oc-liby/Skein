@@ -321,12 +321,17 @@ selected_protocol_version_be16
 | `settings.set` | `{key,value}` | `SettingItem` | 支持 | 支持 | schema/范围校验；拒绝明文秘密字段；敏感项只接受 credential_ref/null；写审计与 `settings.updated` 事件 |
 | `audit.list` | `AuditQuery` | `AuditList` | 不支持 | 忽略 | 过滤、分页查询审计；返回前递归脱敏 details |
 | `audit.export` | `AuditQuery` | `AuditList`（供 CLI 逐行输出 NDJSON） | 不支持 | 忽略 | 与 `audit.list` 相同的过滤与脱敏；未给 `limit` 时默认 1000 条/页 |
-| `network.status` | `{}` | `NetworkStatus` | 不支持 | 忽略 | 实时虚拟局域网快照：服务器地址/角色、`direct_mode`、运行时、本地节点、虚拟网卡/路由、节点、对端路径/指标/中继配额、内嵌节点 `service_proxies` 代理状态、`seq` |
-| `network.connect` | `NetworkConnectParams`（含可选 `service_proxies` 白名单） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含 `requires_enrollment` 与 `service_proxies`） | 异步连接本地内嵌节点；校验 URL/令牌/CA/代理白名单；启用代理时要求 TUN；白名单持久化到 `network_configs`（v9）并随 `auto_connect` 恢复；支持 `--service-proxy`/`--relay-only`/`--no-tun`/`--auto-connect` |
+| `network.status` | `{}` | `NetworkStatus` | 不支持 | 忽略 | 实时虚拟局域网快照：服务器地址/角色、`direct_mode`、运行时、本地节点、虚拟网卡/路由、节点、`mesh_group`（本地最近小网提示）、对端路径/指标/中继配额、内嵌节点 `service_proxies` 代理状态、`seq` |
+| `network.connect` | `NetworkConnectParams`（可选 `service_proxies`、`selected_node_ids`、`network_group`、`server_url` 与 Admin 证书/私钥/CA 文件路径） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含 `requires_enrollment`/`service_proxies`/`selected_node_ids`/`requires_mesh_group`；不 enroll、不消费令牌、不写组） | 异步连接本地内嵌节点；仅显式调用时 enroll/建 TUN；校验 URL/令牌/CA/代理白名单；启用代理时要求 TUN；`selected_node_ids` 非空时必须带 Admin mTLS 文件，先查节点目录再 upsert 成员恰为“本机+所选节点”的小网组（`mesh-<12hex>` 自动命名或 `network_group`）；未选节点不参与；旧模式（不带选择）仅上线等待；Admin 路径/内容不落 DB/审计/事件/日志 |
 | `network.disconnect` | `{}` | `NetworkStatus` | 不支持 | 支持（返回当前快照 + `dry_run`） | 停止节点、清理虚拟网卡/路由并清除 `auto_connect` |
 | `network.set_direct_mode` | `NetworkDirectModeParams { mode: "auto"\|"relay_only" }` | `NetworkStatus` | 支持 | 支持（返回当前快照 + `dry_run`/`requested_direct_mode`） | 切换并持久化本地 peer 路径策略；`relay_only` 关闭直连并强制中继，`auto` 允许探测/升级直连 |
 | `network.test` | `NetworkTestParams`（`coordination_url`、可选 `relay_url`/failover/`ca_file`/`ca_cert_pem`/`network_id`/`timeout_ms` 1000–30000） | `NetworkTestResult` | 不支持 | 支持（仅校验 URL/CA/超时，不访问网络） | 匿名连接协调服务器调用 `server.info`，验证可达性、协议兼容并返回 `network_id`/`network_name`/角色/版本/延迟；支持主备端点轮询，`network_id` 不匹配返回 `validation_failed`；中继地址仅校验语法 |
 | `network.node.list` | `NodeListQuery` | `NetworkNodeList` | 不支持 | 忽略 | 本地节点与已知对端（离线时返回持久化快照） |
+| `network.server.nodes` | `NetworkServerNodesParams { server_url, admin_cert_file, admin_key_file, admin_ca_file, network_id }` | `NetworkServerNodeList { network_id, items: [{ node_id, node_name, online, virtual_ip? }] }` | 不支持 | 忽略（只读） | 经 Admin mTLS 调用服务端 `admin.node.list`（带 `network_id` 校验）；普通节点证书/错误网络被拒；禁止进入 `batch`；审计仅记网络与数量，不记录 Admin 文件路径或内容 |
+| `network.group.create` | `NetworkGroupCreateParams`（Admin 连接 + `network_id`、`name`、`node_ids`、`all_nodes`） | `NetworkGroup` | 不支持 | 支持（仅校验并返回预览，不调用远程写接口） | 经 Admin mTLS 调用 `admin.group.create`；成员必须属于该网络；`all_nodes=true` 为显式全量组且不得同时列成员；名称大小写不敏感唯一；禁止 `batch`/幂等缓存 |
+| `network.group.list` | `NetworkGroupListParams`（Admin 连接 + `network_id`） | `NetworkGroupList { items: NetworkGroup[] }` | 不支持 | 忽略（只读） | 经 Admin mTLS 调用 `admin.group.list`；返回组 ID/名称/成员/all_nodes/revision/时间 |
+| `network.group.update` | `NetworkGroupUpdateParams`（Admin 连接 + `group_id`、可选 `name`/`node_ids`/`all_nodes`/`expected_revision`） | `NetworkGroup` | 不支持 | 支持（仅预览） | 经 Admin mTLS 调用 `admin.group.update`；乐观锁 revision；成员变化后服务端清理跨组待配对中继并广播 `peer.update`；禁止 `batch`/幂等缓存 |
+| `network.group.delete` | `NetworkGroupDeleteParams`（Admin 连接 + `group_id`、可选 `expected_revision`） | `NetworkGroupDeleteResult { group_id, deleted }` | 不支持 | 支持（仅预览） | 经 Admin mTLS 调用 `admin.group.delete`；删除后成员恢复未入组等待；禁止 `batch`/幂等缓存 |
 | `network.token.create` | `NetworkTokenCreateParams` | `NetworkTokenCreateResult` | 不支持 | 支持（预览不含 token） | 经 Admin mTLS 端点创建一次性短期令牌；禁止出现在 `batch`；响应含 token，不落库/审计/日志 |
 | `network.vip.list` | `{}` | `VirtualIpList` | 不支持 | 忽略 | 当前网络已知节点及其虚拟 IP |
 | `node.enroll` | `NodeEnrollParams` | `NodeEnrollResult` | 不支持 | 支持 | 本机一次性入网（不启动数据面）；写入 `network/` 材料（0600） |
@@ -379,7 +384,7 @@ selected_protocol_version_be16
 - 单个 IPC 帧上限 16 MiB；单请求 JSON 解析失败或超限会返回错误并关闭连接（帧边界已不可信）。
 - 大输出/大文件不突破单帧限制：`exec` 捕获的 stdout+stderr 合计上限最大 2 MiB；`session.read` 单次最多 1 MiB；`session.output` 事件按 16 KiB 原始块合并限流；`session.send` 编码后输入上限 1 MiB；SFTP 按 4 KiB–4 MiB 分块流式读写，不把文件内容放入单个 IPC 帧。
 - `event.replay` 每页最多 5000 条；`audit.list/export` 每页最多 5000 条；`batch.execute` 最多 100 项；每连接最多 32 个在途请求，满额时排队等待最多 10 秒后返回 `rate_limited`（不关闭连接）。
-- `network.connect`、`node.deploy` 以 operation 形式运行，不占用长请求；`network.token.create`、`node.agent.export`、`credential.import`、`event.subscribe/unsubscribe` 与嵌套 `batch.execute` 被 `batch.execute` 拒绝（前者携带秘密，后两者为连接级或嵌套方法）。`node.agent.export` 与 `network.token.create` 同理不接受 `idempotency_key`，避免把含令牌结果写入幂等缓存。
+- `network.connect`、`node.deploy` 以 operation 形式运行，不占用长请求；`network.token.create`、`network.server.nodes`、`network.group.create/update/delete`、`node.agent.export`、`credential.import`、`event.subscribe/unsubscribe` 与嵌套 `batch.execute` 被 `batch.execute` 拒绝（前者携带秘密或 Admin 凭据路径/可变更远程组，后两者为连接级或嵌套方法）。`node.agent.export`、`network.token.create` 与 `network.group.*` 不接受 `idempotency_key`，避免把令牌或携带 Admin 凭据路径/远程组状态的结果写入幂等缓存。
 - 本地转发监听仅在 daemon 进程内持有；单条转发并发上限 1–4096（UDP 为客户端会话数），空闲超时 1 秒–24 小时，建连超时 10 秒；daemon 退出/端口释放由内核回收套接字。转发数据面不承载 IPC 帧，不受 16 MiB JSON 限制。
 - 普通请求服务端硬超时 150 秒；`operation.wait` 按等待超时 + 10 秒宽限；出站响应/事件队列上限 256，满时背压等待。
 - 客户端发送 `Goodbye` 或关闭连接后，服务端中止该连接的在途请求任务并清理事件订阅。
@@ -394,7 +399,7 @@ selected_protocol_version_be16
 - `host.import` 的导出行同样使用 `deny_unknown_fields`；包含 `password`/`private_key` 等未知字段的导入文档直接拒绝。代理 URL 中不得带明文密码（`user:pass@`），只允许用户名 + `proxy_credential_ref`。
 - `settings.set` 拒绝任意敏感字段名（`password`/`secret`/`token`/`private_key`/`passphrase` 等）；敏感设置（如 `proxy.default_credential_ref`）只能存储 `credential_ref` 或 `null`。`settings.updated` 事件与审计只含该引用，不含秘密。
 - `credential.import` 与迁移包口令是仅有的秘密/口令单向入口：秘密仅在请求内单向传给 daemon 保险库，响应只含元数据或密文包；不得记录、回显、写入审计详情或事件。`batch.execute` 明确拒绝 `credential.import`、`credential.export`、`credential.import_bundle`。
-- 网络注册令牌与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`node.agent.export` 仅在一次性响应的 `start_command` 中携带令牌，不落库/审计/日志/事件、不缓存幂等结果且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文，`node.deploy --single-binary` 通过 SSH stdin 传令牌而非远端命令行或文件；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
+- 网络注册令牌、Admin 私钥与 `credential.import` 同级敏感：`network.token.create` 响应包含一次性令牌但不落库、不写审计/日志且禁止进入 batch；`node.agent.export` 仅在一次性响应的 `start_command` 中携带令牌，不落库/审计/日志/事件、不缓存幂等结果且禁止进入 batch；`network.connect`/`node.enroll`/`node.deploy` 的审计与幂等缓存不保存令牌明文，`network.connect`/`network.server.nodes`/`network.group.*` 的审计、事件、DB 与日志不保存 Admin 私钥/口令内容，也不记录 `admin_*_file` 路径；`node.deploy --single-binary` 通过 SSH stdin 传令牌而非远端命令行或文件；节点私钥只以 0600 存于 `<data_dir>/network/node.key`。
 - 终端输入（`session.send`）与输出（`session.read`/`session.output`）不进入审计详情；`session.output` 为 ephemeral 事件，不持久化到 SQLite。运维日志只记录 session_id、字节数、offset、seq 与错误码。
 - `audit.list`/`audit.export` 返回的 `details` 在存储层递归脱敏（敏感字段、PEM、URI 密码、`key=value` 敏感片段），且 `skein diagnose` 与内存日志同样经过脱敏；`sftp.progress` 与 `operation.*` 不包含文件内容或凭据。
 - 本地 IPC 仅用于本机同用户进程；远程管理能力只能通过节点/服务器协议或 SSH 连接提供。

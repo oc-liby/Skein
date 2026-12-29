@@ -163,7 +163,7 @@ skein network direct-mode auto|relay-only
 ### 4.4 GUI 与 CLI 展示要求
 
 - GUI：已实现「虚拟局域网」与「P2P 端口转发」页面。网络页默认展示三步向导：①服务器（模式区分「我来部署服务器（管理员）」与「我加入别人网络」，核心只填协调/中继地址，`network.test` 匿名探测并保存非敏感草稿；CA、网络 ID/租户、管理员证书/私钥、多协调端点与故障切换收进默认折叠的高级选项）；②生成节点（导出单个 `skein-agent`/`skein-agent.exe` 到下载目录或指定目录，显示完整路径、大小/SHA-256、含一次性令牌的启动命令、后台日志与停止方式，提供「打开文件夹」「复制启动命令」「从 SSH 主机一键部署」；Windows 单文件内嵌 Wintun，仅对 Linux 导出的 Linux Agent 启用 SSH 一键部署，其他平台明确提示并禁用；`files_only` 成功后保留启动命令与令牌并提示“已上传（尚未启动）”）；③连接（本机连接/断开、运行状态、虚拟 IP、网卡/路由状态，以及节点列表的在线/离线、名称、VIP 与路径；节点为空时给出生成/部署引导）。对端路径、代理状态、路径事件流和 Linux/macOS/Windows 跨平台服务安装命令放在默认折叠的「进阶」区域。转发页提供服务定义与转发 CRUD、启停、实时状态/路径/连接数/流量/延迟与事件流；CLI 操作通过共享事件与轮询在 GUI 中实时同步。
-- CLI（已实现）：`skein network status --json`、`skein node list --json`、`skein vip list --json`、`skein service ...`、`skein forward ...`、`skein events --topic "network.*|forward.*|service.*"` 提供完整字段；AI 可订阅路径、转发状态与流量事件，不依赖解析人类文案。
+- CLI（已实现）：`skein network status --json`、`skein network nodes --json`、`skein network group create|list|update|delete`、`skein node list --json`、`skein vip list --json`、`skein service ...`、`skein forward ...`、`skein events --topic "network.*|forward.*|service.*"` 提供完整字段；AI 可订阅路径、转发状态与流量事件，不依赖解析人类文案。
 - 禁止只返回布尔“已连接”；不可用字段必须为 `null`/缺省并在 UI 标注“不可用”，不能填假值。
 
 ## 5. 入网与连通模型
@@ -176,11 +176,19 @@ skein network direct-mode auto|relay-only
 4. 协调服务器完成地址交换后，双方节点尝试 QUIC/UDP 打洞；成功后数据面直连，打洞失败则分配中继。
 5. 目标机无需开放任何入站端口，也无需手动配置防火墙/端口映射。
 
+### 5.1.1 小网分组与多选连接（默认不自动 mesh）
+
+- **默认只上线等待**：节点注册/`hello` 只表示在线，不会自动加入某张网。服务端 `hello`/`peer.sync`/事件快照按 `network_groups` 成员过滤；未入组节点（除非存在显式全量组）看到 0 个 peer，只保持协调连接等待用户选择。
+- **多选组成一张小网**：`network.connect` 支持可重复 `--node-id`（1..N，最多 256 个节点含本机）与可选 `--group <name>`。仅在用户显式发起 connect 时才 enroll/建 TUN；daemon 先通过 Admin mTLS 获取节点目录，再创建/更新成员恰为“本机 + 所选节点”的小网组；未选节点不参与、收不到该组 peer。`--group` 未指定时使用成员集合派生的稳定名称 `mesh-<12hex>`。
+- **隔离边界**：只有共享至少一个组的节点在 `hello`/`peer.sync` 互见并建 peer；`relay.allocate` 同样拒绝跨组请求。组管理 API 仅 Admin CA mTLS 客户端可调用（普通节点证书和访客被拒）；节点目录 `network.server.nodes` 也必须提供 Admin 证书/私钥/CA，返回精简字段（`node_id`/`node_name`/`online`/`virtual_ip`）。管理员可用 `all_nodes=true` 显式创建全量组以保留旧式全网互通；组变更会广播 `peer.update`，Agent 会停止并清理已不在组内的 peer 连接与路径状态。
+- **旧模式兼容**：旧 `network.connect`（不带 `--node-id`/`--group`）参数继续可用，配置与旧数据库自动迁移（schema v11 只新增 `network_mesh_groups` 表），只是不再隐式加入全网；若节点原本已在管理员创建的全量组或普通组中，仍按服务端成员关系互见。需要旧式“所有节点互通”时由管理员显式创建 `all-nodes` 组。
+- **管理面与秘密**：Admin 证书/私钥/口令只在单次 RPC 调用期间按路径读取，绝不写入 daemon DB、审计、事件或日志；`network.server.nodes`/`network.group.*` 被批处理拒绝，审计只记录网络/组元数据与数量。服务端默认只暴露 7443（协调）与 7444（中继）的 UDP+TCP；admin 7445、health 8080、metrics 9100 默认仅绑定 127.0.0.1（容器/K8s 需显式 `observability.allow_non_loopback_management=true` 且只在私有容器网络暴露）。
+
 ### 5.2 部署入口（M3 已实现部分）
 
 - 生成注册令牌/安装命令：`skein-server token create`、`skein network token create`（daemon 经 Admin mTLS 端点）与 `skein node install-command`；安装命令模板覆盖 Linux systemd（system/user）、macOS LaunchAgent 与 Windows 服务（`sc.exe`），服务单元与配置不含令牌。
 - 单文件导出：`node.agent.export`（CLI `skein node agent-export`，别名 `agent-bundle`）复用部署资产定位规则找到随包/显式 `skein-agent`，复制单个二进制到用户默认下载目录（绝对路径）并可返回完整启动命令；不生成 zip/config/script，启动命令中一次性令牌仅本次返回、不落库/审计/日志/事件且不参与幂等缓存；`--dry-run` 只校验路径/SHA-256/大小并返回不含令牌的预览。**Windows 自包含**：release 构建在存在 Wintun 0.14.1 时把带固定标记 `SKEIN-WINTUN-EMBEDDED-V1` 的 DLL 字节内嵌进二进制（缺少 DLL 时 release 构建直接失败），首次启用 TUN 释放到 `<data-dir>/runtime/wintun-<sha256前16位>.dll` 并以绝对路径 `LoadLibraryW` 加载，不依赖 exe 同目录 DLL；导出前扫描待导出二进制必须含该内嵌容器（否则 `validation_failed`，不写文件）。`skein network test`（daemon `network.test`）通过匿名 `server.info` 验证服务器可达性并返回网络 ID/名称，供「测试并保存」与加入模式自动发现。
-- 本机入网：`skein network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；或独立运行 `skein-agent enroll` / `skein-agent run`。
+- 本机入网：`skein network connect --network-id ... --node-name ... --coordination-url ... [--relay-url ...] --ca-file ... --token-file ... [--service-proxy tcp:8080=8080]...`（daemon 内嵌节点）；多选建小网追加 `--node-id <id>... [--group <name>] --server-url https://<admin>:7445 --admin-cert-file ... --admin-key-file ... --admin-ca-file ...`。也支持 `skein network nodes` 查询服务端节点目录与 `skein network group create|list|update|delete` 显式管理组（含 `--all-nodes` 全量组）；或独立运行 `skein-agent enroll` / `skein-agent run`。
 - 从已知 SSH 主机部署：`skein node deploy --host-id <host_id> ...` 复用 M2 SSH/SFTP 与 `credential_ref`。默认模式上传 Agent、配置、CA 与一次性令牌文件（0600），校验二进制 SHA-256，完成 enroll 后删除令牌，按 `systemd-user|systemd-system|user-process|files-only` 安装/启动；`--single-binary` 模式只上传单个 `skein-agent` 并通过 SSH stdin 传令牌，执行同一条 `run --token-stdin ... --background` 命令，不在远端落配置/脚本/令牌文件，不依赖解包。**跨平台约束**：单文件 SSH 部署仅支持 Linux 宿主/Linux Agent → Linux 目标；请求阶段按 ELF/PE/Mach-O 文件头校验二进制必须为 Linux ELF，异构二进制（如 Windows PE）直接 `validation_failed`；连接后执行远端 `uname -s`，非 Linux 目标明确失败；目标架构也需匹配。`files_only` 只上传校验并返回 `started=false`，不启动进程；其余模式返回 `started=true`。整个过程返回异步 `operation_id`，可查询/等待/取消并写审计，审计不含令牌/秘密。
 - 后台运行与无闪窗：`skein-agent run` 的 `--config` 可选，支持直接 CLI 参数；`--background` 在 Unix 以 `setsid` 脱离终端、在 Windows 使用 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`，父进程立即返回并把 stdio 重定向到 `<data-dir>/logs/agent.log`，PID 写 `<data-dir>/agent.pid`；`skein-agent status`/`stop` 可无配置文件按 `--data-dir` 查询/停止（`stop` 写 `agent.stop` 优雅退出，超时后强制终止）。Windows 单文件 Agent 内嵌 Wintun 并在首次启用 TUN 时释放到 `<data-dir>/runtime/wintun-<hash>.dll` 后以绝对路径加载，无需同目录 DLL。所有 Windows 外部控制台子进程（Agent 背景启动、Wintun PowerShell 配置/清理、GUI 打开的 `explorer.exe`/更新安装器、GUI 拉起 daemon 的 `reg.exe`/`sc.exe`）统一使用 `CREATE_NO_WINDOW`，不闪黑色控制台窗口。
 - 部署/安装/本机入网命令可通过可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 配置目标侧白名单（`network connect`、`node deploy`、`node install-command` 与 GUI 网络页连接/安装/部署表单均支持；`skein-agent run` 也可用同名参数覆盖配置）。`validate_agent_config` 校验白名单，启用项要求 TUN；启用白名单且启用 TUN 时 Agent 自动声明 `service-proxy` 能力，并把监听/错误/停止状态写入日志与内嵌节点事件流（`service.proxy.state`）。内嵌节点的白名单保存到 `network_configs.service_proxies_json`（v9）并在 `auto_connect` 恢复；实时快照通过 `NetworkStatus.service_proxies`/`skein network status` 暴露，GUI 以快照初始化并结合事件更新。

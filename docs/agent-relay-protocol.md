@@ -23,10 +23,11 @@
 
 当前实现（M3 + M5）：
 
-- 持久状态位于 SQLite（`server.db`：`enrollment_tokens`、`nodes`、`vip_allocations`、`server_audit`、`server_idempotency`、兼容旧版的 `node_usage`）；活动状态部分位于内存（本地在线节点、候选地址、事件订阅者），弱状态与月度配额通过 `WeakState` 共享（`server_instances`、`node_presence`、`pending_relays`、`relay_load`、`node_usage_periods`、`server_meta`）；
+- 持久状态位于 SQLite（`server.db`：`enrollment_tokens`、`nodes`、`network_groups`、`network_group_members`、`vip_allocations`、`server_audit`、`server_idempotency`、兼容旧版的 `node_usage`）；活动状态部分位于内存（本地在线节点、候选地址、事件订阅者），弱状态与月度配额通过 `WeakState` 共享（`server_instances`、`node_presence`、`pending_relays`、`relay_load`、`node_usage_periods`、`server_meta`）；
 - `pending_relays` 与 `relay_idempotency` 带 TTL 清理；`relay_allocate` 使用串行分配锁并合并跨实例共享 `pending_relays`，避免两端同时申请时生成两个无法配对的会话；
 - M5 中继调度合并本地 `relay`、静态 `relays` 目录与 `relay_load` 心跳，按“节点偏好 → 同区域 → 优先级 → 负载率 → 权重 → 稳定 relay_id”选择，并在 `RelayAllocation` 附带 `fallback_relay_urls`；
-- 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 可看到其他实例的在线节点与待配对中继；实例停止只清理自己持有的 presence；
+- 每个实例按 `shared_state.instance_heartbeat_s` 发布实例心跳；节点 `hello` 将在线状态写入 `node_presence`，跨实例 `peer.sync`/`relay.allocate` 在组可见性校验通过后可看到其他实例的同组在线节点与待配对中继；实例停止只清理自己持有的 presence；
+- 小网分组：`network_groups` 属于 `network_id`，显式成员在 `network_group_members`，另有 `all_nodes=true` 的管理员显式全量组；未入组节点只上线等待，不自动 mesh；`hello`/`peer.sync`/`peer.update` 只返回与当前节点共享至少一个组的 peers；`relay.allocate` 拒绝跨组节点对；组变更递增 `state_seq`、清理跨组待配对中继并向全部在线节点重新推送按组过滤的 `peer.update`；
 - 灰度准入（`rollout.canary` + `canary_traffic_percent`）按 `SHA-256(instance_id || ":" || node_id) % 100 < percent` 判定；未命中的 `register`/`hello` 返回 `unavailable` + `reason=canary_rollout` + 健康协调端点/中继目录，且 `register` 在消费令牌前拒绝；
 - `skein-server init` 生成独立 Node CA 与 Admin CA、服务器/管理证书与 Ed25519 中继票据密钥。
 
@@ -70,7 +71,7 @@
 - `skein-server init` 生成两级 CA：Node CA（签发节点证书与协调/中继服务器证书）与 Admin CA（独立签发 Admin 服务端/客户端证书）。节点证书由 Node CA 签发，身份绑定 `node_id`，TTL 由 `rollout.cert_ttl_s` 控制（默认 86400 秒）。
 - 节点在证书到期前 `cert_renew_before_s`（默认 3600 秒）通过 mTLS `cert.renew` 提交 CSR 与续期 PoP 签名完成续期，并原子替换本地证书；新信令连接使用新证书，已建立数据面 QUIC 的内层证书热轮换需重连（M5 优化）。
 - 长期身份是节点密钥；**不**使用跨节点共享静态令牌作为常态鉴权。
-- 管理面监听器只信任 Admin CA 签发的客户端证书；节点证书访问 Admin 端口被拒绝（集成测试覆盖）。
+- 管理面监听器只信任 Admin CA 签发的客户端证书；节点证书访问 Admin 端口被拒绝（集成测试覆盖）。管理 API 支持 `admin.group.create/list/update/delete`（仅 Admin CA 客户端）；`admin.node.list` 接受可选 `network_id` 并校验归属。节点目录（`network.server.nodes`）通过该管理面读取，不向普通节点暴露全量节点列表。
 
 ### 2.2 入网与短期令牌（已实现）
 
@@ -80,7 +81,7 @@
 4. 节点将证书/CA/注册信息原子写入本地 `network/` 目录；此后协调、事件与中继连接均使用 mTLS。注册使用匿名 TLS，注册成功后节点重新以 mTLS 建连并执行 `node.hello`。
 
 协调服务器另提供无认证的只读元数据请求 `server.info`（空对象 `{}`），返回 `ServerInfoResponse { network_id, network_name, server_role, protocol_min, protocol_max, server_version }`。它仅用于客户端“测试并保存”与加入模式的网络 ID 自动发现，不包含节点、对端、令牌或凭据信息；其余所有协调请求仍需节点 mTLS 证书。
-5. 协调服务器在每个认证 RPC 上复查节点吊销状态；吊销同时向在线节点推送 `node.revoked` 事件，节点进入失败状态并停止数据面。
+5. 协调服务器在每个认证 RPC 上复查节点吊销状态；吊销同时向在线节点推送 `node.revoked` 事件，节点进入失败状态并停止数据面。节点注册/上线后默认不自动与网络内其他节点建立 peer，需由管理员创建小网组或通过 `network.connect` 多选节点加入组。
 
 安全要求（M3 已实现部分）：
 
@@ -153,7 +154,7 @@ Node                                     Coordinator
 
 - **版本化与兼容**：新增字段必须可选并有默认值；枚举值新增不能改变旧值语义；不兼容变更提升协议主版本；协商失败返回 `protocol_unsupported`（同统一错误模型）。
 - **帧格式**：控制面/注册流为 `u32 大端长度前缀 + JSON`（长度 1..=4 MiB；`relay.register` 上限 64 KiB）；节点间可靠数据面为 `u8 kind + u16 大端长度 + payload`（payload ≤ 65,535 字节；kind 为 IP 数据/Ping/Pong）。
-- **已实现消息**：请求/响应 `server.info`、`node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status 管理）。
+- **已实现消息**：请求/响应 `server.info`、`node.register`、`node.hello`、`peer.sync`、`peer.address_update`、`relay.allocate`、`relay.release`、`cert.renew`、`node.heartbeat`、`node.goodbye`、`relay.register`、`events.subscribe`；服务端事件 `peer.update`、`relay.allocated`、`node.revoked`。管理面使用独立 mTLS 前缀 `admin.*`（token/node/vip/status/group 管理；其中 `admin.node.list` 可带 `network_id`，`admin.group.*` 需要 Admin CA 客户端）。
 - **幂等与异步**：`relay.allocate` 支持 `idempotency_key` 与 TTL 缓存（同一节点重复投递返回同一分配）；`node.register` 由一次性令牌与节点记录保证不重复分配 VIP；`skein-daemon` 层的 `network.connect`、`node.deploy` 返回 `operation_id` 并支持查询/等待/取消，协议层握手/续期保持同步语义。
 - **统一错误模型**：错误码与本地 IPC 同源（`invalid_request`、`auth_failed`、`not_found`、`conflict`、`timeout`、`rate_limited`、`unavailable`、`internal` 等），payload 为 `{code,message,retryable,details?,request_id?}`。
 - **事件流与恢复（当前语义）**：协调服务器用内存事件订阅向节点推送 `peer.update`（携带协调 `state_seq`）、`relay.allocated`（中继分配通知）与 `node.revoked`（吊销通知）；`events.subscribe` 成功后先发送全量 `peer.update` 快照，再推送实时事件。协议层不承诺跨事件类型的全局单调 seq（`relay.allocated` 的 seq 为通知时间戳）；断线重连后节点重新执行 `node.hello` + `peer.sync`，以快照与 `state_seq` 为准；若请求的 `last_seq` 领先于服务器 `state_seq` 则返回 `resync_required=true`。当前协议层不保留长期历史事件窗口（历史重放由 daemon 持久事件日志 `event.replay` 提供），多实例/共享事件缓冲属 M5。
@@ -165,7 +166,7 @@ Node                                     Coordinator
 1. 节点采集本机 IPv4 接口与回环地址（`host` candidates），并通过同端口 UDP mux 绑定监听端口；协调服务器在 `node.register`、`node.hello`、`peer.address_update` 中观察源地址，生成 `srflx` 候选参与交换（`skein-agent` 与 `skein-server` 已实现）。
 2. 协调服务器在同一 UDP 端口响应 STUN 风格 Binding 探测（`VELA-BIND/1 <nonce>` → `VELA-BOUND/1 <observed-addr> <nonce>`；nonce 8–64 字符、无认证、响应仅回显源地址并限制放大）。节点从共享数据 UDP 端口向已配置/学习到的多个协调端点并发探测，将 `NatObservation { observer, observed_addr }` 列表随 `node.hello` / `peer.address_update` 的 `nat_observations` 字段上报（字段可选，兼容旧客户端）。
 3. 协调服务器把本端 QUIC 观察与上报观测（按 observer 去重；若本端观察已出现在上报中则不重复计数）合并分类：多观测点映射一致 → `cone`（与 host 完全一致时为 `open`），映射不一致 → `symmetric`；只有单观测点时保留启发式（host 精确匹配 → `open`，host IP 命中或端口保持 → `cone`，否则 `unknown`）。不依赖第三方 STUN 服务。
-4. 协调服务器通过 `peer.update` / `peer.sync` 向同网络节点交换候选地址、能力、观察地址与 NAT 类型；双方基于候选地址独立探测。
+4. 协调服务器通过 `peer.update` / `peer.sync` 仅向同组节点（或存在显式全量组时的全部节点）交换候选地址、能力、观察地址与 NAT 类型；双方基于候选地址独立探测。未入组节点不收到其他节点候选，也不自动建立 peer。
 
 ### 4.2 打洞与直连
 
@@ -175,7 +176,7 @@ Node                                     Coordinator
 
 ### 4.3 中继回退
 
-1. 打洞超时或失败 → 节点向协调服务器发送 `relay.allocate`；协调服务器为同一节点对复用未过期的 pending 会话（`relay_allocate_lock` 串行化分配，避免两端各自生成不同会话），签发短期 Ed25519 票据（绑定节点对、会话 ID、配额、带宽、时长与 nonce），并把对端视图通过 `relay.allocated` 事件推送。
+1. 打洞超时或失败 → 节点向协调服务器发送 `relay.allocate`；协调服务器先校验节点对共享小网组（跨组返回 `not_found`），再为同一节点对复用未过期的 pending 会话（`relay_allocate_lock` 串行化分配，避免两端各自生成不同会话），签发短期 Ed25519 票据（绑定节点对、会话 ID、配额、带宽、时长与 nonce），并把对端视图通过 `relay.allocated` 事件推送。
 2. 两个节点分别**主动出站**连接中继（QUIC 优先，TLS/TCP 回退），提交 `relay.register`（票据、`relay_session_id`、节点对）；中继验签、校验网络/租户/allow-deny 与配额后按 `relay_session_id` 配对。
 3. 配对后节点在转发的字节流内建立内层 TLS 1.3 mTLS 隧道（ALPN `vela-node-e2e/1`，校验对端节点证书与 `node_id`）；中继仅转发外层 mTLS 连接里的密文帧，不终止、不解析内层协议。
 4. 中继只统计并执行配额/限流，不保存载荷；转发会话在票据/配额/时长/空闲超时或连接关闭时结束。集成测试通过 `test-support` 观察钩子抓取中继可见字节，断言其中不含节点间应用明文。
@@ -259,7 +260,7 @@ Node                                     Coordinator
 - `relay`（`signaling_and_relay` 必填）：`listen`、对外 `advertise_url`（`quic://`/`https://`，禁止内嵌凭据）、`relay_id`、`max_sessions`、`tls`（**强制要求 `client_ca_file` 进行节点 mTLS**，支持 `client_ca_previous_file`）、`ticket_public_key_file`、`ticket_public_key_previous_file`（双公钥过渡）、`region?`、`weight`、`priority`。
 - `relays`（M5 可选数组）：远端中继目录项 `{ relay_id, region?, url, max_sessions, weight, priority, enabled }`，用于跨区域/多中继调度。
 - `limits`：`per_node_bandwidth_bps`、`per_node_max_sessions`、`per_node_max_session_duration_s`、`per_node_max_monthly_bytes`、`max_connections_per_ip_per_minute`、`idle_timeout_s`、`per_node_max_pending_sessions`、`allowlist`、`denylist`。
-- `observability`：`metrics_listen`、`health_listen`、`log_format`（`json`/`text`）、`trace_sample_ratio`、`audit_enabled`、`otlp_endpoint?`、`otlp_timeout_ms`、`otlp_service_name?`、`otlp_ca_file?`、`metrics_per_node_labels`。
+- `observability`：`metrics_listen`、`health_listen`、`log_format`（`json`/`text`）、`trace_sample_ratio`、`audit_enabled`、`otlp_endpoint?`、`otlp_timeout_ms`、`otlp_service_name?`、`otlp_ca_file?`、`metrics_per_node_labels`、`allow_non_loopback_management`（默认 false；容器/K8s 内部显式 opt-in）。
 - `rollout`：`drain_timeout_s`（1–3600）、`min_protocol_version`、`max_protocol_version`、`admin_listen`、`hot_reload`、`cert_ttl_s`、`relay_ticket_ttl_s`、`node_offline_timeout_s`、`instance_id?`、`advertise_coordination_url?`、`canary`、`canary_traffic_percent`。
 - `shared_state`：`backend`（`sqlite`/`memory`/`redis`/`etcd`）、`url`、`key_prefix`、`username`、`password_file`、`ca_file`、`connect_timeout_ms`、`request_timeout_ms`、`on_unavailable`（`fail`/`memory`）、`instance_heartbeat_s`、`instance_ttl_s`（至少为心跳 2 倍）。
 
@@ -295,7 +296,7 @@ skein-server --json cert rotate --config /var/lib/skein-server/server.json --kin
 skein-server --json cert rotate --config /var/lib/skein-server/server.json --kind ticket
 ```
 
-`skein-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS。M5 支持 `SKEIN_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（旧 `VELA_*` 为 deprecated 回退；见 `docs/deployment.md` §2.2）。未显式配置 `data_dir` 时默认使用 `skein-server-data`；若旧 `vela-server-data` 存在且新目录不存在，则沿用旧目录。
+`skein-server` 不提供默认公共服务器；用户必须显式配置本机/自部署地址。管理监听仅用于运维（token/node/vip/group 管理、reload/drain/rollout/instances/relays 查询），不是面向 AI 的 Web API；AI 经本地 daemon/CLI 调用。管理面使用独立 Admin CA 的 mTLS，默认仅绑定 127.0.0.1（容器/K8s 需显式 `observability.allow_non_loopback_management=true`）。M5 支持 `SKEIN_*` 环境变量覆盖实例 ID、监听地址、广告地址与中继 ID 等（旧 `VELA_*` 为 deprecated 回退；见 `docs/deployment.md` §2.2）。未显式配置 `data_dir` 时默认使用 `skein-server-data`；若旧 `vela-server-data` 存在且新目录不存在，则沿用旧目录。
 
 ## 10. Agent 配置与部署契约（M3/M5 已实现）
 

@@ -420,8 +420,25 @@ skein network connect --network-id <NET_ID> --node-name <NAME> \
   [--token <TOKEN> | --token-file <PATH> | --token-stdin] \
   [--interface-name <IF>] [--listen-port <PORT>] [--relay-only] [--no-tun] \
   [--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>]... \
+  [--node-id <NODE_ID>]... [--group <NAME>] \
+  [--server-url <ADMIN_URL> --admin-cert-file <PEM> \
+   --admin-key-file <PEM> --admin-ca-file <PEM>] \
   [--auto-connect] [--no-wait] [--wait-timeout-ms MS]
 skein network disconnect
+skein network nodes --server-url <ADMIN_URL> --admin-cert-file <PEM> \
+  --admin-key-file <PEM> --admin-ca-file <PEM> --network-id <NET_ID>
+skein network group create --server-url <ADMIN_URL> --admin-cert-file <PEM> \
+  --admin-key-file <PEM> --admin-ca-file <PEM> --network-id <NET_ID> \
+  --name <NAME> [--node-id <NODE_ID>]... [--all-nodes]
+skein network group list --server-url <ADMIN_URL> --admin-cert-file <PEM> \
+  --admin-key-file <PEM> --admin-ca-file <PEM> --network-id <NET_ID>
+skein network group update <GROUP_ID> --server-url <ADMIN_URL> \
+  --admin-cert-file <PEM> --admin-key-file <PEM> --admin-ca-file <PEM> \
+  --network-id <NET_ID> [--name <NAME>] [--node-id <NODE_ID>]... \
+  [--clear-nodes] [--all-nodes | --explicit-nodes] [--revision N]
+skein network group delete <GROUP_ID> --server-url <ADMIN_URL> \
+  --admin-cert-file <PEM> --admin-key-file <PEM> --admin-ca-file <PEM> \
+  --network-id <NET_ID> [--revision N]
 skein network token create --admin-url <URL> --admin-cert-file <PEM> \
   --admin-key-file <PEM> --admin-ca-file <PEM> --network-id <NET_ID> \
   [--tenant-id default] [--node-name <NAME>] [--ttl-seconds 600]
@@ -455,10 +472,13 @@ skein node revoke --admin-url <URL> --admin-cert-file <PEM> \
 skein vip list
 ```
 
-- `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由、节点列表、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
+- `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由（`virtual_interface.present` 表示 TUN/Wintun 是否就绪）、节点列表、`mesh_group`（最近一次小网组名/成员/all_nodes）、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
 - `network direct-mode auto|relay-only`：同步切换本地 peer 路径策略并持久化到 `network_configs`，返回更新后的 `NetworkStatus`；`relay-only` 强制中继并关闭直连，`auto` 允许重新探测/升级直连。支持 `--dry-run`（返回当前快照 + `dry_run=true`、`requested_direct_mode`）。不接受幂等键。
 - `network test`：通过匿名 TLS/QUIC 探测协调服务器的 `server.info`（公开网络 ID、网络名称、服务器角色与协议范围），返回 `NetworkTestResult`（`ok`、实际命中的 `coordination_url`、`network_id`/`network_name`、角色、版本、协议范围、延迟与备注）。支持主/备用协调端点与 `--ca-file`（或使用已保存的本地 CA）；`--network-id` 可选，用于核验服务器归属。中继地址只做语法校验，实际中继可达性在连接时验证；支持 `--dry-run`（仅校验 URL/CA/超时并返回预览，不访问网络）。
-- `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 为 daemon 内嵌节点配置显式目标侧白名单，启用项要求 TUN，并持久化到 `network_configs.service_proxies_json`（schema v9）；`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点及该白名单。`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
+- `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。只有调用该命令才 enroll/创建 TUN（GUI/CLI 默认只保存服务器配置，不会自动建虚拟局域网）。可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 为 daemon 内嵌节点配置显式目标侧白名单，启用项要求 TUN，并持久化到 `network_configs.service_proxies_json`（schema v9）；`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点及该白名单。`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
+- `network connect` 多选小网：可重复 `--node-id`（1..N，最多 256 个节点含本机）选择参与节点，`--group` 可选（未指定时由本机+所选节点派生稳定名 `mesh-<12hex>`）。携带选择时必须同时提供 `--server-url` 与 Admin mTLS 的 `--admin-cert-file`/`--admin-key-file`/`--admin-ca-file`；daemon 先经 admin `node.list` 校验节点存在，再创建/更新成员恰好为“本机+所选节点”的组，随后启动数据面。未选节点不参与、收不到该组 peer；Admin 文件只用于本次 RPC，不写入 DB/审计/事件/日志。旧模式（不传 `--node-id`/`--group`）完全兼容，只上线等待，不隐式加入全网；需要旧式全网互通时由管理员显式创建 `--all-nodes` 组。`--dry-run` 不 enroll、不消费令牌、不调用 admin group 写入。
+- `network nodes`（别名 `server-nodes`）：经 daemon 的 `network.server.nodes` 使用 Admin mTLS 调用服务端 `admin.node.list`，返回 `NetworkServerNodeList { network_id, items[] }`，每项仅含 `node_id`、`node_name`、`online`、`virtual_ip`（按在线优先/名称排序）；普通节点证书或错误 `network_id` 被拒绝。
+- `network group create|list|update|delete`：经 daemon 的 `network.group.*` 调用服务端 Admin mTLS `admin.group.*`；组按 `network_id` 隔离，名称大小写不敏感唯一，`--node-id` 为显式成员，`--all-nodes` 创建/切换管理员显式全量组（保留旧式全网互通），更新使用 `--revision` 乐观锁与 `--clear-nodes`/`--explicit-nodes`。组管理仅 Admin CA 客户端可调用，普通节点/访客被拒；变更后服务端清理跨组待配对中继并向在线节点广播 `peer.update`，Agent 断开已移出组的 peer。支持 `--dry-run`（不调用远程 admin 写接口），不支持幂等键与 `batch`。
 - `network disconnect`：同步停止本地节点、清理虚拟网卡/路由并清除 `auto_connect`，返回 `NetworkStatus`；支持 `--dry-run`，不接受幂等键。
 - `network token create`：daemon 通过自部署服务器的 Admin mTLS 端点创建一次性短期令牌，返回 `NetworkTokenCreateResult { token_id, token, network_id, tenant_id, expires_at, max_uses }`。`token` 只在本次响应出现，不写 daemon 数据库/审计/日志；该方法不能出现在 `batch` 中（`invalid_request`）。`--token` 参数会进入 argv，调用方应优先使用 `--token-file` 或 `--token-stdin`。
 - `node list`：返回 `NetworkNodeList`（本地节点 + 已知对端）；离线时仍返回已入网节点的本地快照。`vip list` 返回 `VirtualIpList`。
@@ -467,6 +487,7 @@ skein vip list
 - `node install-command`：同步生成正规 Agent 安装命令、服务单元/plist/Windows 服务命令与卸载命令（`NodeInstallCommandResult`）；同一 `--service-proxy` 参数会写入生成的 `config.json` 的 `service_proxies` 白名单。服务单元与配置不含令牌，安装命令文本含一次性短期令牌，应按秘密处理。支持 `--dry-run`，不接受幂等键。
 - `node agent-export`（别名 `agent-bundle`）：同步导出**单文件** Agent 并返回 `NodeAgentExportResult`。daemon 复用部署资产定位规则（显式 `--agent-binary` > `SKEIN_AGENT_BIN` > 与 daemon 同目录/`bin`/macOS `Resources`/`Helpers` > `PATH`），把单个 `skein-agent`（Windows 为 `skein-agent.exe`）复制到 `--output-dir`（必须为绝对路径）或默认用户下载目录；默认文件名为 `skein-agent.exe`/`skein-agent`，同名同内容复用，冲突时使用 `-2` 等后缀。Windows 导出前扫描待导出二进制必须含内嵌 `wintun.dll` 容器标记（标记后紧跟 `MZ`），未内嵌（例如未先运行 `scripts/fetch-wintun.ps1` 的 debug 构建）时以 `validation_failed` 明确拒绝且不写文件，避免产出不能启用虚拟局域网的“单文件”。返回文件路径、目录、大小、SHA-256、平台、实际解析到的 `ca_file`（用于 `node deploy --single-binary` 或后续连接）、`start_command`（含 `--server`、`--network-id`、`--node-name`、`--token`、`--ca-pem-base64`、可选 failover/`--data-dir`/`--no-tun`/`--relay-only`/`--service-proxy` 与 `--background`）、默认数据目录、日志与停止提示。不生成 ZIP、配置文件或安装脚本；`start_command` 是一次性令牌的唯一返回位置，**不写 DB/审计/日志/事件**、不接受幂等键且禁止进入 `batch`。支持 `--dry-run`（仅校验并返回目标路径/大小/SHA-256 预览，不复制文件、不返回令牌/命令）。
 - `node revoke`：daemon 经 Admin mTLS 吊销节点，返回 `NodeRevokeResult { node_id, revoked, revoked_at }`；支持 `--dry-run` 与 `--idempotency-key`。
+- 管理员凭据卫生：`--admin-key-file` 只指向本地文件，daemon 在单次调用中读取，不把文件内容、口令或证书文本写入 SQLite、审计、事件、操作结果或日志；审计仅保留 `network_id`/组名/成员数量/节点数量等非敏感元数据。
 - 令牌解析顺序：`--token` > `--token-file` > `--token-stdin`；独立 `skein-agent` 额外支持环境变量 `SKEIN_ENROLL_TOKEN`（旧 `VELA_ENROLL_TOKEN` 为 deprecated 回退）。令牌是一次性且短期的，注册成功后即失效；daemon 不保存令牌明文，操作/幂等缓存仅保存请求指纹与响应。
 - 单二进制 Agent 与后台运行（独立 `skein-agent`，无需配置文件）：
   ```bash
@@ -672,7 +693,7 @@ skein forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--li
 - TTL：24 小时；过期记录在下一次访问时清理。
 - 相同 key + 相同 method + 相同指纹：返回首次结果，`meta.idempotent_replay=true`，不重复写库、不重复发事件。
 - 相同 key + 不同指纹：`idempotency_conflict`（退出码 5）。
-- 支持幂等键的方法：`host.create/update/delete/test_connection`、`group.create/update/delete`、`operation.cancel`、`batch.execute`、`credential.update/delete/rotate/import_bundle`、`session.open/resize/close`、`exec.start`、`network.connect`、`network.set_direct_mode`、`service.create/update/delete`、`forward.create/update/delete/start/stop`、`node.deploy`、`node.revoke`。只读方法、`credential.import`（避免保存秘密派生哈希）、`credential.export`（迁移口令/密文包）、`network.token.create`（令牌秘密）、`node.enroll`、`network.disconnect`、`node.install_command` 与 `session.send`（终端输入副作用）会拒绝幂等键（`invalid_request`）。
+- 支持幂等键的方法：`host.create/update/delete/test_connection`、`group.create/update/delete`、`operation.cancel`、`batch.execute`、`credential.update/delete/rotate/import_bundle`、`session.open/resize/close`、`exec.start`、`network.connect`、`network.set_direct_mode`、`service.create/update/delete`、`forward.create/update/delete/start/stop`、`node.deploy`、`node.revoke`。只读方法、`credential.import`（避免保存秘密派生哈希）、`credential.export`（迁移口令/密文包）、`network.token.create`（令牌秘密）、`network.server.nodes`、`network.group.create/update/delete`（携带 Admin 凭据路径，且不进入幂等缓存/`batch`）、`node.enroll`、`network.disconnect`、`node.install_command` 与 `session.send`（终端输入副作用）会拒绝幂等键（`invalid_request`）。
 - 复用 `host.test_connection` / `exec.start` 的幂等键时返回首次创建的 `Operation` 句柄快照（`meta.idempotent_replay=true`），其状态可能仍是 `queued`；调用方应继续 `operation get/wait`。`skein exec --wait` 会把起始请求的重放标记透传到最终响应。
 - 只对**成功完成**的请求保存结果；校验失败不会占用 key（可修正参数后重试，但同一 key 若先成功再改参数即为冲突）。
 

@@ -15,7 +15,7 @@ PRAGMA temp_store = MEMORY;
 ```
 
 - 并发模型：daemon 内单连接由 `Mutex` 保护；写事务使用 `BEGIN IMMEDIATE` 串行化。桌面单用户场景优先保证一致性与可预测性，而不是多写并发吞吐。
-- schema 当前版本：**9**（`PRAGMA user_version = 9`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`）；均只新增表/列/索引（或删除时级联），不修改旧列语义。
+- schema 当前版本：**11**（`PRAGMA user_version = 11`）。迁移 `0002_ssh_core.sql` 增加 SSH/重连配置，`0003_control_plane.sql` 增加代理/跳板列与运维查询索引，`0004_network.sql` 增加 M3 的 `network_configs`，`0005_forward.sql` 增加 M4 的 `services`/`forwards`，`0006_network_failover.sql` 为 `network_configs` 增加多实例故障切换端点列，`0007_sessions.sql` 增加 M6 的崩溃恢复会话检查点表 `sessions`，`0008_service_target_binding.sql` 为 `services`/`forwards` 增加 `target_binding_json`（默认 `{"mode":"virtual_ip"}`），`0009_network_service_proxies.sql` 为 `network_configs` 增加内嵌节点代理白名单 `service_proxies_json`（默认 `[]`），`0010_forward_traffic.sql` 增加 `forward_traffic_samples`，`0011_network_mesh_groups.sql` 新增本地 `network_mesh_groups` 表；均只新增表/列/索引（或删除时级联），不修改旧列语义。
 
 ## 2. 迁移机制
 
@@ -39,7 +39,7 @@ CREATE TABLE schema_migrations (
 - 迁移规则：已发布迁移**只增不改**；破坏性变更必须新建版本并在文档/发布说明中给出备份与回滚指引。
 - 迁移 SQL 保持原文以兼容旧库：产品由 Vela 更名为 Skein 时，已发布迁移保留 `f5c12dc` 的原始字节（含 `-- Vela schema vN` 注释）与 LF 行尾，不随产品名调整；校验同时兼容旧 Windows 构建的 CRLF 行尾校验和，但历史迁移文件本身不得修改。
 
-## 3. 当前 schema（v10）
+## 3. 当前 schema（v11）
 
 ### 3.1 `groups`
 
@@ -333,6 +333,24 @@ CREATE TABLE network_configs (
 
 `network.set_direct_mode` 更新 `network_configs.direct_mode`；运行中节点的 `NetworkStatus.direct_mode` 取自内存 watch 值并同步落库，重启后保持。
 
+### 3.10.1 `network_mesh_groups`（v11 新增）
+
+```sql
+CREATE TABLE network_mesh_groups (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    network_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    node_ids_json TEXT NOT NULL DEFAULT '[]',
+    all_nodes INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+```
+
+- 单行表（`id = 1`）只记录本机最近一次通过 `network.connect` 选择的小网组名、成员与 `all_nodes` 标志，用于 `NetworkStatus.mesh_group` 展示与 `auto_connect` 恢复时的本地提示；服务端 `network_groups` 仍是成员关系的权威来源。
+- **不保存** Admin 证书/私钥、口令、私钥口令或注册令牌；Admin TLS 材料只在单次 RPC 调用期间从调用方提供的文件路径读取，不写入数据库、审计、事件或日志。
+- `0011` 迁移由 `skein-store` 固定 SHA-256 校验；`0001`–`0010` 保持已发布字节不变。
+
 ### 3.11 `services`（M4 新增）
 
 ```sql
@@ -437,6 +455,8 @@ CREATE INDEX idx_forward_traffic_samples_time
 | --- | --- |
 | `enrollment_tokens` | 一次性短期注册令牌哈希、租户、节点名、使用次数、过期与吊销 |
 | `nodes` | 节点身份、证书、VIP、能力、吊销状态 |
+| `network_groups` | 网络小网组（`network_id` + `name` 唯一、`all_nodes` 显式全量标志、乐观锁 `revision`） |
+| `network_group_members` | 小网组成员（`group_id` + `node_id` 主键，删除组时级联清理） |
 | `vip_allocations` | 网络内 VIP 唯一分配 |
 | `server_audit` | 服务器侧审计（注册、续期、中继分配、吊销、token/VIP、配置热加载、排水、灰度），不含令牌/私钥/票据 |
 | `server_idempotency` | 中继分配幂等缓存（带 TTL） |
@@ -553,7 +573,7 @@ CREATE TABLE sessions (
 | 设置 | schema/默认值/校验、敏感项引用、`settings.updated` 事件、审计、重启持久化 | 备份/导出与更多运行时开关 |
 | 事件 | 实时流 + 持久日志 + ephemeral `session.output`/`sftp.progress`/`forward.traffic` + `event.replay` + 保留策略 + 缺口检测；含 `network.*`/`service.*`/`forward.*`；转发流量另以 `forward_traffic_samples` 周期落库并可查询 | 归档/压缩与哈希链（后续） |
 | 操作 | `host.test_connection`、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy` | 更多网络运维操作（M5） |
-| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
+| 网络/转发 | `network_configs`（v9 含故障切换端点与 `service_proxies_json`）+ `network_mesh_groups`（v11 本地小网提示）+ `<data_dir>/network/` 节点材料；`services`/`forwards`（v5 + v8 `target_binding_json`）持久化目标策略、回环代理绑定快照、监听配置、启停意图、状态/错误与乐观锁；`forward_traffic_samples`（v10）保存周期流量历史；服务器节点/VIP/令牌/审计/小网组在 `server.db`，弱状态与月度配额经 `WeakState`（SQLite/内存/Redis/etcd，Redis/etcd 由假服务单测覆盖）存储 | 多网络聚合；真实外部弱状态实例、真实物理网卡/公网 NAT 与跨区域验证 |
 | 审计 | 写操作、dry-run、重放、失败、操作启动/取消、导入/设置、`network.*`/`node.*`（不含令牌/私钥）；过滤查询、NDJSON 导出、递归脱敏、行数保留 | 压缩归档与哈希链（后续） |
 
 所有新增表通过新迁移版本加入；不修改现有列的类型或含义。跨进程/跨语言消费者始终通过 RPC/CLI 契约访问，不依赖数据库内部布局。

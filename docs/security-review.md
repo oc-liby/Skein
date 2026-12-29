@@ -10,6 +10,7 @@
 | IPC token / 本地 socket/pipe | `<data-dir>/run/ipc.token`；Unix socket / Windows Named Pipe | 仅当前 OS 用户可连接；防止本机其他用户/远程 SMB 命名管道访问 |
 | 节点私钥/证书/CA | `<data-dir>/network/`、目标机 `/etc/skein-agent` 等 | 0600/0700；CSR + PoP；CA 分离；证书吊销 |
 | 服务器管理面与票据密钥 | 用户自建服务器数据目录 | 独立 Admin CA mTLS；私钥 0600；双公钥滚动过渡 |
+| 网络小网组与 Admin 客户端凭据 | 服务器 `server.db`；调用方显式传入的 Admin 证书/私钥/CA 文件 | 组 CRUD 仅 Admin CA 客户端可调用；Admin 文件内容不进入 daemon DB/审计/事件/日志；普通节点证书被拒 |
 | 本地数据库/事件/审计 | `<data-dir>/skein.db` | daemon 独占；WAL；迁移校验和；写操作事务化；审计脱敏 |
 | 发布产物与更新清单 | 用户选择的发布渠道/本地介质 | SHA-256、Ed25519 清单签名、平台适配、用户确认；无内置官方服务器 |
 
@@ -53,6 +54,9 @@
 - 节点身份 Ed25519，CSR + Proof-of-Possession；Node CA 与 Admin CA 分离；证书续期/吊销；
 - 一次性短期注册令牌：哈希存储、原子消费、恒定时间比较、统一错误；令牌不落 SQLite/审计；
 - 认证后所有节点 RPC 强制 mTLS（仅 `node.register` 与只读网络元数据 `server.info` 允许匿名）；管理面独立 Admin CA mTLS；
+- 小网分组默认隔离：`network_groups`/`network_group_members` 属于单个 `network_id`，未入组节点只上线等待，不返回其他节点；`hello`/`peer.sync`/`peer.update` 只返回同组 peer，`relay.allocate` 校验同组关系并拒绝跨组；`all_nodes=true` 全量组仅管理员显式创建，保留旧式全网互通；组变更清理跨组待配对中继并广播 `peer.update`，Agent 停止并清除移出 peer 的连接/状态；
+- 小网组管理/节点目录仅 Admin mTLS：`admin.group.create/list/update/delete` 与带 `network_id` 校验的 `admin.node.list` 仅接受 Admin CA 客户端证书且 CN 必须为 `skein-admin`/`vela-admin`，普通节点证书在 TLS 握手阶段即被拒；daemon `network.server.nodes`/`network.group.*` 不落库、不进入批次/幂等缓存，审计不记录 Admin 文件路径或内容；
+- 公网暴露面最小化：单机配置/quickstart 强制 admin/health/metrics 仅绑定 127.0.0.1（非回环需显式 `observability.allow_non_loopback_management=true` 仅用于私有容器网络），默认只对外监听 7443/7444 UDP+TCP；`deploy/linux/skein-server.service` 与 `deploy/systemd/skein-server*.service` 使用专用非 root `skein`、`UMask=0077`、`StateDirectoryMode=0700`、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/skein-server`、`PrivateTmp=true`、`CapabilityBoundingSet=`/`AmbientCapabilities=` 空能力集与 `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`；
 - 中继只透明转发字节；节点间内层 TLS 1.3 mTLS（`vela-node-e2e/1`）绑定 `node_id`；测试抓包断言密文；
 - 中继票据 Ed25519 短期自验证并绑定 `relay_id`/`relay_url`，支持双公钥过渡；
 - Node CA/Admin CA 支持自动双信任切换：宽限期下发双 CA 包、心跳通知续期，所有已注册未吊销节点（含离线节点）确认信任包与签发 CA 后才自动提升；离线节点会阻塞自动推进直到上线确认或被吊销（紧急可人工 `promote`/`complete`）；提升后重签协调/中继/管理证书并热加载，二次宽限确认后清理旧 CA；双信任期可回滚；
@@ -81,6 +85,9 @@
 | 中间人攻击 SSH | known_hosts/pin/CA + `strict` 默认推荐 | 用户显式选 `insecure` 会降级 |
 | 中继窃听/篡改 | 节点间内层 TLS 1.3 mTLS + 证书身份绑定 | 流量分析（长度/时序）无法完全消除 |
 | 未授权节点入网 | 一次性短期令牌 + CSR/PoP + CA 签发 + 吊销 + mTLS | 令牌在安装命令中短暂出现，需按秘密处理 |
+| 未选节点窥探/连接小网组内节点 | 服务端按 `network_groups` 过滤 `hello`/`peer.sync`/`peer.update` 与 pending relay，`relay.allocate` 校验同组；组/节点目录仅 Admin mTLS；Agent 收到移出组的新视图后停止并清理 peer | 已建立的 P2P 直连数据面不经过服务器，组变更依赖 `peer.update`/心跳在数秒内收敛；已存在于对端本地的历史数据无法由服务器即时擦除 |
+| 管理员接口/健康/指标公网暴露 | 配置校验强制回环；容器/K8s 需显式 opt-in 且宿主端口/NetworkPolicy 限制；Admin 服务仅接受独立 Admin CA 客户端证书 | 用户显式开启 `allow_non_loopback_management` 或错误放行防火墙时仍可能暴露；需按部署清单检查外部 7445/8080/9100 不可达 |
+| Admin 私钥/口令泄漏到本地持久化或日志 | Admin 文件只在单次 RPC 读取；不写入 `network_configs`/`network_mesh_groups`/审计/事件/操作结果；测试扫描 daemon 数据目录与 CLI 输出 | OS 级内存转储/root 权限不在防护范围 |
 | 中继滥用/资源耗尽 | 配额、并发/时长/流量、速率限制、失败封禁、allow/deny | 跨主机共享 SQLite 之外的分布式限流未实现 |
 | 更新包替换/降级 | Ed25519 清单签名 + SHA-256 + 版本/min_version 检查 + 用户确认 | 自动安装器未启用；用户需自行保护信任公钥和分发渠道 |
 | 依赖供应链漏洞 | SBOM/许可证基线、CI `cargo audit`、固定 Cargo.lock | 本机 `cargo audit` 受网络限制未运行；需以 CI/发行环境结果为准 |
@@ -101,6 +108,8 @@
 | 原实现无发布签名/更新校验 | M6 增加 `skein.update.v1` 清单、Ed25519 验证器、SHA-256、校验和与签名占位；默认关闭自动安装 |
 | 原实现缺少更新下载/安装 UI | 新增 `skein-gui::update` 与“设置 → 软件更新”页：默认关闭、无内置服务器，支持本地/HTTPS 清单、用户 Ed25519 公钥与 CA、验签后解析、流式下载缓存、大小/SHA-256 复核、显式确认与平台安装器白名单启动；Rust 单测通过，真实 HTTPS/安装器执行留待目标平台验收 |
 | 原实现无凭据/DEK 轮换与跨机迁移 | 新增 `credential.rotate`（单条/全部 DEK、KEK 重封装）、周期自动轮换设置与后台维护、`skein.credentials.v1` Argon2id/XChaCha20-Poly1305 加密迁移包、引用保留/重新映射与演练/审计；加密文件后端单测及 CLI 跨数据目录端到端测试通过 |
+| 原实现默认整网自动互见、缺少多选小网与节点目录 | 新增网络小网组（管理员显式全量组保留旧模式）、Admin mTLS 组 CRUD、daemon `network.server.nodes`/`network.group.*`、多选 `network.connect`（仅确认时 enroll/建 TUN）、跨组 relay 拒绝与 Agent peer 清理；未入组节点只上线等待；旧模式参数/旧库兼容 |
+| 原实现管理/健康/指标可被显式绑到公网、systemd 模板缺少能力收紧 | 配置校验要求默认回环（容器显式 opt-in）；单机 `gen-certs.sh`/bootstrap 初始化改回环；新增 `deploy/linux/skein-server.service` 并加固 `deploy/systemd/skein-server*.service`；文档增加启动后验证与公网不可达检查 |
 | `TestSshServer`/M4 TUN 测试在非特权 CI 无法运行 | M4 测试在无 root/TUN 时明确跳过；Linux CI 以 root 运行全量集成并归还 target 权限；非 Linux 平台不启用 Linux 专用测试 |
 
 ## 5. 未验证/未实现项（不得对外声称已通过）
@@ -116,6 +125,8 @@
 9. 目标端 `127.0.0.1` 服务代理：Windows 上 TCP/UDP 回环转发引擎、配置校验、持久化与 CLI/GUI 契约已测试；Linux 真实 TUN/netns 双节点场景已在 WSL Kali 通过；Windows 单机 Wintun 已通过 2026-12-27 管理员验收，真实 Windows Wintun 跨机路径仍未实机验证；
 10. 远端 SFTP 目录浏览：Windows 上 `sftp.list` 契约、超时/截断/审计与前端目录导航已测试；真实 OpenSSH 目录列表集成用例已在 WSL Kali Linux 通过。
 11. 自动更新 UI：Rust 验签/本地下载/缓存/确认门禁/安装器命令白名单单测通过；真实 HTTPS 证书链、MSI/NSIS/DEB/RPM/PKG 安装器实际启动、OS 级替换与回滚未在目标平台实机验收。
+12. 虚拟局域网小网分组与公网安全：4 节点组隔离、多选组互见、显式全量组、跨组 `relay.allocate` 拒绝、普通节点访问 Admin 被拒、CLI 节点目录/组管理/多选连接与 Admin 私钥/令牌不泄漏已由 `skein-agent`/`skein-cli` 集成测试在回环环境验证；**真实公网主机、真实 NAT 后无公网 IP 上线、真实跨机 Windows TUN 多选数据面、外部 7445/8080/9100 网络不可达与“直连建立后停协调端口数据面继续”尚未实机验证**，部署文档给出操作步骤与如实标注。
+13. 容器/K8s 的 `allow_non_loopback_management=true` 仅更新静态清单与配置校验，Docker/K8s 实际拉起、宿主端口/NetworkPolicy 隔离与 Prometheus 抓取仍未实机验证。
 
 ## 6. 发布前检查清单
 
@@ -131,3 +142,6 @@
 - [ ] 未把未验证平台写入“已实测”
 - [ ] 变更未引入明文秘密/日志泄漏；新增字段经过脱敏检查
 - [ ] 文档与 `system.version` 方法/能力声明同步
+- [ ] 单机服务器 `rollout.admin_listen`/`observability.health_listen`/`observability.metrics_listen` 均为 127.0.0.1，外网仅 7443/7444 UDP+TCP 可达，外部 7445/8080/9100 不可达
+- [ ] systemd 加固模板启用专用非 root、`NoNewPrivileges=true`、`ProtectSystem=strict`、`ReadWritePaths=/var/lib/skein-server`、`PrivateTmp=true`、空能力集，数据目录 0700、密钥 0600
+- [ ] 小网分组验证：未入组节点只上线等待；仅同组节点互见/建 peer；跨组 `relay.allocate` 被拒；Admin 全量组显式启用
