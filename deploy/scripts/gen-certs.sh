@@ -68,9 +68,9 @@ ARGS=(
   --role "$ROLE_ARG"
   --listen 0.0.0.0:7443
   --relay-listen 0.0.0.0:7444
-  --admin-listen 0.0.0.0:7445
-  --metrics-listen 0.0.0.0:9100
-  --health-listen 0.0.0.0:8080
+  --admin-listen 127.0.0.1:7445
+  --metrics-listen 127.0.0.1:9100
+  --health-listen 127.0.0.1:8080
   --network-name "$NETWORK_NAME"
   --cidr "$CIDR"
 )

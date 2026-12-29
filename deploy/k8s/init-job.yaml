@@ -51,11 +51,11 @@ spec:
             - --advertise-url
             - quic://relay-0.skein-relay-headless.skein-system.svc.cluster.local:7444
             - --admin-listen
-            - 0.0.0.0:7445
+            - 127.0.0.1:7445
             - --metrics-listen
-            - 0.0.0.0:9100
+            - 127.0.0.1:9100
             - --health-listen
-            - 0.0.0.0:8080
+            - 127.0.0.1:8080
             - --server-name
             - localhost
             - --server-name

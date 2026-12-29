@@ -82,9 +82,9 @@ if [[ ! -f "$DATA_DIR/ca.key" ]]; then
     --region "$REGION_A" \
     --role signaling-only \
     --listen 0.0.0.0:7443 \
-    --admin-listen 0.0.0.0:7445 \
-    --metrics-listen 0.0.0.0:9100 \
-    --health-listen 0.0.0.0:8080 \
+    --admin-listen 127.0.0.1:7445 \
+    --metrics-listen 127.0.0.1:9100 \
+    --health-listen 127.0.0.1:8080 \
     --network-name "skein-cluster" \
     --cidr "$CIDR" \
     "${DOMAIN_ARGS[@]}" >/dev/null
@@ -115,6 +115,7 @@ make_coord() {
       | del(.coordination.tls.client_ca_previous_file)
       | .observability.metrics_listen = "0.0.0.0:9100"
       | .observability.health_listen = "0.0.0.0:8080"
+      | .observability.allow_non_loopback_management = true
       | .observability.otlp_endpoint = null
       | .rollout.instance_id = $id
       | .rollout.admin_listen = "0.0.0.0:7445"
@@ -184,6 +185,7 @@ make_relay() {
       | .relays = []
       | .observability.metrics_listen = "0.0.0.0:9100"
       | .observability.health_listen = "0.0.0.0:8080"
+      | .observability.allow_non_loopback_management = true
       | .observability.otlp_endpoint = null
       | .rollout.instance_id = $id
       | .rollout.admin_listen = "0.0.0.0:7445"

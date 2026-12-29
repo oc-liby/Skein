@@ -1286,6 +1286,19 @@ mod tests {
     }
 
     #[test]
+    fn quickstart_rejects_non_loopback_management_overrides() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut options = test_options(&directory.path().join("server-data"));
+        options.admin_listen = Some("0.0.0.0:7445".parse().unwrap());
+        let error = prepare_quickstart_with_host(&options, &test_host()).unwrap_err();
+        let text = error.details.unwrap_or_default()["errors"].to_string();
+        assert!(
+            text.contains("loopback") || text.contains("allow_non_loopback_management"),
+            "unexpected quickstart error: {text}"
+        );
+    }
+
+    #[test]
     fn advertise_url_falls_back_to_loopback_without_lan_ip() {
         let directory = tempfile::tempdir().unwrap();
         let host = QuickstartHost {

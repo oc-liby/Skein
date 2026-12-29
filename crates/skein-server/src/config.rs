@@ -237,6 +237,12 @@ pub struct ObservabilityConfig {
     /// Prometheus cardinality on large fleets.
     #[serde(default)]
     pub metrics_per_node_labels: bool,
+    /// Container-internal deployments (Docker/Kubernetes) may need listeners
+    /// on all container interfaces while host ports stay private. Single-host
+    /// deployments must keep admin/health/metrics on loopback; this explicit
+    /// opt-in is required before a non-loopback management binding is accepted.
+    #[serde(default)]
+    pub allow_non_loopback_management: bool,
 }
 
 fn default_audit_enabled() -> bool {
@@ -256,6 +262,7 @@ impl Default for ObservabilityConfig {
             otlp_service_name: None,
             otlp_ca_file: None,
             metrics_per_node_labels: false,
+            allow_non_loopback_management: false,
         }
     }
 }
@@ -716,7 +723,12 @@ pub fn validate_server_config(config: &ServerConfig, check_files: bool) -> Skein
         ("observability.health_listen", &observability.health_listen),
     ] {
         if let Some(value) = value {
-            validate_socket_address(field, value, &mut errors);
+            validate_management_socket(
+                field,
+                value,
+                observability.allow_non_loopback_management,
+                &mut errors,
+            );
         }
     }
     if !matches!(observability.log_format.as_str(), "json" | "text") {
@@ -774,7 +786,12 @@ pub fn validate_server_config(config: &ServerConfig, check_files: bool) -> Skein
         ));
     }
     if let Some(admin_listen) = &rollout.admin_listen {
-        validate_socket_address("rollout.admin_listen", admin_listen, &mut errors);
+        validate_management_socket(
+            "rollout.admin_listen",
+            admin_listen,
+            observability.allow_non_loopback_management,
+            &mut errors,
+        );
     }
     if rollout.cert_ttl_s == 0 || rollout.cert_ttl_s > 31_536_000 {
         errors.push("rollout.cert_ttl_s must be between 1 and 31536000".to_owned());
@@ -949,6 +966,23 @@ fn validate_socket_address(field: &str, value: &str, errors: &mut Vec<String>) {
     if value.trim().parse::<SocketAddr>().is_err() {
         errors.push(format!(
             "{field} must be an IP socket address such as 0.0.0.0:7443"
+        ));
+    }
+}
+
+fn validate_management_socket(
+    field: &str,
+    value: &str,
+    allow_non_loopback: bool,
+    errors: &mut Vec<String>,
+) {
+    validate_socket_address(field, value, errors);
+    if !allow_non_loopback
+        && let Ok(addr) = value.parse::<SocketAddr>()
+        && !addr.ip().is_loopback()
+    {
+        errors.push(format!(
+            "{field} must bind to a loopback address (127.0.0.1 or ::1); set observability.allow_non_loopback_management=true only for container-internal deployments"
         ));
     }
 }
@@ -1364,6 +1398,35 @@ mod tests {
         config.shared_state.backend = "etcd".to_owned();
         config.shared_state.url = Some("http://etcd.example.com:2379".to_owned());
         config.shared_state.ca_file = None;
+        validate_server_config(&config, false).unwrap();
+    }
+
+    #[test]
+    fn management_listeners_default_to_loopback_and_require_explicit_opt_in() {
+        let mut config = example_config();
+        config.rollout.admin_listen = Some("0.0.0.0:7445".to_owned());
+        config.observability.metrics_listen = Some("0.0.0.0:9100".to_owned());
+        config.observability.health_listen = Some("0.0.0.0:8080".to_owned());
+        let error = validate_server_config(&config, false).unwrap_err();
+        let errors = error.details.unwrap()["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        for field in [
+            "rollout.admin_listen",
+            "observability.metrics_listen",
+            "observability.health_listen",
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|value| value.contains(field) && value.contains("loopback")),
+                "missing loopback rejection for {field}: {errors:?}"
+            );
+        }
+        config.observability.allow_non_loopback_management = true;
         validate_server_config(&config, false).unwrap();
     }
 
