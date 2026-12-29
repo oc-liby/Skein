@@ -97,7 +97,7 @@ export function HostDetail({
     <aside className="host-inspector" aria-label={host.name}>
       <div className="detail-header">
         <div className="detail-title">
-          <div className="row wrap" style={{ gap: 6 }}>
+          <div className="row wrap gap-8">
             <h2>{host.name}</h2>
             {host.group ? (
               <StatusBadge tone="teal">{host.group.name}</StatusBadge>
@@ -109,7 +109,7 @@ export function HostDetail({
             {host.username}@{host.hostname}:{host.port}
           </p>
           {host.description ? (
-            <p style={{ fontFamily: "var(--font-sans)", marginTop: 6 }}>
+            <p className="mt-8">
               {host.description}
             </p>
           ) : null}
@@ -172,7 +172,7 @@ export function HostDetail({
         </button>
       </div>
       {deployAgentDisabled ? (
-        <div className="inline-warning" role="status" style={{ marginTop: 10 }}>
+        <div className="inline-warning mt-12" role="status">
           {t("hosts.deployAgentNeedsServer")}
         </div>
       ) : null}
@@ -201,7 +201,7 @@ export function HostDetail({
             )}
           </div>
           {!testOperation ? (
-            <div className="muted" style={{ fontSize: 12 }}>
+            <div className="muted text-caption">
               {t("hosts.loadingTest")}
             </div>
           ) : null}
@@ -211,7 +211,7 @@ export function HostDetail({
                 value={testOperation.progress ?? 0.2}
                 animated
               />
-              <span className="muted" style={{ fontSize: 12 }}>
+              <span className="muted text-caption">
                 {testOperation.message ?? t("hosts.testing")}
               </span>
             </div>
@@ -268,7 +268,7 @@ export function HostDetail({
             </div>
           ) : null}
           {testRunning && testOperation ? (
-            <div style={{ marginTop: 8 }}>
+            <div className="mt-8">
               <button
                 type="button"
                 className="btn sm ghost"
@@ -294,7 +294,7 @@ export function HostDetail({
             <div className="detail-label">{t("hosts.credential")}</div>
             <div className="detail-value">
               {credential ? (
-                <span className="row wrap" style={{ gap: 5 }}>
+                <span className="row wrap gap-4">
                   <KeyRound size={12} />
                   {credential.label}
                   <span className="muted mono">{shortId(credential.id, 8)}</span>
@@ -314,7 +314,7 @@ export function HostDetail({
           </div>
           <div>
             <div className="detail-label">{t("hosts.tagsLabel")}</div>
-            <div className="detail-value row wrap" style={{ gap: 4 }}>
+            <div className="detail-value row wrap gap-4">
               {host.tags.length > 0
                 ? host.tags.map((tag) => (
                     <span key={tag} className="mini-tag">
@@ -350,9 +350,11 @@ export function HostDetail({
             {jumps.map((hop, index) => (
               <div key={hop.id} className="jump-hop">
                 <span className="jump-index">{index + 1}</span>
-                <span style={{ fontWeight: 500 }}>{hop.name}</span>
+                <span className="text-strong truncate" title={hop.name}>
+                  {hop.name}
+                </span>
                 {hop.address ? (
-                  <span className="muted mono" style={{ fontSize: 12 }}>
+                  <span className="muted mono text-caption truncate" title={hop.address}>
                     {hop.address}
                   </span>
                 ) : null}
@@ -361,7 +363,7 @@ export function HostDetail({
           </div>
         ) : null}
         {host.proxy_url ? (
-          <div style={{ marginTop: jumps.length > 0 ? 10 : 0 }}>
+          <div className={jumps.length > 0 ? "mt-12" : undefined}>
             <div className="detail-label">{t("hosts.proxy")}</div>
             <div className="detail-value mono">{host.proxy_url}</div>
             {host.proxy_credential_ref ? (
@@ -409,12 +411,12 @@ export function HostDetail({
                 {t("hosts.algorithmsDefault")}
               </div>
             ) : (
-              <div style={{ marginTop: 5 }}>
+              <div className="mt-8">
                 <dl className="detail-grid">
                   {algorithmEntries.map(([key, values]) => (
                     <div key={key} className="full">
                       <div className="detail-label mono">{key}</div>
-                      <div className="detail-value mono" style={{ fontSize: 12 }}>
+                      <div className="detail-value mono text-caption text-break">
                         {values.join(", ")}
                       </div>
                     </div>

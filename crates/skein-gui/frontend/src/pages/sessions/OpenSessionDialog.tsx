@@ -233,7 +233,7 @@ export function OpenSessionDialog({
                   </button>
                 ))}
                 {filtered.length === 0 ? (
-                  <div className="muted" style={{ padding: 12, fontSize: 12 }}>
+                  <div className="muted text-caption p-12">
                     {t("common.noData")}
                   </div>
                 ) : null}

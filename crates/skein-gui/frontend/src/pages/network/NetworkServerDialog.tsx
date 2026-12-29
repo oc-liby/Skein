@@ -319,7 +319,7 @@ export function NetworkServerDialog({
         </details>
 
         <div className="network-server-admin-section">
-          <div className="card-header" style={{ padding: 0, borderBottom: "none" }}>
+          <div className="card-header flush">
             <div>
               <h4>{t("network.adminSection")}</h4>
               <p>{t("network.adminSectionDesc")}</p>
@@ -329,7 +329,7 @@ export function NetworkServerDialog({
               Admin mTLS
             </StatusBadge>
           </div>
-          <div className="form-grid" style={{ marginTop: 10 }}>
+          <div className="form-grid mt-12">
             <Field
               label={t("network.adminUrl")}
               error={fieldError("adminUrl")}
@@ -386,12 +386,12 @@ export function NetworkServerDialog({
               />
             </Field>
           </div>
-          <div className="inline-info" style={{ marginTop: 10 }}>
+          <div className="inline-info mt-12">
             <ShieldCheck size={14} />
             <span>{t("network.adminPathOnlyHint")}</span>
           </div>
           {errors.admin ? (
-            <div className="editor-error" style={{ marginTop: 8 }}>
+            <div className="editor-error mt-8">
               <InlineError
                 message={t(errors.admin as Parameters<typeof t>[0])}
               />
@@ -407,7 +407,7 @@ export function NetworkServerDialog({
                 {t("network.serverTestPassed")} · {testResult.latency_ms} ms
               </span>
             </div>
-            <dl className="wizard-summary" style={{ marginTop: 10 }}>
+            <dl className="wizard-summary mt-12">
               <div className="wizard-summary-row">
                 <dt>{t("network.wizard.savedNetwork")}</dt>
                 <dd>

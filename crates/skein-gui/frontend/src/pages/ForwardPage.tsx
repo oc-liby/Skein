@@ -555,24 +555,6 @@ export function ForwardPage() {
 
   return (
     <div className="page forward-page">
-      <div className="page-head forward-page-head">
-        <div>
-          <h2>{t("forward.title")}</h2>
-          <p>{t("forward.simpleDesc")}</p>
-        </div>
-        <div className="toolbar">
-          <button
-            type="button"
-            className="btn primary"
-            onClick={focusQuickCreate}
-            disabled={!bridgeStatus.daemon_connected}
-          >
-            <Plus size={14} />
-            {t("forward.createForward")}
-          </button>
-        </div>
-      </div>
-
       {error ? (
         <InlineError message={error} onRetry={() => void refresh()} />
       ) : null}
@@ -599,7 +581,18 @@ export function ForwardPage() {
             <h3>{t("forward.quickTitle")}</h3>
             <p>{t("forward.quickDesc")}</p>
           </div>
-          <StatusBadge tone="teal">TCP</StatusBadge>
+          <div className="row wrap">
+            <StatusBadge tone="teal">TCP</StatusBadge>
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={focusQuickCreate}
+              disabled={!bridgeStatus.daemon_connected}
+            >
+              <Plus size={14} />
+              {t("forward.createForward")}
+            </button>
+          </div>
         </div>
         <form
           className="card-body forward-quick-form"
@@ -1053,8 +1046,13 @@ export function ForwardPage() {
                         {services.map((service) => (
                           <tr key={service.id}>
                             <td>
-                              <div className="cell-main">{service.name}</div>
-                              <div className="cell-sub mono">
+                              <div className="cell-main truncate" title={service.name}>
+                                {service.name}
+                              </div>
+                              <div
+                                className="cell-sub mono truncate"
+                                title={service.id}
+                              >
                                 {shortId(service.id, 10)}
                               </div>
                             </td>
@@ -1209,8 +1207,13 @@ export function ForwardPage() {
                         {forwards.map((forward) => (
                           <tr key={forward.id}>
                             <td>
-                              <div className="cell-main">{forward.name}</div>
-                              <div className="cell-sub mono">
+                              <div className="cell-main truncate" title={forward.name}>
+                                {forward.name}
+                              </div>
+                              <div
+                                className="cell-sub mono truncate"
+                                title={forward.service_id}
+                              >
                                 {serviceName.get(forward.service_id) ??
                                   shortId(forward.service_id, 10)}
                               </div>
@@ -1588,12 +1591,7 @@ export function ForwardPage() {
                               <td>
                                 {proxy.last_error ? (
                                   <span
-                                    className="mono"
-                                    style={{
-                                      color: "var(--danger)",
-                                      fontSize: 12,
-                                      overflowWrap: "anywhere",
-                                    }}
+                                    className="mono text-danger text-caption text-break"
                                   >
                                     [{proxy.last_error.code}]{" "}
                                     {proxy.last_error.message}

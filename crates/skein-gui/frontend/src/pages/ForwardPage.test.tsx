@@ -270,7 +270,7 @@ describe("ForwardPage", () => {
     renderPage();
 
     expect(
-      screen.getByText("把本机端口映射到远程节点上的服务。"),
+      screen.getByText("选择目标并填写远程端口，本机端口会自动推荐，一步新建并启动。"),
     ).toBeInTheDocument();
     const targetSelect = screen.getByRole("combobox", {
       name: "目标节点",
@@ -285,7 +285,7 @@ describe("ForwardPage", () => {
       screen.getByRole("spinbutton", { name: "本机端口" }),
     ).toHaveValue(2222);
     expect(screen.getByText("127.0.0.1:2222")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "创建并开启" }));
+    await user.click(screen.getByRole("button", { name: "新建并启动" }));
 
     await waitFor(() =>
       expect(mocks.serviceCreate).toHaveBeenCalledWith(
@@ -323,7 +323,7 @@ describe("ForwardPage", () => {
     expect(mocks.state.refreshForwards).toHaveBeenCalled();
     expect(mocks.state.refreshNetwork).toHaveBeenCalled();
     expect(mocks.state.showToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "内网穿透已创建并开启" }),
+      expect.objectContaining({ title: "内网穿透已新建并启动" }),
     );
   });
 
@@ -337,7 +337,7 @@ describe("ForwardPage", () => {
     );
     renderPage();
 
-    await user.click(screen.getByRole("button", { name: "创建并开启" }));
+    await user.click(screen.getByRole("button", { name: "新建并启动" }));
 
     await waitFor(() =>
       expect(mocks.forwardCreate).toHaveBeenCalledWith(
@@ -435,7 +435,7 @@ describe("ForwardPage", () => {
     const listQueries = within(list as HTMLElement);
     expect(listQueries.getByText("暂未创建内网穿透")).toBeInTheDocument();
     await user.click(
-      listQueries.getByRole("button", { name: "创建第一个内网穿透" }),
+      listQueries.getByRole("button", { name: "新建第一个内网穿透" }),
     );
     expect(
       screen.getByRole("combobox", { name: "目标节点" }),

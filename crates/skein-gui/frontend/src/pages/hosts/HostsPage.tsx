@@ -17,7 +17,6 @@ import {
   FolderUp,
   Play,
   Plus,
-  RefreshCw,
   Rocket,
   Search,
   Server,
@@ -30,6 +29,7 @@ import {
 import { errorMessage, normalizeSkeinError } from "../../api/client";
 import { daemonApi } from "../../api/daemon";
 import type { Group, Host, SkeinError } from "../../api/types";
+import { PageHeader } from "../../components/PageHeader";
 import {
   ConfirmDialog,
   EmptyState,
@@ -40,7 +40,7 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useI18n } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { copyTextToClipboard } from "../../utils/clipboard";
-import { formatDateTime, formatNumber } from "../../utils/format";
+import { formatNumber } from "../../utils/format";
 import {
   hostConnectionStatus,
   type HostStatusTone,
@@ -82,7 +82,7 @@ function statusDotClass(tone: HostStatusTone): string {
 }
 
 export function HostsPage() {
-  const { t, tDynamic, locale } = useI18n();
+  const { t, tDynamic } = useI18n();
   const {
     hosts: allHosts,
     groups,
@@ -94,8 +94,6 @@ export function HostsPage() {
     intent,
     clearIntent,
     bridgeStatus,
-    bridgeStatusKnown,
-    lastRefreshAt,
     refreshing,
     refreshAll,
     refreshHosts,
@@ -106,7 +104,6 @@ export function HostsPage() {
     waitForOperation,
     openHostSession,
     openLocalSession,
-    reconnectBridge,
     showToast,
   } = useAppStore();
 
@@ -532,28 +529,18 @@ export function HostsPage() {
 
   return (
     <div className="ssh-workspace">
-      <div className="topbar ssh-topbar">
-        <div className="topbar-title">
-          <h1>{t("nav.hosts")}</h1>
-          <p className="topbar-subtitle">{t("nav.hosts.subtitle")}</p>
-        </div>
-        <div className="topbar-actions ssh-topbar-actions">
-          <span className="updated-at">
-            {t("common.lastUpdated")}{" "}
-            {lastRefreshAt ? formatDateTime(lastRefreshAt, locale) : "—"}
-          </span>
-          {!bridgeStatus.daemon_connected && bridgeStatusKnown ? (
-            <button
-              type="button"
-              className="btn secondary sm"
-              onClick={() => void reconnectBridge()}
-            >
-              {t("connection.reconnect")}
-            </button>
-          ) : null}
+      <PageHeader
+        className="ssh-topbar"
+        title={t("nav.hosts")}
+        subtitle={t("nav.hosts.subtitle")}
+        refreshing={refreshing || loading}
+        refreshDisabled={refreshing || loading || !bridgeStatus.daemon_connected}
+        onRefresh={handleRefresh}
+        beforeRefresh={
+          <>
           <button
             type="button"
-            className="btn secondary sm"
+            className="btn secondary"
             onClick={() => void handleOpenLocalShell()}
             disabled={openingLocal || !bridgeStatus.daemon_connected}
             title={t("hosts.localShellHint")}
@@ -567,37 +554,26 @@ export function HostsPage() {
           </button>
           <button
             type="button"
-            className={`btn secondary sm${manageOpen ? " active" : ""}`}
+            className={`btn secondary${manageOpen ? " active" : ""}`}
             onClick={() => setManageOpen((value) => !value)}
             aria-expanded={manageOpen}
           >
             <Settings2 size={14} />
             {t("hosts.manageButton")}
           </button>
+          </>
+        }
+        afterRefresh={
           <button
             type="button"
-            className="btn secondary sm"
-            onClick={handleRefresh}
-            disabled={
-              refreshing || loading || !bridgeStatus.daemon_connected
-            }
-          >
-            <RefreshCw
-              size={14}
-              className={refreshing || loading ? "spin-icon" : undefined}
-            />
-            {t("common.refresh")}
-          </button>
-          <button
-            type="button"
-            className="btn primary sm"
+            className="btn primary"
             onClick={() => setWizardOpen(true)}
           >
             <Plus size={14} />
             {t("hosts.newHost")}
           </button>
-        </div>
-      </div>
+        }
+      />
 
       <div className="ssh-workspace-body">
         <aside
@@ -672,7 +648,7 @@ export function HostsPage() {
                       onClick={() => setSelectedGroupId(null)}
                     >
                       <Server size={14} />
-                      <span className="explorer-item-label">
+                      <span className="explorer-item-label" title={t("hosts.allHosts")}>
                         {t("hosts.allHosts")}
                       </span>
                       <span className="explorer-count">{allHosts.length}</span>
@@ -697,7 +673,7 @@ export function HostsPage() {
                           }}
                         >
                           <span className="hosts-group-dot" />
-                          <span className="explorer-item-label">
+                          <span className="explorer-item-label" title={group.name}>
                             {group.name}
                           </span>
                           <span className="explorer-count">

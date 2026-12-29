@@ -9,11 +9,11 @@ import {
   Monitor,
   Moon,
   Play,
-  RefreshCw,
   Server,
   Settings,
   Sun,
 } from "lucide-react";
+import { PageHeader } from "./components/PageHeader";
 import { Toasts } from "./components/Toasts";
 import { useI18n, type MessageKey } from "./i18n";
 import { ForwardPage } from "./pages/ForwardPage";
@@ -24,7 +24,6 @@ import { RemoteHostsPage } from "./pages/RemoteHostsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useAppStore, type ViewId } from "./state/store";
 import { useTheme } from "./state/theme";
-import { formatDateTime } from "./utils/format";
 import { SYSTEM_VIEWS, WORKSPACE_VIEWS } from "./utils/navigation";
 
 interface ViewMeta {
@@ -67,7 +66,7 @@ const VIEW_META: Record<ViewId, ViewMeta> = {
 };
 
 export default function App() {
-  const { t, language, locale, toggleLanguage } = useI18n();
+  const { t, language, toggleLanguage } = useI18n();
   const { preference, cyclePreference } = useTheme();
   const {
     bridgeStatus,
@@ -80,9 +79,6 @@ export default function App() {
     forwards,
     activeView,
     navigate,
-    refreshAll,
-    refreshing,
-    lastRefreshAt,
     reconnectBridge,
     startDaemon,
   } = useAppStore();
@@ -223,39 +219,10 @@ export default function App() {
 
         <div className="workspace">
           {activeView !== "hosts" ? (
-            <div className="topbar">
-              <div className="topbar-title">
-                <h1>{t(activeMeta.title)}</h1>
-                <p className="topbar-subtitle">{t(activeMeta.subtitle)}</p>
-              </div>
-              <div className="topbar-actions">
-                <span className="updated-at">
-                  {t("common.lastUpdated")}{" "}
-                  {lastRefreshAt ? formatDateTime(lastRefreshAt, locale) : "—"}
-                </span>
-                {!bridgeStatus.daemon_connected && bridgeStatusKnown ? (
-                  <button
-                    type="button"
-                    className="btn secondary sm"
-                    onClick={() => void reconnectBridge()}
-                  >
-                    {t("connection.reconnect")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn secondary sm"
-                  onClick={() => void refreshAll()}
-                  disabled={refreshing || !bridgeStatus.daemon_connected}
-                >
-                  <RefreshCw
-                    size={14}
-                    className={refreshing ? "spin-icon" : undefined}
-                  />
-                  {t("common.refresh")}
-                </button>
-              </div>
-            </div>
+            <PageHeader
+              title={t(activeMeta.title)}
+              subtitle={t(activeMeta.subtitle)}
+            />
           ) : null}
 
           {showConnectionBanner ? (

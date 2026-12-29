@@ -304,7 +304,7 @@ export function HostTransferDialog({
                 <option value="rename">{t("hostTransfer.policyRename")}</option>
               </select>
             </Field>
-            <div style={{ display: "flex", alignItems: "flex-end", paddingBottom: 8 }}>
+            <div className="align-end-row">
               <label className="checkbox-row">
                 <input
                   type="checkbox"
@@ -319,8 +319,8 @@ export function HostTransferDialog({
             </div>
           </div>
           <Field label={t("hostTransfer.importInput")}>
-            <div className="row wrap" style={{ marginBottom: 6 }}>
-              <label className="btn sm secondary" style={{ cursor: "pointer" }}>
+            <div className="row wrap mb-8">
+              <label className="btn sm secondary cursor-pointer">
                 <Upload size={14} />
                 {t("hostTransfer.chooseJson")}
                 <input
@@ -379,7 +379,7 @@ export function HostTransferDialog({
                 </div>
               </div>
               {preview.conflicts.length > 0 ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-12">
                   <div className="field-label">{t("hostTransfer.conflicts")}</div>
                   <ul className="import-list">
                     {preview.conflicts.map((conflict, index) => (
@@ -391,7 +391,7 @@ export function HostTransferDialog({
                 </div>
               ) : null}
               {preview.warnings.length > 0 ? (
-                <div style={{ marginTop: 10 }}>
+                <div className="mt-12">
                   <div className="field-label">{t("hostTransfer.warnings")}</div>
                   <ul className="import-list">
                     {preview.warnings.map((warning, index) => (

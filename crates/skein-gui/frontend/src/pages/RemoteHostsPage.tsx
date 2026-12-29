@@ -121,6 +121,7 @@ export function RemoteHostsPage() {
     bridgeStatus,
     daemonControl,
     health,
+    lastRefreshAt,
     refreshDaemonControl,
     showToast,
   } = useAppStore();
@@ -191,6 +192,12 @@ export function RemoteHostsPage() {
     }, 8_000);
     return () => window.clearInterval(timer);
   }, [refreshDaemonControl, refreshWsl]);
+
+  useEffect(() => {
+    if (!lastRefreshAt) return;
+    void refreshWsl(true);
+    void refreshDaemonControl();
+  }, [lastRefreshAt, refreshDaemonControl, refreshWsl]);
 
   useEffect(() => {
     try {
@@ -441,11 +448,15 @@ export function RemoteHostsPage() {
             <dl className="remote-meta-grid">
               <div>
                 <dt>{t("remote.endpoint")}</dt>
-                <dd className="mono">{bridgeStatus.endpoint}</dd>
+                <dd className="mono" title={bridgeStatus.endpoint}>
+                  {bridgeStatus.endpoint}
+                </dd>
               </div>
               <div>
                 <dt>{t("remote.dataDir")}</dt>
-                <dd className="mono">{bridgeStatus.data_dir}</dd>
+                <dd className="mono" title={bridgeStatus.data_dir}>
+                  {bridgeStatus.data_dir}
+                </dd>
               </div>
               <div>
                 <dt>{t("remote.clientVersion")}</dt>
@@ -506,7 +517,10 @@ export function RemoteHostsPage() {
               </div>
               <div>
                 <dt>{t("remote.binary")}</dt>
-                <dd className="mono">
+                <dd
+                  className="mono"
+                  title={daemonControl?.binary_path ?? undefined}
+                >
                   {daemonControl?.binary_path ?? "—"}
                 </dd>
               </div>
@@ -520,18 +534,6 @@ export function RemoteHostsPage() {
               <h2>{t("remote.wslTitle")}</h2>
               <p>{t("remote.wslSubtitle")}</p>
             </div>
-            <button
-              type="button"
-              className="btn secondary sm"
-              onClick={() => void refreshWsl()}
-              disabled={loading || busy !== null}
-            >
-              <RefreshCw
-                size={14}
-                className={loading ? "spin-icon" : undefined}
-              />
-              {loading ? t("remote.detecting") : t("remote.redetect")}
-            </button>
           </div>
 
           {loadError ? (
@@ -601,7 +603,7 @@ export function RemoteHostsPage() {
                           </span>
                           <div>
                             <div className="remote-distro-name-row">
-                              <h3>{name}</h3>
+                              <h3 title={name}>{name}</h3>
                               {distribution.is_default ? (
                                 <span className="remote-tag">
                                   {t("remote.default")}
@@ -662,13 +664,17 @@ export function RemoteHostsPage() {
                         {distribution.endpoint ? (
                           <div>
                             <dt>{t("remote.endpoint")}</dt>
-                            <dd className="mono">{distribution.endpoint}</dd>
+                            <dd className="mono" title={distribution.endpoint}>
+                              {distribution.endpoint}
+                            </dd>
                           </div>
                         ) : null}
                         {distribution.data_dir ? (
                           <div>
                             <dt>{t("remote.dataDir")}</dt>
-                            <dd className="mono">{distribution.data_dir}</dd>
+                            <dd className="mono" title={distribution.data_dir}>
+                              {distribution.data_dir}
+                            </dd>
                           </div>
                         ) : null}
                         {distribution.installed_version ? (

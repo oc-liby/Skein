@@ -59,14 +59,14 @@ export function ConnectionParamsPanel({
           {pathLabel}
         </StatusBadge>
       </div>
-      <dl className="wizard-summary" style={{ marginTop: 8 }}>
+      <dl className="wizard-summary mt-8">
         <div className="wizard-summary-row">
           <dt>{t("connectionParams.nodeName")}</dt>
           <dd>{value.nodeName || "—"}</dd>
         </div>
         <div className="wizard-summary-row">
           <dt>{t("connectionParams.nodeId")}</dt>
-          <dd className="row wrap" style={{ gap: 6 }}>
+          <dd className="row wrap gap-8">
             <span className="mono">{value.nodeId || "—"}</span>
             {value.nodeId ? (
               <CopyButton text={value.nodeId} label={t("connectionParams.copyNodeId")} />
@@ -103,7 +103,7 @@ export function ConnectionParamsPanel({
         </div>
         <div className="wizard-summary-row">
           <dt>{t("connectionParams.localAddress")}</dt>
-          <dd className="row wrap" style={{ gap: 6 }}>
+          <dd className="row wrap gap-8">
             {value.localAddress ? (
               <>
                 <span className="mono">{value.localAddress}</span>
@@ -120,7 +120,7 @@ export function ConnectionParamsPanel({
           </dd>
         </div>
       </dl>
-      {footer ? <div style={{ marginTop: 10 }}>{footer}</div> : null}
+      {footer ? <div className="mt-12">{footer}</div> : null}
     </section>
   );
 }

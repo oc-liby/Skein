@@ -254,7 +254,7 @@ export function DeployServerDialog({
                   : t("deployServer.ready")}
               </StatusBadge>
             </div>
-            <dl className="wizard-summary" style={{ marginTop: 8 }}>
+            <dl className="wizard-summary mt-8">
               <div className="wizard-summary-row">
                 <dt>{t("deployServer.resultServer")}</dt>
                 <dd>
@@ -394,8 +394,7 @@ export function DeployServerDialog({
           </div>
 
           <label
-            className="checkbox-row"
-            style={{ marginTop: 12, marginBottom: 12 }}
+            className="checkbox-row my-12"
           >
             <input
               type="checkbox"

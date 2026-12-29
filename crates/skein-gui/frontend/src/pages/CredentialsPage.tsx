@@ -279,7 +279,7 @@ export function CredentialsPage() {
         <article className="card">
           <div className="card-body">
             <div className="stat-label">{t("credentials.vaultBackend")}</div>
-            <div className="row wrap" style={{ marginTop: 7 }}>
+            <div className="row wrap">
               <ShieldCheck size={16} />
               <StatusBadge
                 tone={credentialStatus?.available ? "success" : "warning"}
@@ -292,7 +292,7 @@ export function CredentialsPage() {
                   : "—"}
               </StatusBadge>
             </div>
-            <div className="stat-hint" style={{ marginTop: 7 }}>
+            <div className="stat-hint">
               {credentialStatus?.description ?? t("common.loading")}
             </div>
           </div>
@@ -300,12 +300,12 @@ export function CredentialsPage() {
         <article className="card">
           <div className="card-body">
             <div className="stat-label">{t("credentials.vaultAvailable")}</div>
-            <div className="stat-value" style={{ marginTop: 5, fontSize: 18 }}>
+            <div className="stat-value">
               {credentialStatus?.available
                 ? t("credentials.available")
                 : t("credentials.unavailable")}
             </div>
-            <div className="stat-hint" style={{ marginTop: 6 }}>
+            <div className="stat-hint">
               {credentialStatus?.backend ?? "—"}
             </div>
           </div>
@@ -313,10 +313,10 @@ export function CredentialsPage() {
         <article className="card">
           <div className="card-body">
             <div className="stat-label">{t("credentials.total")}</div>
-            <div className="stat-value" style={{ marginTop: 5 }}>
+            <div className="stat-value">
               {credentials.length}
             </div>
-            <div className="stat-hint" style={{ marginTop: 6 }}>
+            <div className="stat-hint">
               {t("credentials.oneWay")}
             </div>
           </div>
@@ -324,10 +324,10 @@ export function CredentialsPage() {
         <article className="card">
           <div className="card-body">
             <div className="stat-label">{t("credentials.policy")}</div>
-            <div className="stat-value" style={{ marginTop: 5, fontSize: 16 }}>
+            <div className="stat-value">
               {t("credentials.policyValue")}
             </div>
-            <div className="stat-hint" style={{ marginTop: 6 }}>
+            <div className="stat-hint">
               {t("credentials.verifyNote")}
             </div>
           </div>
@@ -336,7 +336,7 @@ export function CredentialsPage() {
 
       {loadError ? <InlineError message={loadError} onRetry={() => void refresh()} /> : null}
 
-      <div className="credentials-layout" style={{ marginTop: 14 }}>
+      <div className="credentials-layout mt-12">
         <section className="card">
           <div className="pane-header">
             <h2>{t("credentials.listTitle")}</h2>
@@ -378,18 +378,23 @@ export function CredentialsPage() {
                   type="button"
                   className={`cred-row${selectedId === item.id ? " selected" : ""}`}
                   onClick={() => setSelectedId(item.id)}
+                  title={`${item.label} · ${item.id}`}
                 >
                   <span className="cred-icon">
                     <KeyRound size={15} />
                   </span>
                   <span className="cred-main">
-                    <span className="cred-label">{item.label}</span>
+                    <span className="cred-label truncate" title={item.label}>
+                      {item.label}
+                    </span>
                     <span className="cred-meta">
                       <StatusBadge tone={kindTone(item.kind)}>
                         {t(`credKind.${item.kind}` as Parameters<typeof t>[0])}
                       </StatusBadge>
                     </span>
-                    <span className="cred-ref">{item.id}</span>
+                    <span className="cred-ref truncate" title={item.id}>
+                      {item.id}
+                    </span>
                   </span>
                 </button>
               ))}
@@ -408,7 +413,7 @@ export function CredentialsPage() {
                       {t(`credKind.${selected.kind}` as Parameters<typeof t>[0])}
                     </StatusBadge>
                   </div>
-                  <p>{selected.id}</p>
+                  <p title={selected.id}>{selected.id}</p>
                 </div>
                 <div className="row">
                   <button
@@ -455,7 +460,7 @@ export function CredentialsPage() {
                   </div>
                   <div className="full">
                     <div className="detail-label">{t("credentials.fingerprint")}</div>
-                    <div className="detail-value mono">
+                    <div className="detail-value mono text-break">
                       {selected.fingerprint ?? t("hosts.notSet")}
                     </div>
                   </div>
@@ -474,8 +479,8 @@ export function CredentialsPage() {
                 </dl>
               </div>
               <div className="detail-section">
-                <div className="row between" style={{ marginBottom: 9 }}>
-                  <h3 style={{ margin: 0 }}>{t("credentials.references")}</h3>
+                <div className="row between mb-12">
+                  <h3 className="m-0">{t("credentials.references")}</h3>
                   <button
                     type="button"
                     className="btn sm secondary"
@@ -492,9 +497,11 @@ export function CredentialsPage() {
                     {references.map((reference) => (
                       <div key={reference.key} className="reference-row">
                         <KeyRound size={13} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500 }}>{reference.title}</div>
-                          <div className="muted" style={{ fontSize: 12 }}>
+                        <div className="truncate" title={`${reference.title} · ${reference.detail}`}>
+                          <div className="text-strong truncate">
+                            {reference.title}
+                          </div>
+                          <div className="muted text-caption truncate">
                             {reference.detail}
                           </div>
                         </div>
@@ -503,7 +510,7 @@ export function CredentialsPage() {
                     ))}
                   </div>
                 )}
-                <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
+                <div className="muted text-caption mt-12">
                   {t("credentials.verifyNote")}
                 </div>
               </div>
@@ -772,7 +779,7 @@ function CredentialImportDialog({
         </Field>
         {isPrivateKey ? (
           <div className="row wrap">
-            <label className="btn sm secondary" style={{ cursor: "pointer" }}>
+            <label className="btn sm secondary">
               <Upload size={13} />
               {t("common.chooseFile")}
               <input
@@ -782,7 +789,7 @@ function CredentialImportDialog({
               />
             </label>
             {fileLoaded ? (
-              <span className="row muted" style={{ fontSize: 12 }}>
+              <span className="row muted text-caption">
                 <FileKey2 size={13} />
                 {t("credentials.loadedFile")}
               </span>
@@ -861,7 +868,7 @@ function CredentialLabelDialog({
             autoFocus
           />
         </Field>
-        <div className="muted mono" style={{ fontSize: 12 }}>
+        <div className="muted mono text-caption text-break">
           {credential.id}
         </div>
       </div>
@@ -936,7 +943,7 @@ function CredentialExportDialog({
       <div className="stack">
         {error ? <InlineError message={error} /> : null}
         {selectedId ? (
-          <label className="row" style={{ cursor: "pointer" }}>
+          <label className="row cursor-pointer">
             <input
               type="checkbox"
               checked={selectedOnly}
@@ -964,7 +971,7 @@ function CredentialExportDialog({
             autoComplete="new-password"
           />
         </Field>
-        <div className="muted" style={{ fontSize: 12 }}>
+        <div className="muted text-caption">
           {t("credentials.exportCount", { count: selectedOnly && selectedId ? 1 : credentials.length })}
         </div>
       </div>
@@ -1087,7 +1094,7 @@ function CredentialBundleImportDialog({
           />
         </Field>
         <div className="row wrap">
-          <label className="btn sm secondary" style={{ cursor: "pointer" }}>
+          <label className="btn sm secondary">
             <Upload size={13} />
             {t("credentials.chooseBundleFile")}
             <input
@@ -1118,7 +1125,7 @@ function CredentialBundleImportDialog({
             autoComplete="off"
           />
         </Field>
-        <label className="row" style={{ cursor: "pointer" }}>
+        <label className="row cursor-pointer">
           <input
             type="checkbox"
             checked={preserveRefs}
@@ -1129,7 +1136,7 @@ function CredentialBundleImportDialog({
           />
           {t("credentials.preserveRefs")}
         </label>
-        <div className="muted" style={{ fontSize: 12 }}>
+        <div className="muted text-caption">
           {t("credentials.preserveRefsHint")}
         </div>
         {preview ? (

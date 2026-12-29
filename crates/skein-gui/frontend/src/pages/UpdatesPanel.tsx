@@ -190,7 +190,7 @@ export function UpdatesPanel() {
           {loading ? (
             <div className="muted">{t("common.loading")}</div>
           ) : (
-            <div className="stack" style={{ marginTop: 14 }}>
+            <div className="stack mt-12">
               <label className="toggle-row">
                 <input
                   type="checkbox"
@@ -269,7 +269,7 @@ export function UpdatesPanel() {
                   />
                 </Field>
               </div>
-              <label className="row" style={{ cursor: "pointer" }}>
+              <label className="row cursor-pointer">
                 <input
                   type="checkbox"
                   checked={config.check_on_startup}
@@ -358,7 +358,7 @@ export function UpdatesPanel() {
             </div>
             <div className="kv-item">
               <dt>{t("updates.publicKeyFingerprint")}</dt>
-              <dd className="mono" style={{ fontSize: 12 }}>
+              <dd className="mono text-caption text-break">
                 {checkResult?.public_key_fingerprint ?? "—"}
               </dd>
             </div>
@@ -370,7 +370,7 @@ export function UpdatesPanel() {
             <dl className="detail-grid">
               <div>
                 <div className="detail-label">{t("updates.asset")}</div>
-                <div className="detail-value mono" style={{ fontSize: 12 }}>
+                <div className="detail-value mono text-caption text-break" title={asset.name}>
                   {asset.name}
                 </div>
               </div>
@@ -390,18 +390,15 @@ export function UpdatesPanel() {
               <div>
                 <div className="detail-label">{t("updates.assetSource")}</div>
                 <div
-                  className="detail-value mono"
-                  style={{ fontSize: 12, wordBreak: "break-all" }}
+                  className="detail-value mono text-caption text-break"
+                  title={asset.source}
                 >
                   {asset.source}
                 </div>
               </div>
               <div className="full">
                 <div className="detail-label">SHA-256</div>
-                <div
-                  className="detail-value mono"
-                  style={{ fontSize: 12, wordBreak: "break-all" }}
-                >
+                <div className="detail-value mono text-caption text-break">
                   {asset.sha256}
                 </div>
               </div>
@@ -411,8 +408,8 @@ export function UpdatesPanel() {
                     {t("updates.cachedArtifact")}
                   </div>
                   <div
-                    className="detail-value mono"
-                    style={{ fontSize: 12, wordBreak: "break-all" }}
+                    className="detail-value mono text-caption text-break"
+                    title={downloadResult.artifact_path}
                   >
                     {downloadResult.artifact_path}
                   </div>
@@ -421,13 +418,13 @@ export function UpdatesPanel() {
             </dl>
           ) : null}
           {checkResult?.notes_url ? (
-            <div className="muted" style={{ fontSize: 12, wordBreak: "break-all" }}>
+            <div className="muted text-caption text-break">
               {t("updates.notesUrl")}:{" "}
               <span className="mono">{checkResult.notes_url}</span>
             </div>
           ) : null}
           {checkResult ? (
-            <div className="muted" style={{ fontSize: 12 }}>
+            <div className="muted text-caption">
               {t("updates.checkedAt")}:{" "}
               {formatDateTime(checkResult.checked_at, locale)}
             </div>
@@ -510,7 +507,7 @@ export function UpdatesPanel() {
         >
           <div className="stack">
             <div className="inline-info">{t("updates.confirmBackup")}</div>
-            <label className="row" style={{ cursor: "pointer" }}>
+            <label className="row cursor-pointer">
               <input
                 type="checkbox"
                 checked={confirmed}

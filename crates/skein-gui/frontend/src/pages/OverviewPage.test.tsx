@@ -72,7 +72,7 @@ describe("OverviewPage", () => {
     expect(screen.getByText("还没有 SSH 主机")).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("button", { name: "添加第一台主机" }),
+      screen.getByRole("button", { name: "新建第一台主机" }),
     );
     expect(mocks.navigate).toHaveBeenCalledWith("hosts", "new-host");
   });

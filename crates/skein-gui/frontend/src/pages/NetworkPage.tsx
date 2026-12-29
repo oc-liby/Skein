@@ -147,6 +147,7 @@ export function NetworkPage() {
     forwards,
     hosts: allHosts,
     eventFeed,
+    lastRefreshAt,
     refreshNetwork,
     waitForOperation,
     showToast,
@@ -331,6 +332,11 @@ export function NetworkPage() {
     if (!bridgeStatus.daemon_connected) return;
     void loadServers();
   }, [bridgeStatus.daemon_connected, loadServers]);
+
+  useEffect(() => {
+    if (!bridgeStatus.daemon_connected || !lastRefreshAt) return;
+    void loadServers();
+  }, [bridgeStatus.daemon_connected, lastRefreshAt, loadServers]);
 
   useEffect(() => {
     if (networkStatus?.local_node?.node_name) {
@@ -1054,24 +1060,10 @@ export function NetworkPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h2 className="sr-only">{t("network.title")}</h2>
-          <p>{t("network.desc")}</p>
-        </div>
+      <h2 className="sr-only">{t("network.title")}</h2>
+      <div className="page-actions-bar">
+        <p className="page-actions-description">{t("network.desc")}</p>
         <div className="toolbar">
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => void loadServers()}
-            disabled={serversLoading || !bridgeStatus.daemon_connected}
-          >
-            <RefreshCw
-              size={14}
-              className={serversLoading ? "spin-icon" : undefined}
-            />
-            {t("common.refresh")}
-          </button>
           <button
             type="button"
             className="btn secondary"
@@ -1116,7 +1108,7 @@ export function NetworkPage() {
             <span>{t("network.serverConnectHint")}</span>
           </div>
           {serversError ? (
-            <div className="editor-error" style={{ marginTop: 10 }}>
+            <div className="editor-error mt-12">
               <InlineError
                 message={serversError}
                 onRetry={() => void loadServers()}
@@ -1124,7 +1116,7 @@ export function NetworkPage() {
             </div>
           ) : null}
           {serverActionError ? (
-            <div className="editor-error" style={{ marginTop: 10 }}>
+            <div className="editor-error mt-12">
               <InlineError message={serverActionError} />
             </div>
           ) : null}
@@ -1168,7 +1160,7 @@ export function NetworkPage() {
               }
             />
           ) : (
-            <div className="table-wrap" style={{ marginTop: 10 }}>
+            <div className="table-wrap mt-12">
               <table className="data-table network-servers-table">
                 <thead>
                   <tr>
@@ -1197,14 +1189,19 @@ export function NetworkPage() {
                         }
                       >
                         <td>
-                          <div className="cell-main">{server.name}</div>
-                          <div className="cell-sub mono">
+                          <div className="cell-main truncate" title={server.name}>
+                            {server.name}
+                          </div>
+                          <div className="cell-sub mono truncate" title={server.id}>
                             {shortId(server.id, 12)}
                           </div>
                         </td>
                         <td>
                           {server.network_name ? (
-                            <div className="cell-main">
+                            <div
+                              className="cell-main truncate"
+                              title={server.network_name}
+                            >
                               {server.network_name}
                             </div>
                           ) : (
@@ -1213,7 +1210,10 @@ export function NetworkPage() {
                             </span>
                           )}
                           {server.network_id ? (
-                            <div className="cell-sub mono">
+                            <div
+                              className="cell-sub mono truncate"
+                              title={server.network_id}
+                            >
                               {server.network_id}
                             </div>
                           ) : null}
@@ -1222,11 +1222,15 @@ export function NetworkPage() {
                           <div
                             className="mono"
                             style={{ overflowWrap: "anywhere" }}
+                            title={server.coordination_url}
                           >
                             {server.coordination_url}
                           </div>
                           {server.relay_url ? (
-                            <div className="cell-sub mono">
+                            <div
+                              className="cell-sub mono"
+                              title={server.relay_url}
+                            >
                               {server.relay_url}
                             </div>
                           ) : null}
@@ -1252,10 +1256,7 @@ export function NetworkPage() {
                           ) : null}
                         </td>
                         <td>
-                          <div
-                            className="toolbar"
-                            style={{ gap: 6, flexWrap: "wrap" }}
-                          >
+                          <div className="toolbar gap-8">
                             {isConnected ? (
                               <>
                                 {!isActive ? (
@@ -1334,7 +1335,7 @@ export function NetworkPage() {
         </div>
       </section>
 
-      <section className="card network-nodes-card" style={{ marginTop: 14 }}>
+      <section className="card network-nodes-card mt-12">
         <div className="card-header">
           <div>
             <h3>
@@ -1397,21 +1398,21 @@ export function NetworkPage() {
                 </span>
               </div>
               {directoryError ? (
-                <div className="editor-error" style={{ marginTop: 8 }}>
+                <div className="editor-error mt-8">
                   <InlineError message={directoryError} />
                 </div>
               ) : null}
               {localNode &&
               activeServer.network_id &&
               localNode.network_id !== activeServer.network_id ? (
-                <div className="inline-warning" style={{ marginTop: 8 }}>
+                <div className="inline-warning mt-8">
                   {t("network.localNodeOtherNetwork")}
                 </div>
               ) : null}
 
               {directoryLoadedFor === activeServer.id ? (
                 <>
-                  <div className="inline-info" style={{ marginTop: 10 }}>
+                  <div className="inline-info mt-12">
                     <ShieldCheck size={14} />
                     <span>{t("network.rightClickP2pHint")}</span>
                     <span className="muted">
@@ -1423,7 +1424,7 @@ export function NetworkPage() {
                       })}
                     </span>
                   </div>
-                  <div className="table-wrap" style={{ marginTop: 10 }}>
+                  <div className="table-wrap mt-12">
                     <table className="data-table network-nodes-table">
                       <thead>
                         <tr>
@@ -1523,9 +1524,14 @@ export function NetworkPage() {
                                       handleToggleNode(node.node_id)
                                     }
                                   />
-                                  <span>{node.node_name}</span>
+                                  <span className="truncate" title={node.node_name}>
+                                    {node.node_name}
+                                  </span>
                                 </label>
-                                <div className="cell-sub mono">
+                                <div
+                                  className="cell-sub mono truncate"
+                                  title={node.node_id}
+                                >
                                   {shortId(node.node_id, 12)}
                                 </div>
                               </td>
@@ -1576,7 +1582,7 @@ export function NetworkPage() {
                   </div>
 
                   {nodeRows.length === 0 ? (
-                    <div style={{ marginTop: 10 }}>
+                    <div className="mt-12">
                       <EmptyState
                         compact
                         icon={<Router size={20} />}
@@ -1595,7 +1601,7 @@ export function NetworkPage() {
                     </div>
                   ) : null}
 
-                  <div className="form-grid" style={{ marginTop: 12 }}>
+                  <div className="form-grid mt-12">
                     <Field
                       label={t("network.localNodeName")}
                       hint={t("network.localNodeNameHint")}
@@ -1628,17 +1634,16 @@ export function NetworkPage() {
                   </div>
 
                   {serverGroups.length > 0 ? (
-                    <div style={{ marginTop: 10 }}>
+                    <div className="mt-12">
                       <div className="field-label">
                         {t("network.wizard.existingGroups")}
                       </div>
-                      <div
-                        className="toolbar"
-                        style={{ flexWrap: "wrap", marginTop: 6 }}
-                      >
+                      <div className="toolbar mt-8">
                         {serverGroups.map((group) => (
                           <div key={group.id} className="mesh-group-chip">
-                            <span className="mono">{group.name}</span>
+                            <span className="mono truncate" title={group.name}>
+                              {group.name}
+                            </span>
                             <StatusBadge
                               tone={group.all_nodes ? "warning" : "info"}
                             >
@@ -1673,8 +1678,7 @@ export function NetworkPage() {
                   ) : null}
 
                   <div
-                    className="toolbar"
-                    style={{ marginTop: 12, flexWrap: "wrap" }}
+                    className="toolbar mt-12"
                   >
                     {meshActive ? (
                       <button
@@ -1717,14 +1721,13 @@ export function NetworkPage() {
                   </div>
 
                   {connectError ? (
-                    <div className="editor-error" style={{ marginTop: 8 }}>
+                    <div className="editor-error mt-8">
                       <InlineError message={connectError} />
                     </div>
                   ) : null}
 
                   <details
-                    className="wizard-advanced network-advanced"
-                    style={{ marginTop: 12 }}
+                    className="wizard-advanced network-advanced mt-12"
                   >
                     <summary>
                       <span>{t("network.wizard.connectAdvanced")}</span>
@@ -1803,7 +1806,7 @@ export function NetworkPage() {
                           <div className="field-label">
                             {t("network.directMode")}
                           </div>
-                          <div className="segmented" style={{ marginTop: 6 }}>
+                          <div className="segmented mt-8">
                             <button
                               type="button"
                               className={`segment${
@@ -1835,11 +1838,8 @@ export function NetworkPage() {
                   </details>
 
                   {visibleMeshNodeIds.length > 0 ? (
-                    <div style={{ marginTop: 14 }}>
-                      <div
-                        className="card-header"
-                        style={{ padding: 0, borderBottom: "none" }}
-                      >
+                    <div className="mt-12">
+                      <div className="card-header flush">
                         <div>
                           <h4>{t("network.wizard.meshMembersTitle")}</h4>
                           <p>{t("network.wizard.meshMembersDesc")}</p>
@@ -1855,7 +1855,7 @@ export function NetworkPage() {
                           </StatusBadge>
                         </div>
                       </div>
-                      <div style={{ marginTop: 8 }}>
+                      <div className="mt-8">
                         <table className="data-table">
                           <thead>
                             <tr>
@@ -1925,7 +1925,7 @@ export function NetworkPage() {
                   <span className="spinner" />
                 </div>
               ) : (
-                <div className="toolbar" style={{ marginTop: 10 }}>
+                <div className="toolbar mt-12">
                   <button
                     type="button"
                     className="btn secondary"
@@ -1944,7 +1944,7 @@ export function NetworkPage() {
       </section>
 
       {p2pResult ? (
-        <section className="card" style={{ marginTop: 14 }}>
+        <section className="card mt-12">
           <div className="card-body">
             <ConnectionParamsPanel
               title={
@@ -2012,8 +2012,7 @@ export function NetworkPage() {
       ) : null}
 
       <details
-        className="wizard-advanced network-advanced"
-        style={{ marginTop: 14 }}
+        className="wizard-advanced network-advanced mt-12"
       >
         <summary>
           <span>{t("network.wizard.pageAdvanced")}</span>

@@ -269,7 +269,7 @@ describe("HostsPage", () => {
     expect(
       within(toolbar).getByRole("heading", { name: "SSH 连接", level: 1 }),
     ).toBeInTheDocument();
-    expect(within(toolbar).getByText(/上次全量刷新/)).toBeInTheDocument();
+    expect(within(toolbar).getByText(/上次更新时间/)).toBeInTheDocument();
     expect(
       within(toolbar).getByRole("button", { name: "本机 shell" }),
     ).toBeInTheDocument();

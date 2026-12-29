@@ -265,7 +265,7 @@ describe("RemoteHostsPage", () => {
       mocks.syncWslConfiguration.mock.invocationCallOrder[0],
     ).toBeLessThan(mocks.connectWslClient.mock.invocationCallOrder[0]);
     expect(
-      await screen.findByText(/凭证 新增 2 \/ 跳过 0，主机 新建 3 \/ 更新 1/),
+      await screen.findByText(/凭据新增 2 \/ 跳过 0；主机新建 3 \/ 更新 1/),
     ).toBeInTheDocument();
   });
 

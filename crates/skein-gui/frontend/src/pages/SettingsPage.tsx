@@ -64,6 +64,7 @@ export function SettingsPage() {
     autostartBusy,
     credentials,
     operations,
+    lastRefreshAt,
     settingsSection,
     setSettingsSection,
     intent,
@@ -75,7 +76,6 @@ export function SettingsPage() {
     startDaemon,
     setAutostart,
   } = useAppStore();
-  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -91,7 +91,6 @@ export function SettingsPage() {
 
   const refresh = async () => {
     if (!bridgeStatus.daemon_connected) return;
-    setLoading(true);
     setLoadError(null);
     try {
       await Promise.all([
@@ -102,10 +101,13 @@ export function SettingsPage() {
       ]);
     } catch (error) {
       setLoadError(errorMessage(error));
-    } finally {
-      setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!lastRefreshAt || !bridgeStatus.daemon_connected) return;
+    void refreshDaemonControl();
+  }, [bridgeStatus.daemon_connected, lastRefreshAt, refreshDaemonControl]);
 
   useEffect(() => {
     if (!bridgeStatus.daemon_connected) return;
@@ -133,10 +135,8 @@ export function SettingsPage() {
     () => credentials.filter((item) => item.kind === "proxy_password"),
     [credentials],
   );
-  const showPageHead =
-    settingsSection === "settings" ||
-    settingsSection === "updates" ||
-    settingsSection === "diagnostics";
+  const showSectionHead =
+    settingsSection === "updates" || settingsSection === "diagnostics";
   const activeOperations = operations.filter(
     (operation) =>
       operation.status === "running" || operation.status === "queued",
@@ -156,43 +156,26 @@ export function SettingsPage() {
 
   return (
     <div className="page settings-page">
-      {showPageHead ? (
+      {settingsSection === "settings" ? (
+        <h2 className="sr-only">{t("settings.title")}</h2>
+      ) : null}
+      {showSectionHead ? (
         <div className="page-head settings-page-head">
           <div>
-            <h2 className={settingsSection === "settings" ? "sr-only" : undefined}>
-              {settingsSection === "settings"
-                ? t("settings.title")
-                : settingsSection === "updates"
-                  ? t("settings.updateTitle")
-                  : t("settings.diagnosticTitle")}
+            <h2>
+              {settingsSection === "updates"
+                ? t("settings.updateTitle")
+                : t("settings.diagnosticTitle")}
             </h2>
             <p>
-              {settingsSection === "settings"
-                ? t("settings.commonDesc")
-                : settingsSection === "updates"
-                  ? t("settings.updateDesc")
-                  : t("settings.diagnosticDesc")}
+              {settingsSection === "updates"
+                ? t("settings.updateDesc")
+                : t("settings.diagnosticDesc")}
             </p>
           </div>
-          {settingsSection !== "settings" ? (
-            <div className="toolbar">
-              {backToSettings}
-              {settingsSection !== "updates" ? (
-                <button
-                  type="button"
-                  className="btn secondary"
-                  onClick={() => void refresh()}
-                  disabled={loading || !bridgeStatus.daemon_connected}
-                >
-                  <RefreshCw
-                    size={14}
-                    className={loading ? "spin-icon" : undefined}
-                  />
-                  {t("settings.refreshDiagnostics")}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="toolbar">
+            {backToSettings}
+          </div>
         </div>
       ) : null}
 
@@ -209,7 +192,7 @@ export function SettingsPage() {
         </>
       ) : null}
 
-      {loadError && showPageHead && settingsSection !== "updates" ? (
+      {loadError && showSectionHead && settingsSection !== "updates" ? (
         <InlineError message={loadError} onRetry={() => void refresh()} />
       ) : null}
 
@@ -414,7 +397,10 @@ export function SettingsPage() {
                     </div>
                     <div className="kv-item">
                       <dt>{t("connection.endpoint")}</dt>
-                      <dd className="mono" style={{ fontSize: 12 }}>
+                      <dd
+                        className="mono text-caption text-break"
+                        title={daemonControl?.endpoint ?? bridgeStatus.endpoint}
+                      >
                         {daemonControl?.endpoint ?? bridgeStatus.endpoint}
                       </dd>
                     </div>
@@ -424,7 +410,10 @@ export function SettingsPage() {
                         style={{ gridColumn: "1 / -1" }}
                       >
                         <dt>{t("settings.desktopBinary")}</dt>
-                        <dd className="mono" style={{ fontSize: 12 }}>
+                        <dd
+                          className="mono text-caption text-break"
+                          title={daemonControl.binary_path}
+                        >
                           {daemonControl.binary_path}
                         </dd>
                       </div>
@@ -650,23 +639,15 @@ export function SettingsPage() {
                           </div>
                         </dl>
                         {versionInfo ? (
-                          <div style={{ marginTop: 12 }}>
+                          <div className="mt-12">
                             <details>
-                              <summary
-                                style={{
-                                  cursor: "pointer",
-                                  fontSize: 12,
-                                }}
-                              >
+                              <summary className="details-summary">
                                 {t("settings.methods")} (
                                 {versionInfo.methods.length}) ·{" "}
                                 {t("settings.capabilities")} (
                                 {versionInfo.features.length})
                               </summary>
-                              <div
-                                className="capability-list"
-                                style={{ marginTop: 8 }}
-                              >
+                              <div className="capability-list mt-8">
                                 {versionInfo.features.map((feature) => (
                                   <span
                                     key={feature}
@@ -676,10 +657,7 @@ export function SettingsPage() {
                                   </span>
                                 ))}
                               </div>
-                              <div
-                                className="capability-list"
-                                style={{ marginTop: 8 }}
-                              >
+                              <div className="capability-list mt-8">
                                 {versionInfo.methods.map((method) => (
                                   <span
                                     key={method}
@@ -725,7 +703,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("settings.endpoint")}</dt>
-                            <dd className="mono" style={{ fontSize: 12 }}>
+                            <dd className="mono text-caption text-break">
                               {diagnosis.daemon.endpoint}
                             </dd>
                           </div>
@@ -781,7 +759,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.endpoint")}</dt>
-                            <dd className="mono" style={{ fontSize: 12 }}>
+                            <dd className="mono text-caption text-break">
                               {bridgeStatus.endpoint}
                             </dd>
                           </div>
@@ -790,7 +768,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.dataDir")}</dt>
-                            <dd className="mono" style={{ fontSize: 12 }}>
+                            <dd className="mono text-caption text-break">
                               {bridgeStatus.data_dir}
                             </dd>
                           </div>
@@ -801,8 +779,7 @@ export function SettingsPage() {
                             >
                               <dt>{t("connection.lastError")}</dt>
                               <dd
-                                className="text-danger mono"
-                                style={{ fontSize: 12 }}
+                                className="text-danger mono text-caption text-break"
                               >
                                 [{bridgeStatus.last_error.code}]{" "}
                                 {bridgeStatus.last_error.message}
@@ -871,7 +848,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("common.details")}</dt>
-                            <dd className="mono" style={{ fontSize: 12 }}>
+                            <dd className="mono text-caption text-break">
                               ops {diagnosis.database.operations_total} · events{" "}
                               {diagnosis.database.events_total} · audit{" "}
                               {diagnosis.database.audit_total} · idem{" "}
@@ -883,7 +860,7 @@ export function SettingsPage() {
                             style={{ gridColumn: "1 / -1" }}
                           >
                             <dt>{t("connection.dataDir")}</dt>
-                            <dd className="mono" style={{ fontSize: 12 }}>
+                            <dd className="mono text-caption text-break">
                               {diagnosis.database.path}
                             </dd>
                           </div>
@@ -961,17 +938,11 @@ export function SettingsPage() {
                     </section>
                   </div>
 
-                  <details style={{ marginTop: 14 }}>
-                    <summary
-                      style={{
-                        cursor: "pointer",
-                        fontSize: 12,
-                        fontWeight: 500,
-                      }}
-                    >
+                  <details className="mt-12">
+                    <summary className="details-summary">
                       {t("common.details")} · JSON
                     </summary>
-                    <div style={{ marginTop: 10 }}>
+                    <div className="mt-12">
                       <JsonBlock value={diagnosis} maxHeight={360} />
                     </div>
                   </details>

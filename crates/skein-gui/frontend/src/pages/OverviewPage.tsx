@@ -245,8 +245,13 @@ export function OverviewPage() {
                   <Server size={16} />
                 </span>
                 <div className="recent-host-main">
-                  <div className="recent-host-name">{host.name}</div>
-                  <div className="recent-host-address mono">
+                  <div className="recent-host-name" title={host.name}>
+                    {host.name}
+                  </div>
+                  <div
+                    className="recent-host-address mono"
+                    title={`${host.username}@${host.hostname}:${host.port}`}
+                  >
                     {host.username}@{host.hostname}:{host.port}
                   </div>
                 </div>

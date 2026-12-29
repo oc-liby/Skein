@@ -331,7 +331,7 @@ export function HostEditor({
                 />
               </Field>
               {tagPreview.length > 0 ? (
-                <div className="span-2 tag-list" style={{ padding: 0 }}>
+                <div className="span-2 tag-list p-0">
                   {tagPreview.map((tag) => (
                     <span key={tag} className="tag-chip active">
                       {tag}
@@ -428,7 +428,7 @@ export function HostEditor({
           >
             <div className="jump-builder">
               {form.jumpHostIds.length === 0 ? (
-                <div className="muted" style={{ fontSize: 12 }}>
+                <div className="muted text-caption">
                   {t("hosts.direct")}
                 </div>
               ) : (
@@ -440,7 +440,7 @@ export function HostEditor({
                       <div className="jump-name">
                         <div>{hop?.name ?? shortId(id)}</div>
                         {hop ? (
-                          <div className="muted mono" style={{ fontSize: 12 }}>
+                          <div className="muted mono text-caption">
                             {hop.username}@{hop.hostname}:{hop.port}
                           </div>
                         ) : null}

@@ -376,7 +376,7 @@ export function OperationsPage() {
             />
           ) : (
             <div style={{ overflowX: "auto" }}>
-              <table className="data-table">
+              <table className="data-table operations-table">
                 <thead>
                   <tr>
                     <th>{t("common.status")}</th>
@@ -406,10 +406,10 @@ export function OperationsPage() {
                           )}
                         </StatusBadge>
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono text-caption">
                         {operation.kind}
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
+                      <td className="mono text-caption" title={operation.id}>
                         {shortId(operation.id, 10)}
                       </td>
                       <td style={{ minWidth: 110 }}>
@@ -421,7 +421,7 @@ export function OperationsPage() {
                                 animated={isActive(operation.status)}
                               />
                             </div>
-                            <span className="mono" style={{ fontSize: 12 }}>
+                            <span className="mono text-caption">
                               {Math.round((operation.progress ?? 0) * 100)}%
                             </span>
                           </div>
@@ -430,11 +430,15 @@ export function OperationsPage() {
                         )}
                       </td>
                       <td style={{ maxWidth: 220 }}>
-                        <span className="truncate" style={{ display: "block" }}>
+                        <span
+                          className="truncate"
+                          style={{ display: "block" }}
+                          title={operation.message ?? undefined}
+                        >
                           {operation.message ?? "—"}
                         </span>
                       </td>
-                      <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
+                      <td className="text-nowrap text-caption">
                         {formatDateTime(operation.created_at, locale)}
                       </td>
                       <td onClick={(event) => event.stopPropagation()}>
@@ -498,7 +502,7 @@ export function OperationsPage() {
               {t("events.live")}
             </StatusBadge>
           </div>
-          <div className="inline-info" style={{ margin: 12 }}>
+          <div className="inline-info m-12">
             {t("events.desc")}
           </div>
           {mergedEvents.length === 0 ? (
@@ -509,25 +513,12 @@ export function OperationsPage() {
             />
           ) : (
             <div style={{ maxHeight: 560, overflowY: "auto" }}>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "66px 126px minmax(130px,0.9fr) minmax(100px,0.7fr) minmax(160px,1.4fr)",
-                  gap: 10,
-                  padding: "8px 12px",
-                  borderBottom: "1px solid var(--border)",
-                  background: "var(--surface-2)",
-                  color: "var(--text-muted)",
-                  fontSize: 12,
-                  fontWeight: 500,
-                }}
-              >
+              <div className="event-row event-row-header">
                 <span>{t("events.seq")}</span>
                 <span>{t("events.ts")}</span>
                 <span>{t("events.topic")}</span>
                 <span>{t("events.resource")}</span>
-                <span>{t("events.payload")}</span>
+                <span className="event-payload-cell">{t("events.payload")}</span>
               </div>
               {mergedEvents.map((event) => (
                 <div
@@ -544,14 +535,20 @@ export function OperationsPage() {
                   }}
                 >
                   <span className="mono muted">#{event.seq}</span>
-                  <span className="muted" style={{ fontSize: 12 }}>
+                  <span className="muted text-caption">
                     {formatDateTime(event.ts, locale)}
                   </span>
                   <span className="event-topic">{event.topic}</span>
-                  <span className="mono truncate" style={{ fontSize: 12 }}>
+                  <span
+                    className="mono truncate text-caption"
+                    title={event.resource_id ?? undefined}
+                  >
                     {event.resource_id ? shortId(event.resource_id, 8) : "—"}
                   </span>
-                  <span className="muted truncate event-payload-cell" style={{ fontSize: 12 }}>
+                  <span
+                    className="muted truncate event-payload-cell text-caption"
+                    title={describePayload(event.payload, 512)}
+                  >
                     {describePayload(event.payload, 96)}
                   </span>
                 </div>
@@ -659,7 +656,7 @@ export function OperationsPage() {
             </button>
           </div>
           {auditError ? (
-            <div style={{ padding: 12 }}>
+            <div className="p-12">
               <InlineError message={auditError} />
             </div>
           ) : null}
@@ -672,7 +669,7 @@ export function OperationsPage() {
           ) : (
             <>
               <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
+                <table className="data-table audit-table">
                   <thead>
                     <tr>
                       <th>{t("common.time")}</th>
@@ -690,19 +687,22 @@ export function OperationsPage() {
                         className="clickable"
                         onClick={() => setSelectedAudit(record)}
                       >
-                        <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
+                        <td className="text-nowrap text-caption">
                           {formatDateTime(record.ts, locale)}
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono text-caption">
                           {record.actor}
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>
+                        <td className="mono text-caption">
                           {record.method}
                         </td>
                         <td>
                           <div>{record.resource_type ?? "—"}</div>
                           {record.resource_id ? (
-                            <div className="muted mono" style={{ fontSize: 12 }}>
+                            <div
+                              className="muted mono text-caption"
+                              title={record.resource_id}
+                            >
                               {shortId(record.resource_id, 8)}
                             </div>
                           ) : null}
@@ -724,7 +724,7 @@ export function OperationsPage() {
                             )}
                           </StatusBadge>
                         </td>
-                        <td className="mono text-danger" style={{ fontSize: 12 }}>
+                        <td className="mono text-danger text-caption">
                           {record.error_code ?? "—"}
                         </td>
                       </tr>
@@ -830,7 +830,7 @@ export function OperationsPage() {
               <div className="kv-item">
                 <dt>{t("operations.id")}</dt>
                 <dd className="row">
-                  <span className="mono" style={{ fontSize: 12 }}>
+                  <span className="mono text-caption text-break">
                     {selectedOperation.id}
                   </span>
                   <CopyButton text={selectedOperation.id} />
@@ -842,7 +842,7 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("operations.resourceId")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedOperation.resource_id ?? "—"}
                 </dd>
               </div>
@@ -882,7 +882,7 @@ export function OperationsPage() {
             </dl>
             {selectedOperation.error ? (
               <div>
-                <div className="field-label" style={{ marginBottom: 6 }}>
+                <div className="field-label mb-8">
                   {t("operations.operationError")}
                 </div>
                 <JsonBlock value={selectedOperation.error} />
@@ -891,7 +891,7 @@ export function OperationsPage() {
             {selectedOperation.result !== null &&
             selectedOperation.result !== undefined ? (
               <div>
-                <div className="field-label" style={{ marginBottom: 6 }}>
+                <div className="field-label mb-8">
                   {t("operations.operationResult")}
                 </div>
                 <JsonBlock value={selectedOperation.result} maxHeight={300} />
@@ -933,25 +933,25 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("events.resource")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedEvent.resource_id ?? "—"}
                 </dd>
               </div>
               <div className="kv-item">
                 <dt>{t("audit.requestId")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedEvent.request_id ?? "—"}
                 </dd>
               </div>
               <div className="kv-item">
                 <dt>{t("common.id")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedEvent.id}
                 </dd>
               </div>
             </dl>
             <div>
-              <div className="field-label" style={{ marginBottom: 6 }}>
+              <div className="field-label mb-8">
                 {t("events.payload")}
               </div>
               <JsonBlock value={selectedEvent.payload} maxHeight={380} />
@@ -1010,7 +1010,7 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("audit.requestId")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedAudit.request_id ?? "—"}
                 </dd>
               </div>
@@ -1024,13 +1024,13 @@ export function OperationsPage() {
               </div>
               <div className="kv-item">
                 <dt>{t("audit.resourceId")}</dt>
-                <dd className="mono" style={{ fontSize: 12 }}>
+                <dd className="mono text-caption text-break">
                   {selectedAudit.resource_id ?? "—"}
                 </dd>
               </div>
             </dl>
             <div>
-              <div className="field-label" style={{ marginBottom: 6 }}>
+              <div className="field-label mb-8">
                 {t("audit.details")}
               </div>
               <JsonBlock value={selectedAudit.details ?? null} maxHeight={340} />

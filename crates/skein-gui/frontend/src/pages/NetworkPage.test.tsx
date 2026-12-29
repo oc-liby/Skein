@@ -268,10 +268,10 @@ describe("NetworkPage servers and nodes", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("还没有服务器")).toBeInTheDocument();
     expect(
-      screen.getAllByRole("button", { name: "添加服务器" }).length,
+      screen.getAllByRole("button", { name: "新建服务器" }).length,
     ).toBeGreaterThan(0);
 
-    await user.click(screen.getAllByRole("button", { name: "添加服务器" })[0]);
+    await user.click(screen.getAllByRole("button", { name: "新建服务器" })[0]);
     const dialog = screen.getByRole("dialog");
     const form = within(dialog);
     await user.type(

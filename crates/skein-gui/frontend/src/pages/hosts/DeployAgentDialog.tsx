@@ -503,7 +503,7 @@ export function DeployAgentDialog({
           <div className="inline-warning">
             <div>
               <strong>{t("deploy.noServersTitle")}</strong>
-              <p style={{ margin: "4px 0 8px" }}>{t("deploy.noServersBody")}</p>
+              <p className="my-8">{t("deploy.noServersBody")}</p>
               <button
                 type="button"
                 className="btn secondary sm"
@@ -599,8 +599,7 @@ export function DeployAgentDialog({
         </div>
 
         <label
-          className="checkbox-row"
-          style={{ marginTop: 12, marginBottom: 12 }}
+          className="checkbox-row my-12"
         >
           <input
             type="checkbox"

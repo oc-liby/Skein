@@ -507,7 +507,7 @@ export function FilesPage({
         </div>
       ) : null}
 
-      <section className="card" style={{ marginBottom: embedded ? 10 : 14 }}>
+      <section className="card mb-12">
         <div className="card-header">
           <div>
             <h3>{t("files.browserTitle")}</h3>
@@ -671,11 +671,14 @@ export function FilesPage({
                 {t("files.browserDownloadSelected")}
               </button>
               {selectedEntry ? (
-                <span className="muted mono" style={{ fontSize: 12 }}>
+                <span
+                  className="muted mono text-caption truncate"
+                  title={selectedEntry.path}
+                >
                   {t("files.browserSelected", { path: selectedEntry.path })}
                 </span>
               ) : (
-                <span className="muted" style={{ fontSize: 12 }}>
+                <span className="muted text-caption">
                   {t("files.browserSelectFileHint")}
                 </span>
               )}
@@ -779,7 +782,12 @@ export function FilesPage({
                                   ) : (
                                     <FileText size={15} />
                                   )}
-                                  <span className="mono">{entry.name}</span>
+                                  <span
+                                    className="mono truncate"
+                                    title={entry.path || entry.name}
+                                  >
+                                    {entry.name}
+                                  </span>
                                 </button>
                               </td>
                               <td>{entryTypeLabel(entry.type)}</td>
@@ -809,7 +817,7 @@ export function FilesPage({
                   </div>
                 )}
                 {directoryLoading ? (
-                  <div className="muted row" style={{ fontSize: 12 }}>
+                  <div className="muted row text-caption">
                     <span className="spinner small" />
                     {t("files.browserLoading")}
                   </div>
@@ -848,7 +856,7 @@ export function FilesPage({
                   }
                 }}
               >
-                <ArrowUpFromLine size={13} style={{ marginRight: 5 }} />
+                <ArrowUpFromLine size={13} className="mr-8" />
                 {t("files.upload")}
               </button>
               <button
@@ -859,7 +867,7 @@ export function FilesPage({
                   setPreview(null);
                 }}
               >
-                <ArrowDownToLine size={13} style={{ marginRight: 5 }} />
+                <ArrowDownToLine size={13} className="mr-8" />
                 {t("files.download")}
               </button>
             </div>
@@ -906,10 +914,10 @@ export function FilesPage({
               </div>
 
               <details>
-                <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 500 }}>
+                <summary className="details-summary">
                   {t("files.advanced")}
                 </summary>
-                <div className="form-grid" style={{ marginTop: 10 }}>
+                <div className="form-grid mt-12">
                   <Field label={t("files.verify")}>
                     <select
                       className="select"
@@ -922,7 +930,7 @@ export function FilesPage({
                       <option value="sha256">{t("files.verifySha")}</option>
                     </select>
                   </Field>
-                  <div style={{ display: "flex", alignItems: "flex-end", paddingBottom: 8 }}>
+                  <div className="align-end-row">
                     <label className="checkbox-row">
                       <input
                         type="checkbox"
@@ -1094,7 +1102,10 @@ export function FilesPage({
                           ? t("direction.put")
                           : t("direction.get")}
                       </StatusBadge>
-                      <span className="mono" style={{ fontSize: 12 }}>
+                      <span
+                        className="mono text-caption"
+                        title={selectedOperation.id}
+                      >
                         {shortId(selectedOperation.id, 10)}
                       </span>
                     </div>
@@ -1102,7 +1113,7 @@ export function FilesPage({
                   </div>
 
                   <div>
-                    <div className="progress-row" style={{ marginBottom: 5 }}>
+                    <div className="progress-row mb-12">
                       <ProgressBar
                         value={parsedProgress}
                         tone={
@@ -1114,11 +1125,11 @@ export function FilesPage({
                         }
                         animated={activeStatus(selectedOperation.status)}
                       />
-                      <span className="mono" style={{ fontSize: 12 }}>
+                      <span className="mono text-caption">
                         {Math.round(parsedProgress * 100)}%
                       </span>
                     </div>
-                    <div className="muted" style={{ fontSize: 12 }}>
+                    <div className="muted text-caption">
                       {selectedProgress
                         ? `${formatBytes(selectedProgress.transferred_bytes)} / ${formatBytes(selectedProgress.total_bytes)}`
                         : (selectedOperation.message ??
@@ -1230,7 +1241,10 @@ export function FilesPage({
                           : t("direction.get")}
                       </StatusBadge>
                       <div className="compact-row-main">
-                        <div className="compact-row-title mono" style={{ fontSize: 12 }}>
+                        <div
+                          className="compact-row-title mono text-caption truncate"
+                          title={opResult?.remote_path ?? operation.resource_id ?? operation.id}
+                        >
                           {opResult?.remote_path ?? operation.resource_id ?? operation.id}
                         </div>
                         <div className="compact-row-sub">
@@ -1240,7 +1254,7 @@ export function FilesPage({
                           · {formatDateTime(operation.created_at, locale)}
                         </div>
                       </div>
-                      <span className="muted" style={{ fontSize: 12 }}>
+                      <span className="muted text-caption">
                         {activeStatus(operation.status)
                           ? `${Math.round((operation.progress ?? 0) * 100)}%`
                           : ""}

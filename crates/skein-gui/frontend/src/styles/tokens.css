@@ -12,6 +12,23 @@
   --radius-lg: 10px;
   --radius-xl: 12px;
   --sidebar-width: 212px;
+  --font-size-caption: 12px;
+  --font-size-body: 13px;
+  --font-size-section: 14px;
+  --font-size-page: 20px;
+  --line-height-heading: 1.25;
+  --line-height-caption: 1.4;
+  --line-height-body: 1.45;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --control-height: 32px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --menubar-height: 52px;
+  --topbar-height: 56px;
 
   --bg: #0f1115;
   --bg-deep: #0b0d11;

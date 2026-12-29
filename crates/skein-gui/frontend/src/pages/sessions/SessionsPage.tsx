@@ -241,15 +241,17 @@ export function SessionsPage({
       {activeSession ? (
         <>
           <div className="terminal-info-bar">
-            <span className="info-item">
+            <span className="info-item session-info-title">
               <SquareTerminal size={13} />
               <strong>{activeSession.title}</strong>
             </span>
-            <span className="info-item mono">
+            <span className="info-item mono session-info-target">
               {sessionTargetLabel(activeSession)}
             </span>
             {isLocalSession(activeSession) ? (
-              <span className="mini-tag">{t("sessions.targetLocal")}</span>
+              <span className="mini-tag session-info-optional">
+                {t("sessions.targetLocal")}
+              </span>
             ) : null}
             <StatusBadge
               tone={statusTone(activeSession.status)}
@@ -263,24 +265,25 @@ export function SessionsPage({
                 `status.${activeSession.status}` as Parameters<typeof t>[0],
               )}
             </StatusBadge>
-            <span className="info-item">
+            <span className="info-item session-info-optional">
               {t("sessions.encodingLabel")}{" "}
               <strong>{activeSession.encoding}</strong>
             </span>
-            <span className="info-item">
+            <span className="info-item session-info-optional">
               {t("sessions.size")}{" "}
               <strong>
                 {activeSession.cols}×{activeSession.rows}
               </strong>
             </span>
             {activeSession.reconnect_attempts > 0 ? (
-              <span className="info-item">
+              <span className="info-item session-info-optional">
                 {t("sessions.reconnectAttempts")}{" "}
                 <strong>{activeSession.reconnect_attempts}</strong>
               </span>
             ) : null}
             <span className="spacer" />
             <CopyButton
+              className="icon-btn session-info-copy"
               text={sessionInfo}
               label={t("sessions.copyOutputInfo")}
               onCopied={() =>
@@ -292,7 +295,7 @@ export function SessionsPage({
             />
             <button
               type="button"
-              className="btn sm ghost"
+              className="btn sm ghost session-info-close"
               onClick={() => {
                 setCloseError(null);
                 setCloseTarget(activeSession);
@@ -378,7 +381,10 @@ export function SessionsPage({
           message={
             <div>
               <div>{t("sessions.closeBody")}</div>
-              <div className="mono muted" style={{ marginTop: 8, fontSize: 12 }}>
+              <div
+                className="mono muted text-caption mt-8 truncate"
+                title={`${closeTarget.id} · ${sessionTargetLabel(closeTarget)}`}
+              >
                 {closeTarget.id} · {sessionTargetLabel(closeTarget)}
               </div>
             </div>
