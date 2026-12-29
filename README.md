@@ -97,6 +97,9 @@ npm ci --prefix crates/skein-gui/frontend
 npm run build --prefix crates/skein-gui/frontend
 npm test --prefix crates/skein-gui/frontend
 
+# 修改 crates/skein-gui/icons/icon.png 后重新生成各平台派生图标（需 Pillow）
+python3 scripts/generate-icons.py  # Windows 可用 py -3 scripts/generate-icons.py
+
 # 编译整个 workspace（含 Tauri GUI 壳）
 cargo build --workspace
 
