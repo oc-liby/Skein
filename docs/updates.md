@@ -19,7 +19,7 @@
 ```json
 {
   "schema": "skein.update.v1",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "min_version": "0.0.9",
   "channel": "stable",
   "published_at": "2026-12-24T00:00:00Z",
@@ -27,13 +27,13 @@
   "notes_url": "",
   "assets": [
     {
-      "name": "skein-0.1.0-linux-x86_64.tar.gz",
+      "name": "skein-0.1.1-linux-x86_64.tar.gz",
       "platform": "linux",
       "arch": "x86_64",
       "kind": "tar.gz",
       "size": 12345678,
       "sha256": "…64 hex…",
-      "url": "skein-0.1.0-linux-x86_64.tar.gz"
+      "url": "skein-0.1.1-linux-x86_64.tar.gz"
     }
   ],
   "rollback": {
@@ -87,7 +87,7 @@ python3 scripts/verify-update.py \
   --manifest update-manifest.json \
   --signature update-manifest.json.sig \
   --public-key update-public-key.pem \
-  --asset skein-0.1.0-linux-x86_64.tar.gz \
+  --asset skein-0.1.1-linux-x86_64.tar.gz \
   --current-version 0.0.9 \
   --platform linux --arch x86_64
 ```

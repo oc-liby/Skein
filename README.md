@@ -6,7 +6,7 @@
 
 **本地优先的跨平台 SSH 管理器、终端工作台与虚拟局域网工具。**
 
-[![Version](https://img.shields.io/badge/version-0.1.0-2563EB?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.1-2563EB?style=flat-square)](CHANGELOG.md)
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3DA639?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20WSL-4B5563?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-1.92%2B-000000?style=flat-square&logo=rust&logoColor=white)
@@ -71,26 +71,26 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 
 ## 下载
 
-最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.0 Windows x64 构建产物如下：
+最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.1 Windows x64 构建产物如下：
 
 | 文件 | 类型 | 大小 | 说明 |
 | --- | --- | ---: | --- |
-| `Skein_0.1.0_x64-setup.exe` | NSIS 安装程序 | 20.92 MiB | 默认当前用户安装，可选择简体中文或英文 |
-| `Skein_0.1.0_x64_en-US.msi` | MSI（英文） | 31.28 MiB | 机器级安装，适合受管设备 |
-| `Skein_0.1.0_x64_zh-CN.msi` | MSI（简体中文） | 31.28 MiB | 机器级安装，适合受管设备 |
-| `skein-0.1.0-windows-x64.zip` | 便携 ZIP | 35.39 MiB | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
+| `Skein_0.1.1_x64-setup.exe` | NSIS 安装程序 | 20.92 MiB | 默认当前用户安装，可选择简体中文或英文 |
+| `Skein_0.1.1_x64_en-US.msi` | MSI（英文） | 31.28 MiB | 机器级安装，适合受管设备 |
+| `Skein_0.1.1_x64_zh-CN.msi` | MSI（简体中文） | 31.28 MiB | 机器级安装，适合受管设备 |
+| `skein-0.1.1-windows-x64.zip` | 便携 ZIP | 35.39 MiB | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
 
-当前 Windows 0.1.0 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页提供 `SHA256SUMS.txt`，下载后请先校验文件完整性。
+当前 Windows 0.1.1 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页提供 `SHA256SUMS.txt`，下载后请先校验文件完整性。
 
-### Linux 打包
+### Linux 安装包
 
-Linux 当前通过源码脚本生成安装包与便携包：
+Linux 构建产物随 Release 发布，也可通过源码脚本本地生成 `.deb` 与便携包：
 
 ```bash
 ./scripts/package-linux.sh
 ```
 
-脚本会构建 release 二进制，并产出 `dist/linux/skein_0.1.0_amd64.deb`、`dist/linux/skein-0.1.0-linux-x86_64.tar.gz` 与 `SHA256SUMS`。需要系统已安装 Rust、Node.js、WebKitGTK 4.1 / GTK3 开发包、AppIndicator 开发包、`dpkg-deb` 与 `tar`。
+脚本会构建 release 二进制，并产出 `dist/linux/skein_0.1.1_amd64.deb`、`dist/linux/skein-0.1.1-linux-x86_64.tar.gz` 与 `SHA256SUMS`。需要系统已安装 Rust、Node.js、WebKitGTK 4.1 / GTK3 开发包、AppIndicator 开发包、`dpkg-deb` 与 `tar`。
 
 ## 快速开始
 
@@ -296,8 +296,8 @@ CI 在 Linux 上执行完整测试、静态检查、供应链校验与 `cargo au
 ## 当前限制
 
 1. Windows 单机 Wintun 网卡、路由与清理、MSI/NSIS 安装流程已验证，但 Windows 真实跨机 Wintun 数据面、跨机 `loopback_proxy` 与远程 Windows SSH 部署尚未完成实机验证。
-2. macOS 的构建、打包、签名与公证脚本以及 CI 入口已提供，但原生安装、托盘、utun 与签名/公证尚未在发布机器上验证。
-3. Windows 0.1.0 构建产物当前未签名；Linux 目前提供本地打包脚本，RPM 与 AppImage 尚未作为成品产出。
+2. macOS 的构建、打包、签名与公证脚本以及 CI 健康检查入口已提供，但原生安装、托盘、utun 与签名/公证尚未在真实 macOS 环境验证；0.1.1 暂不提供 macOS 安装包，发布流水线仅发布 Linux/Windows。
+3. Windows 0.1.1 构建产物当前未签名；Linux 随 Release 提供 `.deb` 与 `.tar.gz`，RPM 与 AppImage 尚未作为成品产出。
 4. 项目不内置公共协调/中继服务器；使用虚拟局域网和内网穿透前需要自行部署或接入可信服务器。
 5. 自动更新默认关闭，没有官方更新源；更新清单签名验证器与回滚流程可用，但不会自动下载安装。
 6. Docker、Kubernetes、外部 Redis/etcd 实例和真实跨区域网络延迟尚未完成实机集群验收。

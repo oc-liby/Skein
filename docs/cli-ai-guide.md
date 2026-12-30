@@ -45,7 +45,7 @@ skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
   "ok": true,
   "result": { "...": "资源、分页或操作对象" },
   "meta": {
-    "server_version": "0.1.0",
+    "server_version": "0.1.1",
     "protocol_version": 1,
     "duration_ms": 2,
     "dry_run": false,
@@ -275,4 +275,4 @@ python3 scripts/backup-data.py backup --data-dir <dir> --output backup.tar.gz
 5. **事件**：长任务订阅具体 topic；处理 `resync_required` 时重新拉取权威快照；输出流按 `offset` 断点读取。
 6. **危险操作**：非回环绑定、覆盖导入、删除、设备/转发变更先 `--dry-run`，再结合 `--json` 的 `details`/审计确认。
 7. **不要**依赖 GUI 点击、屏幕坐标、本地 SQLite 文件或未声明的内部路径。
-8. **平台**：Linux 已完整验证；Windows 已验证 CLI、会话（含本机 PTY）、GUI、NSIS/MSI、命名管道权限与 Wintun 单机网卡流程，真实跨机 Wintun 数据面仍待实机验证；macOS 目前提供构建、打包与 CI 入口，尚未完成原生运行验证。详见 [跨平台兼容性](platform-compatibility.md)。
+8. **平台**：Linux 已完整验证；Windows 已验证 CLI、会话（含本机 PTY）、GUI、NSIS/MSI、命名管道权限与 Wintun 单机网卡流程，真实跨机 Wintun 数据面仍待实机验证；macOS 目前提供构建、打包脚本与 CI 健康检查入口，尚未完成原生运行验证，0.1.1 暂不提供 macOS 安装包。详见 [跨平台兼容性](platform-compatibility.md)。

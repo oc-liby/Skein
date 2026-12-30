@@ -8,10 +8,10 @@ Skein 通过条件编译适配 Unix Socket / Windows Named Pipe、Unix 权限 / 
 | --- | --- | --- | --- |
 | Linux | x86_64 | 主流发行版（glibc 2.31+；WebKitGTK 4.1） | 完整编译与测试、daemon / CLI / GUI（Xvfb）、OpenSSH PTY / exec / SFTP、真实 TUN、双节点直连与中继、loopback 服务代理、deb / tar.gz 构建安装 |
 | Windows | x64 | Windows 10 / 11 | 原生编译与测试、NSIS / MSI / 便携 ZIP、GUI / 托盘 / 单实例 / 自启、Named Pipe DACL 与令牌 ACL、本机 PTY、`skein-agent` / `skein-server`、`--no-tun`、单机 Wintun 网卡 / IP / 路由 / MTU / metric / 清理、WinSW 服务 |
-| macOS | Apple Silicon / Intel | macOS 13+ | 提供 app / DMG / pkg、LaunchAgent、签名与公证脚本及 CI 入口；Rust 网络与 Agent 代码路径经过交叉编译检查，**尚未在 macOS 原生环境运行或安装** |
+| macOS | Apple Silicon / Intel | macOS 13+ | 提供 app / DMG / pkg、LaunchAgent、签名与公证脚本及 CI 入口；**0.1.1 暂不提供 macOS 安装包**；Rust 网络与 Agent 代码路径经过交叉编译检查，**尚未在 macOS 原生环境运行或安装** |
 | WSL | x86_64 Linux | Windows 10 / 11 的 WSL 2 | 已验证 Linux daemon 安装与启动、回环 TCP IPC、GUI 连接 WSL 守护进程、WSL 内 OpenSSH SFTP 与双节点转发 |
 
-Windows 仍未在真实机器验证的重点项：跨机 Wintun 数据面 / 转发、跨机 `loopback_proxy`、WebView2 引导器真实下载安装以及 Authenticode 签名。macOS 仍未验证：原生安装、托盘、utun、Keychain、签名与公证。
+Windows 仍未在真实机器验证的重点项：跨机 Wintun 数据面 / 转发、跨机 `loopback_proxy`、WebView2 引导器真实下载安装以及 Authenticode 签名。macOS 仍未验证：原生安装、托盘、utun、Keychain、签名与公证；0.1.1 暂不发布 macOS 安装包。
 
 ## 2. 数据目录与 IPC 端点
 
@@ -78,7 +78,7 @@ sudo apt-get install -y build-essential pkg-config libssl-dev \
 
 - Xcode Command Line Tools、Rust 稳定工具链与 Node.js 24。
 - Tauri 使用系统 WKWebView；utun 创建与路由修改需要管理员权限。
-- 正式分发需要 Developer ID 签名与公证；仓库提供脚本与 CI 模板，但当前未在原生环境完成验证。
+- 正式分发需要 Developer ID 签名与公证；仓库提供本机脚本与 CI 检查，但当前未在原生环境完成验证，0.1.1 暂不提供 macOS 安装包。
 
 ### Windows
 
@@ -121,7 +121,7 @@ python3 scripts/generate-supply-chain.py --check
 
 CI 配置：
 
-- `.github/workflows/ci.yml`：Linux 执行前端检查、脚本语法检查、fmt、clippy、全量测试、供应链一致性与 `cargo audit`；Windows / macOS 执行前端检查、跨平台编译与可移植单测。
-- `.github/workflows/release.yml`：三平台构建与打包，可选导入 Windows / Apple 签名证书、Ed25519 更新签名密钥与 GPG 密钥，汇总产物、生成 `update-manifest.json` 与 `SHA256SUMS` 后创建 Release。
+- `.github/workflows/ci.yml`：Linux 执行前端检查、脚本语法检查、fmt、clippy、全量测试、供应链一致性与 `cargo audit`；Windows / macOS（`macos-15`）执行前端检查、跨平台编译与可移植单测。
+- `.github/workflows/release.yml`：Linux/Windows 构建与打包（0.1.1 暂不发布 macOS），可选导入 Windows 签名证书、Ed25519 更新签名密钥与 GPG 密钥，汇总产物、生成 `update-manifest.json` 与 `SHA256SUMS` 后创建 Release。
 
 真实 OpenSSH、TUN 与网络命名空间测试依赖 Linux 权限与环境；缺少条件时按测试设计跳过。CI 配置与脚本模板不能替代真实机器上的平台验收。
