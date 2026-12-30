@@ -660,6 +660,7 @@ fn detach(command: &mut Command) {
     }
 }
 
+#[cfg(windows)]
 fn console_command(program: &str) -> Command {
     let mut command = Command::new(program);
     hide_console_window(&mut command);
@@ -671,9 +672,6 @@ fn hide_console_window(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     command.creation_flags(CREATE_NO_WINDOW);
 }
-
-#[cfg(not(windows))]
-fn hide_console_window(_command: &mut Command) {}
 
 fn current_executable() -> SkeinResult<PathBuf> {
     env::current_exe().map_err(|error| {
@@ -1020,6 +1018,7 @@ mod tests {
         assert_eq!(read_lock_pid(&lock), Some(4242));
     }
 
+    #[cfg(windows)]
     #[test]
     fn console_commands_keep_the_program_name() {
         assert_eq!(console_command("reg.exe").get_program(), "reg.exe");
