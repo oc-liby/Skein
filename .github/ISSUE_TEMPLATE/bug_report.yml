@@ -40,7 +40,7 @@ body:
     id: version
     attributes:
       label: Skein 版本与提交
-      placeholder: 0.1.0 或 commit 哈希
+      placeholder: 0.1.1 或 commit 哈希
     validations:
       required: true
 

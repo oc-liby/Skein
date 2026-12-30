@@ -31,7 +31,7 @@
 
 ```bash
 sudo apt-get update
-sudo dpkg -i dist/linux/skein_0.1.0_amd64.deb
+sudo dpkg -i dist/linux/skein_0.1.1_amd64.deb
 # 如提示缺少依赖：
 sudo apt-get -f install
 ```
@@ -100,11 +100,11 @@ sudo scripts/install-daemon.sh install --mode system --binary /usr/bin/skein-dae
 ### 2.6 便携压缩包
 
 ```bash
-tar -xzf skein-0.1.0-linux-x86_64.tar.gz
-sudo install -m 0755 skein-0.1.0-linux-x86_64/bin/* /usr/local/bin/
-sudo install -m 0644 skein-0.1.0-linux-x86_64/share/applications/dev.skein.ssh-manager.desktop \
+tar -xzf skein-0.1.1-linux-x86_64.tar.gz
+sudo install -m 0755 skein-0.1.1-linux-x86_64/bin/* /usr/local/bin/
+sudo install -m 0644 skein-0.1.1-linux-x86_64/share/applications/dev.skein.ssh-manager.desktop \
   /usr/share/applications/
-sudo install -m 0644 skein-0.1.0-linux-x86_64/share/icons/hicolor/128x128/apps/dev.skein.ssh-manager.png \
+sudo install -m 0644 skein-0.1.1-linux-x86_64/share/icons/hicolor/128x128/apps/dev.skein.ssh-manager.png \
   /usr/share/icons/hicolor/128x128/apps/
 scripts/install-daemon.sh install --mode user --binary /usr/local/bin/skein-daemon
 ```
@@ -179,6 +179,8 @@ WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通�
 
 ## 4. macOS
 
+> 当前 0.1.1 暂不提供 macOS 安装包；以下说明用于保留本机打包脚本与后续 macOS 版本安装参考。
+
 ### 4.1 打包产物
 
 - `skein-<version>-macos-<arch>.dmg`：包含 `Skein.app` 与 `/Applications` 链接；
@@ -198,7 +200,7 @@ APPLE_NOTARY_PROFILE="skein-notary" \
 ### 4.2 安装与启动
 
 - 方式 A（DMG）：打开 DMG，将 `Skein` 拖入 Applications，启动 `Skein.app`；
-- 方式 B（PKG）：`sudo installer -pkg skein-0.1.0-macos-arm64.pkg -target /`。PKG 安装 LaunchAgent，登录时自动启动本地 daemon（使用 `/usr/local/bin/skein-daemon`）；
+- 方式 B（PKG）：`sudo installer -pkg skein-0.1.1-macos-arm64.pkg -target /`。PKG 安装 LaunchAgent，登录时自动启动本地 daemon（使用 `/usr/local/bin/skein-daemon`）；
 - GUI 会优先连接已运行 daemon；未启动时可在离线横幅一键启动。
 
 ### 4.3 LaunchAgent 与自启

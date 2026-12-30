@@ -110,7 +110,7 @@ export default function App() {
   const ThemeIcon =
     preference === "system" ? Monitor : preference === "light" ? Sun : Moon;
   const version =
-    versionInfo?.version ?? health?.version ?? bridgeStatus.daemon_version ?? "0.1.0";
+    versionInfo?.version ?? health?.version ?? bridgeStatus.daemon_version ?? "0.1.1";
   const protocolVersion =
     bridgeStatus.protocol_version ?? health?.protocol_version ?? 1;
 

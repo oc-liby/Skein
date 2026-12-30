@@ -125,52 +125,8 @@ jobs:
           path: dist/windows/*
           if-no-files-found: error
 
-  macos:
-    runs-on: macos-14
-    env:
-      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: crates/skein-gui/frontend/package-lock.json
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Tauri CLI
-        run: npm install --global @tauri-apps/cli@^2
-      - name: Frontend checks
-        run: |
-          npm ci --prefix crates/skein-gui/frontend
-          npm run typecheck --prefix crates/skein-gui/frontend
-          npm run build --prefix crates/skein-gui/frontend
-      - name: Cross-platform tests
-        run: cargo test -p skein-types -p skein-network -p skein-ipc -p skein-store -p skein-cli -p skein-agent -p skein-server
-      - name: Import Apple signing certificate (optional)
-        if: ${{ env.MACOS_CERT_P12_BASE64 != '' }}
-        env:
-          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/skein-signing.p12"
-          security create-keychain -p "$RUNNER_TEMP" build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p "$RUNNER_TEMP" build.keychain
-          security import "$RUNNER_TEMP/skein-signing.p12" -k build.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$RUNNER_TEMP" build.keychain
-          echo "APPLE_SIGNING_IDENTITY=${{ secrets.MACOS_SIGNING_IDENTITY }}" >> "$GITHUB_ENV"
-          echo "APPLE_INSTALLER_IDENTITY=${{ secrets.MACOS_INSTALLER_IDENTITY }}" >> "$GITHUB_ENV"
-          echo "APPLE_NOTARY_PROFILE=${{ secrets.APPLE_NOTARY_PROFILE }}" >> "$GITHUB_ENV"
-      - name: Build macOS app, DMG, and pkg
-        run: ./scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-macos
-          path: dist/macos/*
-          if-no-files-found: error
-
   publish:
-    needs: [linux, windows, macos]
+    needs: [linux, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -182,10 +138,6 @@ jobs:
         with:
           name: release-windows
           path: downloaded/release-windows
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-macos
-          path: downloaded/release-macos
       - name: Assemble release directory
         run: |
           set -euo pipefail

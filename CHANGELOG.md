@@ -1,5 +1,12 @@
 # 版本记录
 
+## 0.1.1
+
+- 修复 Release 自动打包流程，补全 Linux sidecar 与 Windows 安装包发布。
+- 修复更新清单中的 Windows 安装器分类。
+- 修复 Linux CI 的 clippy 告警。
+- 本版只发布 Linux 与 Windows，暂不发布 macOS；`macos-15` CI 仅保留编译与测试健康检查，本机 macOS 打包脚本保留。
+
 ## 0.1.0
 
 首个公开版本，完成本地优先的 SSH 工作台、虚拟局域网与 P2P 内网穿透基础能力。

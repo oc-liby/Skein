@@ -20,7 +20,7 @@ IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配�
 - 服务端使用显式仅当前用户 SID 的 DACL，并启用 `PIPE_REJECT_REMOTE_CLIENTS` 与 `first_pipe_instance(true)`；首个及后续管道实例均使用该安全属性。
 - 每个连接完成后预先创建下一个管道实例；客户端使用 `ClientOptions::new().open(name)` 连接。
 - 共享令牌 + HMAC 握手始终生效。
-- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE。跨用户拒绝访问自动化测试、数据库文件 ACL 与三平台完整运行时验证仍属后续项。
+- **验证状态**：Windows 路径已通过 `x86_64-pc-windows-gnu` 全工作区交叉编译并包含 DACL/令牌 ACL 单测；Windows 10 原生已实测运行中 daemon 管道 SDDL 仅含当前用户 SID 允许 ACE、令牌文件为受保护 ACL 且仅当前用户 ACE。跨用户拒绝访问自动化测试、数据库文件 ACL 与跨平台完整运行时验证仍属后续项。
 
 ### 1.3 Loopback TCP（WSL Linux daemon）
 
@@ -200,7 +200,7 @@ selected_protocol_version_be16
   "result": { "id": "host_0193...", "name": "Prod Web", "revision": 1 },
   "operation_id": null,
   "meta": {
-    "server_version": "0.1.0",
+    "server_version": "0.1.1",
     "protocol_version": 1,
     "duration_ms": 2,
     "dry_run": false,
@@ -222,7 +222,7 @@ selected_protocol_version_be16
     "request_id": "req_..."
   },
   "meta": {
-    "server_version": "0.1.0",
+    "server_version": "0.1.1",
     "protocol_version": 1,
     "duration_ms": 1,
     "dry_run": false,

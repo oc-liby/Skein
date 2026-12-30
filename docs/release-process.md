@@ -7,7 +7,7 @@
 - 产物命名：
   - Linux：`skein_<version>_<deb-arch>.deb`、`skein-<version>-linux-<arch>.tar.gz`；
   - Windows：NSIS `.exe`、MSI `.msi`、`skein-<version>-windows-x64.zip`；
-  - macOS：`skein-<version>-macos-<arch>.dmg`、`skein-<version>-macos-<arch>.pkg`；
+  - macOS：`skein-<version>-macos-<arch>.dmg`、`skein-<version>-macos-<arch>.pkg`（本机脚本保留；0.1.1 暂不发布）；
 - 每个发布目录生成 `SHA256SUMS`、`update-manifest.json`（可选 `.sig`）、`sbom.cdx.json`、`THIRD_PARTY_LICENSES.md`、`README.md`、`RELEASE_NOTES.md`。
 
 ## 2. 变更前供应链检查
@@ -40,9 +40,9 @@ npm ci --prefix crates/skein-gui/frontend
 手动安装验证：
 
 ```bash
-dpkg-deb --info dist/linux/skein_0.1.0_amd64.deb
-dpkg-deb --contents dist/linux/skein_0.1.0_amd64.deb | head
-sudo dpkg -i dist/linux/skein_0.1.0_amd64.deb
+dpkg-deb --info dist/linux/skein_0.1.1_amd64.deb
+dpkg-deb --contents dist/linux/skein_0.1.1_amd64.deb | head
+sudo dpkg -i dist/linux/skein_0.1.1_amd64.deb
 skein-daemon --version
 # GUI 不提供 --help；用 xvfb-run 启动并确认 IPC/托盘初始化
 xvfb-run -a timeout 8s skein-gui || true
@@ -92,6 +92,8 @@ Windows 原生已验证：`.\scripts\package-windows.ps1` 产出 NSIS/MSI/便携
 
 ## 5. macOS 打包
 
+> 当前 0.1.1 不发布 macOS 安装包：GitHub Release 流水线不含 macOS job，`macos-15` CI 仅做编译与测试健康检查；以下本机打包与签名/公证脚本保留，待原生验证完成后再恢复发布。
+
 前置：
 
 - macOS 13+、Xcode Command Line Tools、Rust stable、Node.js 24、`tauri` CLI v2。
@@ -132,18 +134,18 @@ SKEIN_UPDATE_SIGNING_KEY=/secure/key.pem ./scripts/release.sh --skip-tests
 
 GitHub Actions：
 
-- `.github/workflows/ci.yml`：Linux/Windows/macOS 测试与编译、脚本语法、前端 typecheck、供应链检查、`cargo audit`；
-- `.github/workflows/release.yml`：tag `v*` 或手工触发；三平台构建/测试/打包；`linux` job 额外构建 `x86_64-unknown-linux-musl` 的四个 sidecar 作为 `linux-sidecars` artifact，`windows` job 下载后以四个预编译路径调用 `package-windows.ps1`（不依赖 WSL）；可选导入 Windows PFX、Apple P12；publish job 仅汇总 `release-linux`/`release-windows`/`release-macos` artifact、生成 `update-manifest.json`、可选 Ed25519/GPG 签名、上传 artifact 并创建 Release（手工触发是否 draft 由 `draft` 输入控制；缺少 `docs/releases/v<version>.md` 时由 GitHub 自动生成发布说明）。
+- `.github/workflows/ci.yml`：Linux/Windows/macOS（`macos-15`）测试与编译、脚本语法、前端 typecheck、供应链检查、`cargo audit`；
+- `.github/workflows/release.yml`：tag `v*` 或手工触发；当前 0.1.1 仅构建/测试/打包并发布 Linux 与 Windows（macOS 暂不发布，workflow 不含 macOS job）；`linux` job 额外构建 `x86_64-unknown-linux-musl` 的四个 sidecar 作为 `linux-sidecars` artifact，`windows` job 下载后以四个预编译路径调用 `package-windows.ps1`（不依赖 WSL）；可选导入 Windows PFX；publish job 仅汇总 `release-linux`/`release-windows` artifact、生成 `update-manifest.json`、可选 Ed25519/GPG 签名、上传 artifact 并创建 Release（手工触发是否 draft 由 `draft` 输入控制；缺少 `docs/releases/v<version>.md` 时由 GitHub 自动生成发布说明）。
 
 签名 Secret 占位（仅在仓库 Secrets 配置后生效；未配置时产物明确未签名）：
 
 ```text
 WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD
-MACOS_CERT_P12_BASE64 / MACOS_CERT_PASSWORD
-MACOS_SIGNING_IDENTITY / MACOS_INSTALLER_IDENTITY / APPLE_NOTARY_PROFILE
 SKEIN_UPDATE_SIGNING_KEY_PEM
 SKEIN_GPG_PRIVATE_KEY / SKEIN_GPG_KEY_ID
 ```
+
+> 当前 0.1.1 发布流水线不读取 macOS 签名证书；本机 macOS 打包脚本使用 `APPLE_SIGNING_IDENTITY`、`APPLE_INSTALLER_IDENTITY`、`APPLE_NOTARY_PROFILE`（或 `APPLE_ID`/`APPLE_TEAM_ID`/`APPLE_APP_PASSWORD`）环境变量。
 
 > GitHub Actions 与发布脚本中的签名相关变量使用 `SKEIN_*` 命名；发布前需在仓库 Secrets 配置对应名称，旧 `VELA_*` 变量不再被流水线读取。
 
