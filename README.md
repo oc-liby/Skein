@@ -71,14 +71,14 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 
 ## 下载
 
-最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.1 Windows x64 构建产物如下：
+最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.1 Windows x64 构建产物如下（具体大小以实际构建与 Release 页面为准）：
 
-| 文件 | 类型 | 大小 | 说明 |
-| --- | --- | ---: | --- |
-| `Skein_0.1.1_x64-setup.exe` | NSIS 安装程序 | 20.92 MiB | 默认当前用户安装，可选择简体中文或英文 |
-| `Skein_0.1.1_x64_en-US.msi` | MSI（英文） | 31.28 MiB | 机器级安装，适合受管设备 |
-| `Skein_0.1.1_x64_zh-CN.msi` | MSI（简体中文） | 31.28 MiB | 机器级安装，适合受管设备 |
-| `skein-0.1.1-windows-x64.zip` | 便携 ZIP | 35.39 MiB | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
+| 文件 | 类型 | 说明 |
+| --- | --- | --- |
+| `Skein_0.1.1_x64-setup.exe` | NSIS 安装程序 | 默认当前用户安装，可选择简体中文或英文 |
+| `Skein_0.1.1_x64_en-US.msi` | MSI（英文） | 机器级安装，适合受管设备 |
+| `Skein_0.1.1_x64_zh-CN.msi` | MSI（简体中文） | 机器级安装，适合受管设备 |
+| `skein-0.1.1-windows-x64.zip` | 便携 ZIP | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
 
 当前 Windows 0.1.1 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页提供 `SHA256SUMS.txt`，下载后请先校验文件完整性。
 
