@@ -5,7 +5,7 @@
 - 修复 Release 自动打包流程，补全 Linux sidecar 与 Windows 安装包发布。
 - 修复更新清单中的 Windows 安装器分类。
 - 修复 Linux CI 的 clippy 告警。
-- 本版只发布 Linux 与 Windows，暂不发布 macOS；`macos-15` CI 仅保留编译与测试健康检查，本机 macOS 打包脚本保留。
+- 移除未验证的 macOS 支持，本版仅支持并发布 Windows 与 Linux。
 
 ## 0.1.0
 
@@ -28,7 +28,7 @@
 ### 虚拟局域网与 P2P 内网穿透
 
 - Ed25519 节点身份、Node CA / Admin CA 分离、一次性注册令牌、QUIC 直连、TLS/TCP 回退与端到端加密中继。
-- Linux TUN、Windows Wintun 与 macOS utun 虚拟网卡实现；路径状态、NAT 探测、延迟/抖动/吞吐指标与事件重放。
+- Linux TUN 与 Windows Wintun 虚拟网卡实现；路径状态、NAT 探测、延迟/抖动/吞吐指标与事件重放。
 - `skein-server` 支持单实例快速启动、多实例弱状态共享（SQLite / 内存 / Redis / etcd）、月周期配额、区域感知中继调度、热加载、灰度、排水、证书/票据轮换、Prometheus 指标与 OTLP 追踪。
 - 服务与端口转发复用既有虚拟局域网数据面，支持 TCP / UDP、目标策略、目标节点 `127.0.0.1` 显式代理白名单、自动恢复与流量历史。
 
@@ -43,6 +43,6 @@
 
 - Linux：`scripts/package-linux.sh` 生成 `.deb`、`.tar.gz` 与 `SHA256SUMS`。
 - Windows：NSIS、MSI 与便携 ZIP；包含 WebView2 引导、Wintun 运行库与 Linux sidecar。
-- macOS：app、DMG、pkg 与签名/公证脚本模板。
-- 三平台 CI、发布流水线、第三方许可证清单、CycloneDX 1.5 SBOM 与 RustSec 审计检查。
+- 仅支持 Windows 与 Linux，不支持 macOS。
+- Windows 与 Linux 双平台 CI、发布流水线、第三方许可证清单、CycloneDX 1.5 SBOM 与 RustSec 审计检查。
 - 仓库采用 MIT OR Apache-2.0 双许可证。

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install, uninstall, or inspect the Skein daemon as a regular user/system
-# service on Linux (systemd) or macOS (launchd). Re-running install is idempotent.
+# service on Linux (systemd). Re-running install is idempotent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,10 +19,10 @@ usage() {
 Usage: install-daemon.sh [install|uninstall|status] [options]
 
 Options:
-  --mode user|system   systemd/launchd scope (default: user)
+  --mode user|system   systemd scope (default: user)
   --binary PATH        skein-daemon executable (default: /usr/bin/skein-daemon or ~/.local/bin/skein-daemon)
   --data-dir PATH      explicit Skein data directory (default: daemon OS default)
-  --unit-dir DIR       write/inspect the unit or plist in DIR without touching the service manager
+  --unit-dir DIR       write/inspect the unit in DIR without touching the service manager
   --no-start           write and enable, but do not start the service
   --dry-run            print the target path and rendered unit without writing
   -h, --help           show this help
@@ -81,9 +81,8 @@ done
 [[ "${MODE}" == "user" || "${MODE}" == "system" ]] || die "--mode must be user or system"
 
 case "$(uname -s)" in
-  Linux) PLATFORM="linux" ;;
-  Darwin) PLATFORM="macos" ;;
-  *) die "this script supports Linux and macOS; use scripts/install-daemon.ps1 on Windows" ;;
+  Linux) ;;
+  *) die "this script supports Linux only; use scripts/install-daemon.ps1 on Windows" ;;
 esac
 
 if [[ -z "${BINARY}" ]]; then
@@ -111,14 +110,6 @@ quote_unit_arg() {
   fi
 }
 
-xml_escape() {
-  printf '%s' "$1" | sed \
-    -e 's/&/\&amp;/g' \
-    -e 's/</\&lt;/g' \
-    -e 's/>/\&gt;/g' \
-    -e 's/"/\&quot;/g'
-}
-
 render_linux_unit() {
   local template
   if [[ "${MODE}" == "user" ]]; then
@@ -140,47 +131,14 @@ render_linux_unit() {
   ' "${template}"
 }
 
-render_macos_plist() {
-  local template="${ROOT_DIR}/deploy/launchd/dev.skein.daemon.plist"
-  [[ -f "${template}" ]] || die "missing plist template: ${template}"
-  local binary_xml
-  binary_xml="$(xml_escape "${BINARY}")"
-  local data_xml
-  data_xml="$(xml_escape "${DATA_DIR}")"
-  awk -v binary="${binary_xml}" -v data="${data_xml}" '
-    {
-      if ($0 ~ /<string>\/usr\/local\/bin\/skein-daemon<\/string>/) {
-        print "    <string>" binary "</string>"
-        if (data != "") {
-          print "    <string>--data-dir</string>"
-          print "    <string>" data "</string>"
-        }
-        next
-      }
-      print
-    }
-  ' "${template}"
-}
-
-if [[ "${PLATFORM}" == "linux" ]]; then
-  if [[ -n "${UNIT_DIR}" ]]; then
-    UNIT_PATH="${UNIT_DIR}/skein-daemon.service"
-  elif [[ "${MODE}" == "user" ]]; then
-    UNIT_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/skein-daemon.service"
-  else
-    UNIT_PATH="/etc/systemd/system/skein-daemon.service"
-  fi
-  RENDERED="$(render_linux_unit)"
+if [[ -n "${UNIT_DIR}" ]]; then
+  UNIT_PATH="${UNIT_DIR}/skein-daemon.service"
+elif [[ "${MODE}" == "user" ]]; then
+  UNIT_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/skein-daemon.service"
 else
-  if [[ -n "${UNIT_DIR}" ]]; then
-    PLIST_PATH="${UNIT_DIR}/dev.skein.daemon.plist"
-  elif [[ "${MODE}" == "user" ]]; then
-    PLIST_PATH="${HOME}/Library/LaunchAgents/dev.skein.daemon.plist"
-  else
-    PLIST_PATH="/Library/LaunchDaemons/dev.skein.daemon.plist"
-  fi
-  RENDERED="$(render_macos_plist)"
+  UNIT_PATH="/etc/systemd/system/skein-daemon.service"
 fi
+RENDERED="$(render_linux_unit)"
 
 write_rendered() {
   local target="$1"
@@ -202,166 +160,94 @@ linux_service_available() {
   command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]
 }
 
-if [[ "${PLATFORM}" == "linux" ]]; then
-  case "${ACTION}" in
-    install)
-      if [[ -z "${UNIT_DIR}" && ! -x "${BINARY}" ]]; then
-        die "daemon binary is not executable: ${BINARY}"
-      fi
-      if [[ "${DRY_RUN}" -eq 0 ]]; then
-        write_rendered "${UNIT_PATH}" "${RENDERED}"
-        printf 'installed %s\n' "${UNIT_PATH}"
-      else
-        write_rendered "${UNIT_PATH}" "${RENDERED}"
-      fi
-      if [[ -z "${UNIT_DIR}" ]]; then
-        if [[ "${MODE}" == "system" && "$(id -u)" -ne 0 ]]; then
-          die "system mode requires root (run with sudo)"
-        fi
-        if [[ "${MODE}" == "system" ]]; then
-          id -u skein >/dev/null 2>&1 || die "system mode requires a dedicated 'skein' user; create it with: sudo useradd --system --home /var/lib/skein --shell /usr/sbin/nologin skein"
-          install -d -o skein -g skein -m 0750 "${DATA_DIR:-/var/lib/skein}"
-        fi
-        if ! linux_service_available; then
-          printf 'warning: systemd is not running; unit written at %s but not enabled\n' "${UNIT_PATH}" >&2
-          exit 0
-        fi
-        if [[ "${DRY_RUN}" -eq 1 ]]; then
-          printf 'dry-run: systemctl %s daemon-reload\n' "${MODE}"
-          printf 'dry-run: systemctl %s enable%s skein-daemon\n' "${MODE}" "$([[ "${NO_START}" -eq 1 ]] && printf '' || printf ' --now')"
-          exit 0
-        fi
-        if [[ "${MODE}" == "user" ]]; then
-          systemctl --user daemon-reload
-          if [[ "${NO_START}" -eq 1 ]]; then
-            systemctl --user enable skein-daemon
-          else
-            systemctl --user enable --now skein-daemon
-          fi
-        else
-          systemctl daemon-reload
-          if [[ "${NO_START}" -eq 1 ]]; then
-            systemctl enable skein-daemon
-          else
-            systemctl enable --now skein-daemon
-          fi
-        fi
-      fi
-      ;;
-    uninstall)
-      if [[ "${DRY_RUN}" -eq 1 ]]; then
-        printf 'dry-run: would remove %s\n' "${UNIT_PATH}"
-        exit 0
-      fi
-      if [[ -z "${UNIT_DIR}" ]] && linux_service_available; then
-        if [[ "${MODE}" == "user" ]]; then
-          systemctl --user disable --now skein-daemon >/dev/null 2>&1 || true
-        else
-          systemctl disable --now skein-daemon >/dev/null 2>&1 || true
-        fi
-      fi
-      rm -f "${UNIT_PATH}"
-      if [[ -z "${UNIT_DIR}" ]] && linux_service_available; then
-        if [[ "${MODE}" == "user" ]]; then
-          systemctl --user daemon-reload >/dev/null 2>&1 || true
-        else
-          systemctl daemon-reload >/dev/null 2>&1 || true
-        fi
-      fi
-      printf 'removed %s (user data is preserved)\n' "${UNIT_PATH}"
-      ;;
-    status)
-      if [[ -n "${UNIT_DIR}" ]]; then
-        if [[ -f "${UNIT_PATH}" ]]; then
-          printf 'installed: %s\n' "${UNIT_PATH}"
-          exit 0
-        fi
-        printf 'not installed: %s\n' "${UNIT_PATH}"
-        exit 3
-      fi
-      if [[ ! -f "${UNIT_PATH}" ]]; then
-        printf 'not installed: %s\n' "${UNIT_PATH}"
-        exit 3
-      fi
-      if ! linux_service_available; then
-        printf 'installed: %s (systemd unavailable)\n' "${UNIT_PATH}"
-        exit 0
-      fi
-      if [[ "${MODE}" == "user" ]]; then
-        systemctl --user status --no-pager skein-daemon
-      else
-        systemctl status --no-pager skein-daemon
-      fi
-      ;;
-  esac
-else
-  macos_service_available() {
-    command -v launchctl >/dev/null 2>&1
-  }
-  case "${ACTION}" in
-    install)
-      if [[ -z "${UNIT_DIR}" && ! -x "${BINARY}" ]]; then
-        die "daemon binary is not executable: ${BINARY}"
-      fi
-      if [[ -z "${UNIT_DIR}" && "${MODE}" == "system" && "$(id -u)" -ne 0 ]]; then
+case "${ACTION}" in
+  install)
+    if [[ -z "${UNIT_DIR}" && ! -x "${BINARY}" ]]; then
+      die "daemon binary is not executable: ${BINARY}"
+    fi
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+      write_rendered "${UNIT_PATH}" "${RENDERED}"
+      printf 'installed %s\n' "${UNIT_PATH}"
+    else
+      write_rendered "${UNIT_PATH}" "${RENDERED}"
+    fi
+    if [[ -z "${UNIT_DIR}" ]]; then
+      if [[ "${MODE}" == "system" && "$(id -u)" -ne 0 ]]; then
         die "system mode requires root (run with sudo)"
       fi
-      if [[ "${DRY_RUN}" -eq 1 ]]; then
-        write_rendered "${PLIST_PATH}" "${RENDERED}"
+      if [[ "${MODE}" == "system" ]]; then
+        id -u skein >/dev/null 2>&1 || die "system mode requires a dedicated 'skein' user; create it with: sudo useradd --system --home /var/lib/skein --shell /usr/sbin/nologin skein"
+        install -d -o skein -g skein -m 0750 "${DATA_DIR:-/var/lib/skein}"
+      fi
+      if ! linux_service_available; then
+        printf 'warning: systemd is not running; unit written at %s but not enabled\n' "${UNIT_PATH}" >&2
         exit 0
       fi
-      write_rendered "${PLIST_PATH}" "${RENDERED}"
-      printf 'installed %s\n' "${PLIST_PATH}"
-      if [[ -z "${UNIT_DIR}" ]] && macos_service_available; then
-        if [[ "${MODE}" == "user" ]]; then
-          domain="gui/$(id -u)"
-          launchctl bootout "${domain}/dev.skein.daemon" >/dev/null 2>&1 || true
-          launchctl bootstrap "${domain}" "${PLIST_PATH}"
-          if [[ "${NO_START}" -eq 0 ]]; then
-            launchctl kickstart -k "${domain}/dev.skein.daemon"
-          fi
-        else
-          launchctl bootout system/dev.skein.daemon >/dev/null 2>&1 || true
-          launchctl bootstrap system "${PLIST_PATH}"
-          if [[ "${NO_START}" -eq 0 ]]; then
-            launchctl kickstart -k system/dev.skein.daemon
-          fi
-        fi
-      fi
-      ;;
-    uninstall)
       if [[ "${DRY_RUN}" -eq 1 ]]; then
-        printf 'dry-run: would remove %s\n' "${PLIST_PATH}"
+        printf 'dry-run: systemctl %s daemon-reload\n' "${MODE}"
+        printf 'dry-run: systemctl %s enable%s skein-daemon\n' "${MODE}" "$([[ "${NO_START}" -eq 1 ]] && printf '' || printf ' --now')"
         exit 0
-      fi
-      if [[ -z "${UNIT_DIR}" ]] && macos_service_available; then
-        if [[ "${MODE}" == "user" ]]; then
-          launchctl bootout "gui/$(id -u)/dev.skein.daemon" >/dev/null 2>&1 || true
-        else
-          launchctl bootout system/dev.skein.daemon >/dev/null 2>&1 || true
-        fi
-      fi
-      rm -f "${PLIST_PATH}"
-      printf 'removed %s (user data is preserved)\n' "${PLIST_PATH}"
-      ;;
-    status)
-      if [[ -n "${UNIT_DIR}" ]]; then
-        if [[ -f "${PLIST_PATH}" ]]; then
-          printf 'installed: %s\n' "${PLIST_PATH}"
-          exit 0
-        fi
-        printf 'not installed: %s\n' "${PLIST_PATH}"
-        exit 3
-      fi
-      if [[ ! -f "${PLIST_PATH}" ]]; then
-        printf 'not installed: %s\n' "${PLIST_PATH}"
-        exit 3
       fi
       if [[ "${MODE}" == "user" ]]; then
-        launchctl print "gui/$(id -u)/dev.skein.daemon"
+        systemctl --user daemon-reload
+        if [[ "${NO_START}" -eq 1 ]]; then
+          systemctl --user enable skein-daemon
+        else
+          systemctl --user enable --now skein-daemon
+        fi
       else
-        launchctl print system/dev.skein.daemon
+        systemctl daemon-reload
+        if [[ "${NO_START}" -eq 1 ]]; then
+          systemctl enable skein-daemon
+        else
+          systemctl enable --now skein-daemon
+        fi
       fi
-      ;;
-  esac
-fi
+    fi
+    ;;
+  uninstall)
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      printf 'dry-run: would remove %s\n' "${UNIT_PATH}"
+      exit 0
+    fi
+    if [[ -z "${UNIT_DIR}" ]] && linux_service_available; then
+      if [[ "${MODE}" == "user" ]]; then
+        systemctl --user disable --now skein-daemon >/dev/null 2>&1 || true
+      else
+        systemctl disable --now skein-daemon >/dev/null 2>&1 || true
+      fi
+    fi
+    rm -f "${UNIT_PATH}"
+    if [[ -z "${UNIT_DIR}" ]] && linux_service_available; then
+      if [[ "${MODE}" == "user" ]]; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+      else
+        systemctl daemon-reload >/dev/null 2>&1 || true
+      fi
+    fi
+    printf 'removed %s (user data is preserved)\n' "${UNIT_PATH}"
+    ;;
+  status)
+    if [[ -n "${UNIT_DIR}" ]]; then
+      if [[ -f "${UNIT_PATH}" ]]; then
+        printf 'installed: %s\n' "${UNIT_PATH}"
+        exit 0
+      fi
+      printf 'not installed: %s\n' "${UNIT_PATH}"
+      exit 3
+    fi
+    if [[ ! -f "${UNIT_PATH}" ]]; then
+      printf 'not installed: %s\n' "${UNIT_PATH}"
+      exit 3
+    fi
+    if ! linux_service_available; then
+      printf 'installed: %s (systemd unavailable)\n' "${UNIT_PATH}"
+      exit 0
+    fi
+    if [[ "${MODE}" == "user" ]]; then
+      systemctl --user status --no-pager skein-daemon
+    else
+      systemctl status --no-pager skein-daemon
+    fi
+    ;;
+esac

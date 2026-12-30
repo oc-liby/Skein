@@ -112,7 +112,7 @@ python3 scripts/verify-update.py \
 3. 点击“下载并校验”后，资产以临时 `.part` 文件写入 `<data_dir>/updates/cache/<version>/`，流式校验精确字节数与 SHA-256，成功后原子改名为资产文件并保存已签名清单/签名快照；再次下载会复用并重新校验已有缓存。
 4. 点击“安装更新…”会弹出明确确认对话框；确认后后端从缓存重新读取清单/签名并再次验签，重新校验资产哈希，确认 `version`/`asset_name` 与已签名清单一致后才启动安装器：
    - Windows：`.msi` 启动 `msiexec.exe /i <path>`；NSIS `.exe` 直接启动安装器；ZIP 标记为手动安装；
-   - macOS：`.pkg` 启动 `installer -pkg`；`.dmg` 用 `open`；Linux：`.deb`/`.rpm` 经 `pkexec dpkg -i` / `pkexec rpm -Uvh`；`tar.gz`/AppImage/ZIP 保留缓存并提示手动安装；
+   - Linux：`.deb`/`.rpm` 经 `pkexec dpkg -i` / `pkexec rpm -Uvh`；`tar.gz`/AppImage/ZIP 保留缓存并提示手动安装；
    - 不使用 shell，不静默安装，不删除旧版本缓存以便回滚。
 5. 安装前请停止/保存工作并按 `docs/backup-restore.md` 生成数据备份；若安装后启动失败，使用保留的上一版本安装包与备份恢复（见第 6 节）。
 
@@ -142,4 +142,4 @@ python3 scripts/verify-update.py \
 
 - 已实现：清单生成与 OpenSSL 验证脚本、`skein-gui::update` Rust 验证/下载/缓存/确认安装逻辑、设置页“软件更新”Tab（配置、检查、下载校验、确认安装、错误/结果展示）、本地/HTTPS 源、用户 CA、Ed25519 公钥指纹展示、大小/SHA-256 强制校验、安装器命令白名单、保留缓存与 `last-install.json`、`createUpdaterArtifacts=false`。
 - 默认关闭且不内置官方服务器；没有后台自动下载或静默安装。启动检查也仅在用户显式启用并勾选后只读拉取清单，不下载资产。
-- 单元测试覆盖：默认关闭、HTTP 拒绝、版本比较/资产选择、签名/清单篡改拒绝、本地包下载缓存、确认门禁、缓存篡改拒绝、安装器命令不放 shell 与 ZIP 手动路径。HTTPS 真实证书链、真实 MSI/NSIS/DEB/RPM/PKG 安装器执行、OS 级回滚与代理/断点续传尚未在目标平台实机验收，不得宣称已验证。
+- 单元测试覆盖：默认关闭、HTTP 拒绝、版本比较/资产选择、签名/清单篡改拒绝、本地包下载缓存、确认门禁、缓存篡改拒绝、安装器命令不放 shell 与 ZIP 手动路径。HTTPS 真实证书链、真实 MSI/NSIS/DEB/RPM 安装器执行、OS 级回滚与代理/断点续传尚未在目标平台实机验收，不得宣称已验证。

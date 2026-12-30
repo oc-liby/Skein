@@ -99,4 +99,4 @@ NODE_PAIRS=8 PACKETS=2000 PACKET_BYTES=8192 deploy/scripts/load-test.sh
 2. `cargo audit`：已接入 CI；本地环境可能受镜像网络限制，发布前应在可联网环境运行并归档结果。
 3. Release 与真实网络吞吐：建议在目标机器上用 release 构建运行脚本，同时记录 `skein_relay_bytes_forwarded_total`、`skein_relay_active_sessions`、`skein_coordination_request_duration_seconds` 与 CPU / 带宽使用。
 4. 跨区域弱状态：当前仅验证同机多实例共享 SQLite；跨主机需使用外部 Redis / etcd 适配器并补充延迟与故障测试。
-5. Windows / macOS：尚未在真实桌面环境重复 release 大流量基准；Windows 跨机 Wintun 数据面与 macOS 原生运行也未完成实机验证。
+5. Windows：尚未在真实桌面环境重复 release 大流量基准；Windows 跨机 Wintun 数据面也未完成实机验证。

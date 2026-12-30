@@ -32,10 +32,6 @@ export function updateAssetKindLabel(kind: string): string {
       return "MSI";
     case "nsis":
       return "NSIS";
-    case "dmg":
-      return "DMG";
-    case "pkg":
-      return "PKG";
     case "deb":
       return "DEB";
     case "rpm":

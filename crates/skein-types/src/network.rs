@@ -1602,7 +1602,7 @@ pub struct NodeAgentExportParams {
     pub ca_cert_pem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_binary_path: Option<String>,
-    /// Optional target platform (`linux`, `windows`, `macos`). It selects the
+    /// Optional target platform (`linux`, `windows`). It selects the
     /// matching bundled/`PATH` binary during export; the exported platform is
     /// always detected from the binary file header.
     #[serde(default, skip_serializing_if = "Option::is_none")]

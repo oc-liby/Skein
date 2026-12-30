@@ -5,7 +5,7 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,10 +23,6 @@ use crate::AppState;
 
 #[cfg(windows)]
 const DEFAULT_AUTOSTART_NAME: &str = "Skein";
-#[cfg(target_os = "macos")]
-const MACOS_LAUNCH_AGENT_LABEL: &str = "dev.skein.daemon";
-#[cfg(target_os = "macos")]
-const MACOS_AUTOSTART_LABEL: &str = "dev.skein.ssh-manager.autostart";
 #[cfg(windows)]
 const WINDOWS_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
@@ -369,15 +365,6 @@ pub fn autostart_status() -> SkeinResult<AutostartStatus> {
             message: None,
         })
     }
-    #[cfg(target_os = "macos")]
-    {
-        Ok(AutostartStatus {
-            enabled: _path.is_file(),
-            supported: true,
-            path: _path.display().to_string(),
-            message: Some("changes take effect at the next login".to_owned()),
-        })
-    }
     #[cfg(windows)]
     {
         let output = console_command("reg.exe")
@@ -394,7 +381,7 @@ pub fn autostart_status() -> SkeinResult<AutostartStatus> {
             message: None,
         })
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         Ok(AutostartStatus {
             enabled: false,
@@ -406,13 +393,13 @@ pub fn autostart_status() -> SkeinResult<AutostartStatus> {
 }
 
 pub fn set_autostart(enabled: bool) -> SkeinResult<AutostartStatus> {
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = enabled;
         return autostart_status();
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let path = autostart_path()?.ok_or_else(|| {
             SkeinError::new(
@@ -430,21 +417,6 @@ pub fn set_autostart(enabled: bool) -> SkeinResult<AutostartStatus> {
                 fs::remove_file(&path).map_err(|error| {
                     SkeinError::unavailable(format!(
                         "cannot remove autostart entry {}: {error}",
-                        path.display()
-                    ))
-                })?;
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            if enabled {
-                let executable = current_executable()?;
-                let contents = macos_launch_agent(&executable);
-                write_private_file(&path, contents.as_bytes(), false)?;
-            } else if path.exists() {
-                fs::remove_file(&path).map_err(|error| {
-                    SkeinError::unavailable(format!(
-                        "cannot remove LaunchAgent {}: {error}",
                         path.display()
                     ))
                 })?;
@@ -561,12 +533,6 @@ fn locate_daemon_binary() -> Option<PathBuf> {
         let mut directories = Vec::new();
         if let Some(parent) = current.parent() {
             directories.push(parent.to_path_buf());
-            if cfg!(target_os = "macos")
-                && let Some(contents) = parent.parent()
-            {
-                directories.push(contents.join("Resources"));
-                directories.push(contents.join("Helpers"));
-            }
             if let Some(prefix) = parent.parent() {
                 directories.push(prefix.join("bin"));
             }
@@ -679,13 +645,9 @@ fn current_executable() -> SkeinResult<PathBuf> {
     })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let key = "USERPROFILE";
-    #[cfg(not(windows))]
-    let key = "HOME";
-    env::var_os(key)
+    env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
@@ -699,21 +661,12 @@ fn autostart_path() -> SkeinResult<Option<PathBuf>> {
     Ok(base.map(|directory| directory.join("autostart").join("skein.desktop")))
 }
 
-#[cfg(target_os = "macos")]
-fn autostart_path() -> SkeinResult<Option<PathBuf>> {
-    Ok(home_dir().map(|home| {
-        home.join("Library")
-            .join("LaunchAgents")
-            .join(format!("{MACOS_AUTOSTART_LABEL}.plist"))
-    }))
-}
-
 #[cfg(windows)]
 fn autostart_path() -> SkeinResult<Option<PathBuf>> {
     Ok(Some(PathBuf::from(WINDOWS_RUN_KEY)))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn autostart_path() -> SkeinResult<Option<PathBuf>> {
     Ok(None)
 }
@@ -755,38 +708,7 @@ fn desktop_exec_quote(value: &str) -> String {
     output
 }
 
-#[cfg(target_os = "macos")]
-fn macos_launch_agent(executable: &Path) -> String {
-    let program = xml_escape(&executable.display().to_string());
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n\
-         <dict>\n\
-           <key>Label</key><string>{MACOS_AUTOSTART_LABEL}</string>\n\
-           <key>ProgramArguments</key>\n\
-           <array>\n\
-             <string>{program}</string>\n\
-             <string>--minimized</string>\n\
-           </array>\n\
-           <key>RunAtLoad</key><true/>\n\
-           <key>ProcessType</key><string>Interactive</string>\n\
-         </dict>\n\
-         </plist>\n"
-    )
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn write_private_file(path: &Path, contents: &[u8], private: bool) -> SkeinResult<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
@@ -823,10 +745,6 @@ fn write_private_file(path: &Path, contents: &[u8], private: bool) -> SkeinResul
         ))
     })?;
     drop(file);
-    #[cfg(windows)]
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
     fs::rename(&temp, path).map_err(|error| {
         SkeinError::unavailable(format!(
             "cannot install autostart file {}: {error}",
@@ -835,7 +753,7 @@ fn write_private_file(path: &Path, contents: &[u8], private: bool) -> SkeinResul
     })
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn command_succeeds(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
@@ -890,60 +808,6 @@ fn start_installed_service() -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
-fn service_state() -> (bool, bool) {
-    let agent = home_dir().map(|home| {
-        home.join("Library")
-            .join("LaunchAgents")
-            .join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"))
-    });
-    let daemon =
-        PathBuf::from("/Library/LaunchDaemons").join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"));
-    let agent_installed = agent.as_ref().is_some_and(|path| path.is_file());
-    let daemon_installed = daemon.is_file();
-    let installed = agent_installed || daemon_installed;
-    let uid = unsafe { libc::getuid() };
-    let active = (agent_installed
-        && command_succeeds(
-            "launchctl",
-            &["print", &format!("gui/{uid}/{MACOS_LAUNCH_AGENT_LABEL}")],
-        ))
-        || (daemon_installed
-            && command_succeeds(
-                "launchctl",
-                &["print", &format!("system/{MACOS_LAUNCH_AGENT_LABEL}")],
-            ));
-    (installed, active)
-}
-
-#[cfg(target_os = "macos")]
-fn start_installed_service() -> bool {
-    let uid = unsafe { libc::getuid() };
-    let agent = home_dir().map(|home| {
-        home.join("Library")
-            .join("LaunchAgents")
-            .join(format!("{MACOS_LAUNCH_AGENT_LABEL}.plist"))
-    });
-    if agent.as_ref().is_some_and(|path| path.is_file()) {
-        return command_succeeds(
-            "launchctl",
-            &[
-                "kickstart",
-                "-k",
-                &format!("gui/{uid}/{MACOS_LAUNCH_AGENT_LABEL}"),
-            ],
-        );
-    }
-    command_succeeds(
-        "launchctl",
-        &[
-            "kickstart",
-            "-k",
-            &format!("system/{MACOS_LAUNCH_AGENT_LABEL}"),
-        ],
-    )
-}
-
 #[cfg(windows)]
 fn service_state() -> (bool, bool) {
     match console_command("sc.exe")
@@ -971,12 +835,12 @@ fn start_installed_service() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn service_state() -> (bool, bool) {
     (false, false)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn start_installed_service() -> bool {
     false
 }
@@ -996,14 +860,6 @@ mod tests {
             assert!(entry.contains("--minimized"));
             assert!(entry.contains("Exec=\"/opt/Skein App/skein-gui\" --minimized"));
         }
-    }
-
-    #[test]
-    fn escapes_xml_for_launch_agent_paths() {
-        assert_eq!(
-            xml_escape("/Applications/Skein & <Co>/\"bin\""),
-            "/Applications/Skein &amp; &lt;Co&gt;/&quot;bin&quot;"
-        );
     }
 
     #[test]

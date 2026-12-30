@@ -533,7 +533,6 @@ fn current_arch() -> &'static str {
 fn platform_preferences(platform: &str) -> &'static [&'static str] {
     match platform {
         "windows" => &["msi", "nsis", "zip"],
-        "macos" => &["dmg", "pkg"],
         "linux" => &["deb", "rpm", "tar.gz", "appimage", "zip"],
         _ => &[],
     }
@@ -969,14 +968,6 @@ fn installer_action(platform: &str, kind: &str, artifact: &Path) -> InstallActio
         ("windows", "nsis") => InstallAction::Launch {
             program: path,
             args: Vec::new(),
-        },
-        ("macos", "pkg") => InstallAction::Launch {
-            program: "installer".to_owned(),
-            args: vec!["-pkg".to_owned(), path],
-        },
-        ("macos", "dmg") => InstallAction::Launch {
-            program: "open".to_owned(),
-            args: vec![path],
         },
         ("linux", "deb") => InstallAction::Launch {
             program: "pkexec".to_owned(),

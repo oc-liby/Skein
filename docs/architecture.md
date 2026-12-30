@@ -73,7 +73,7 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
    │      │                 ▲
    │      ├── skein-cli      │
    │      ├── skein-gui      │
-   │      └── skein-network  （Ed25519/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP、限流、TUN/Wintun/utun）
+   │      └── skein-network  （Ed25519/CA/票据、协议帧、mTLS/QUIC、UDP mux、VIP、限流、TUN/Wintun）
    │             ▲
    │             ├── skein-agent / skein-server（不依赖 store/daemon）
    │             ├── skein-daemon（内嵌节点运行时与 SSH 虚拟 IP 解析）
@@ -164,8 +164,8 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 
 ### 4.7 `skein-agent` / `skein-server`
 
-- **`skein-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封（含心跳 CA 轮换 ACK）、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、macOS utun、Windows Wintun 实现。
-- **`skein-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、macOS LaunchAgent、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
+- **`skein-network`（共享网络 crate）**：Ed25519 节点身份/CSR/PoP、Node CA/Admin CA/证书、一次性令牌哈希、Ed25519 中继票据；协议信封（含心跳 CA 轮换 ACK）、长度前缀 JSON 帧、数据帧、能力/版本协商；rustls/QUIC TLS 1.3 mTLS；同端口 UDP mux（打洞探测 + QUIC）；VIP 池/校验；令牌桶与连接限流/封禁；`VirtualInterface` 抽象与 Linux TUN、Windows Wintun 实现。
+- **`skein-agent`**：库模块 `identity`（`<data_dir>/network/` 0600 材料）、`signaling`（QUIC 优先/TCP 回退、心跳、事件订阅、续期）、`relay_client`（外层 mTLS + 内层 E2E TLS）、`link`（IP/Ping/Pong 数据帧、探测/吞吐统计）、`net`（UDP mux、候选、打洞、入站直连）、`peer`（直连/中继路径状态机与滞回）、`runtime`（注册/重连/状态快照/路由代际校验）、`service_proxy`（显式 `service_proxies` 白名单在 `<VIP>:<virtual_port>` 监听 TCP/UDP 并转发到 `127.0.0.1:<loopback_port>`，含并发/会话上限与统计）、`install`（Linux systemd user/system、Windows 服务模板）；CLI 提供 `check/status/example-config/enroll/run/install-command`，`run`/`install-command` 支持重复 `--service-proxy`。节点主动出站，无入站端口要求。
 - **`skein-server`**：`bootstrap`（Node CA、Admin CA、服务器/管理证书、票据密钥、配置与 SQLite 初始化、证书/票据轮换与备份）、`ca_cutover`（dual_trust/promoted/complete 状态机、rollover/previous CA、自动提升与清理）、`coordination`（QUIC + TLS/TCP、注册/hello/peer.sync/address_update/relay.allocate/release/cert.renew/heartbeat/goodbye/events、CA ACK 门禁、离线检测、吊销、灰度准入、区域中继调度、弱状态集成，以及按 `network_groups` 成员关系过滤 peer/中继可见性）、`relay`（mTLS、票据验签（主/旧双公钥）、配对、透明字节转发、月周期配额/限流/黑白名单、排水；月度用量经 `WeakState`）、`cluster`（`WeakState` SQLite 共享/内存后端与区域/负载调度器）、`shared_state`（Redis RESP2 / etcd v3 HTTP JSON 外部弱状态与月度配额适配器、全往返超时、熔断与不可用回退）、`telemetry`（默认关闭的 OTLP/HTTP JSON 导出与脱敏）、`admin`（独立 Admin CA 的 mTLS 管理面与 TLS 热加载：token/node/vip/group CRUD、reload、drain/resume、rollout、instances/relays）、`runtime`/`observability`（热加载控制与监听重绑定、CA 切换监控、实例心跳、健康/就绪/状态与 Prometheus）、CLI（`check`/`example-config`/`init`/`run`/`token`/`node`/`vip`/`status`/`reload`/`drain`/`resume`/`rollout`/`instances`/`relays`/`cert` 含 `ca-cutover`）。
 ### 4.8 `skein-gui`
 
@@ -317,7 +317,7 @@ host.import
 - 协调服务器只做控制面与中继兜底，不参与虚拟局域网数据面；P2P 打洞成功后节点间直连流量不经过服务器。Agent 单二进制主动出站，NAT 后无公网 IP 也可上线；协调/中继端口只要求 7443/7444 UDP+TCP，admin/health/metrics 默认仅回环。
 - daemon 通过 `NetworkManager` 保证单活动网络；`<data_dir>/network/` 保存节点身份/证书（0600）；`network_configs` 只保存连接参数；`SshEngine` 在 connect 时把 `network_node_id` 解析为当前虚拟 IP。
 - 状态与事件：`NetworkStatus` 快照 + `network.node.state` / `network.path.changed` 持久事件；`skein network`/`skein node`/`skein vip` 提供 AI CLI；`skein node deploy` 经 SSH/SFTP 部署正规 Agent。
-- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并通过路由冲突检查单测，管理员权限下的单机 `Skein` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理验证通过；Windows 真实 Wintun 跨机数据面/转发未实机；macOS utun 为代码路径 + 交叉检查，未实机。GUI 网络页面已实现，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 [虚拟局域网与 P2P 内网穿透边界](network-boundaries.md)。
+- Linux TUN 已实测（`/dev/net/tun`、`/32` 地址、虚拟网段路由、MTU/metric、退出清理）；Windows Wintun 0.14.1 已打包/加载并通过路由冲突检查单测，管理员权限下的单机 `Skein` 适配器、`/32` VIP、虚拟网段路由、`NlMtu=1380`/metric、默认路由不变与断开清理验证通过；Windows 真实 Wintun 跨机数据面/转发未实机。GUI 网络页面已实现，并实时展示接口/路由、服务器角色、节点、对端路径/指标/中继会话与路径变化事件。详见 [虚拟局域网与 P2P 内网穿透边界](network-boundaries.md)。
 
 ### 6.3 P2P 内网穿透
 
@@ -373,6 +373,6 @@ host.import
 | 网络层 | 虚拟局域网统一数据面，转发层复用 | 避免双 TUN/双路由/双打洞与中继冲突 |
 | 节点身份 | Ed25519 + Node CA 签发 X.509 + 一次性短期令牌 | 长期身份为本机私钥，短期令牌只用于准入；Admin CA 独立隔离管理面 |
 | 端到端加密 | 外层 mTLS/QUIC + 中继路径内层 TLS 1.3 mTLS | 复用 rustls/quinn 成熟实现；中继只做透明字节转发，测试断言不可见明文 |
-| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过；Windows 跨机 Wintun 数据面未实机；macOS utun 代码路径；禁止多 TUN/默认路由劫持 |
+| 虚拟网卡所有权 | `VirtualInterface` 抽象 + daemon 单活动网络 | Linux TUN 实测；Windows Wintun 打包/加载/路由检查与 2026-12-27 管理员单机网卡/IP/路由/MTU/metric/清理验收通过；Windows 跨机 Wintun 数据面未实机；禁止多 TUN/默认路由劫持 |
 | 服务器状态 | SQLite 持久状态 + `WeakState` 共享弱状态与月度配额（默认共享 SQLite，可选内存/Redis/etcd）+ 本地内存活动表 | 先保证身份、E2E、配额与可观测性正确；已实现多实例弱状态与配额共享、Redis/etcd 外部适配器（含共享配额/全往返超时，假服务验证）、热加载、灰度与区域调度；真实外部实例待验证 |
 | 参考项目 | 只借鉴架构，不复制 GPL/AGPL 源码 | 许可兼容与 Rust 统一技术栈 |

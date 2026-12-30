@@ -22,7 +22,7 @@ tail -n 100 ~/.local/share/skein/run/daemon-launch.log
 
 1. 确认 GUI 与 daemon 使用同一数据目录/端点（`SKEIN_DATA_DIR`、`SKEIN_IPC_ENDPOINT`；旧 `VELA_*` 为 deprecated 回退）；
 2. 在离线横幅点击 **启动守护进程**，或托盘菜单选择启动；
-3. 检查系统服务：`systemctl --user is-active skein-daemon`、`launchctl print gui/$(id -u)/dev.skein.daemon`、`sc.exe query SkeinDaemon`；
+3. 检查系统服务：`systemctl --user is-active skein-daemon`、`sc.exe query SkeinDaemon`；
 4. 查看端口/socket：
    - Linux：`ls -l "$XDG_RUNTIME_DIR/skein" "$HOME/.local/share/skein/run"`（或数据目录 `run/daemon.sock`、`run/ipc.token`）；
    - Windows：named pipe 名称由数据目录 SHA-256 派生，位于 `\\.\pipe\skein-<16hex>`；
@@ -58,7 +58,7 @@ scripts/install-daemon.sh uninstall --mode user
 ```
 
 - `--mode system` 需要 root 与专用 `skein` 用户，且客户端必须使用同一数据目录/端点；
-- `--unit-dir DIR` 只写文件、不调用 systemctl/launchctl，适合离线审查；
+- `--unit-dir DIR` 只写文件、不调用 systemctl，适合离线审查；
 - 脚本重复执行幂等；卸载不会删除用户数据。
 
 ## 4. SSH 连接失败
@@ -110,7 +110,7 @@ scripts/install-daemon.sh uninstall --mode user
 
 | 现象 | 排查 |
 | --- | --- |
-| `permission_denied` / TUN 创建失败 | 需要 `/dev/net/tun` 与 `CAP_NET_ADMIN`；Linux 用户服务通常无此权限，改用系统服务或管理员授权；Windows 确认 `wintun.dll` 在应用目录，并以管理员身份运行（非管理员下 `WintunCreateAdapter` 返回 error 5；提权验收用 `scripts\verify-windows-admin.ps1`）；macOS 检查 utun 权限 |
+| `permission_denied` / TUN 创建失败 | 需要 `/dev/net/tun` 与 `CAP_NET_ADMIN`；Linux 用户服务通常无此权限，改用系统服务或管理员授权；Windows 确认 `wintun.dll` 在应用目录，并以管理员身份运行（非管理员下 `WintunCreateAdapter` 返回 error 5；提权验收用 `scripts\verify-windows-admin.ps1`） |
 | 节点离线/无 VIP | 检查协调地址、CA、注册令牌是否被使用/过期；`skein network status` 的 `last_error`；`skein node list` |
 | 路径一直 `relayed` | 候选地址/NAT/防火墙阻断 UDP；查看 `candidate_addrs` 与 `direct_addr`；`skein network direct-mode auto` 重试直连 |
 | 路径 `unreachable` | 对端节点/中继不可达；检查用户自建服务器健康与中继配额 |
@@ -140,6 +140,5 @@ scripts/install-daemon.sh uninstall --mode user
 
 - `cargo tauri` 不存在：`npm install -g @tauri-apps/cli@^2` 或 `cargo install tauri-cli`；
 - Windows Wintun 下载失败：检查网络，或使用 `-WintunDll` 指定已校验的官方 DLL；
-- 苹果签名/公证失败：确认 `APPLE_SIGNING_IDENTITY`、`APPLE_INSTALLER_IDENTITY`、`APPLE_NOTARY_PROFILE`（或 `APPLE_ID`/`APPLE_TEAM_ID`/`APPLE_APP_PASSWORD`）并检查 Keychain 中证书；
 - 更新校验失败：确认 `update-manifest.json.sig` 使用与本地信任公钥匹配的 Ed25519 私钥签发，资产名/大小/SHA-256 与清单一致，且版本高于当前且满足 `min_version`；
 - 从不把 `insecure` 主机密钥策略、禁用签名或 `--allow-missing-credentials` 当作生产默认。

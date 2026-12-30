@@ -164,7 +164,7 @@ unset SKEIN_SECRET
   skein-daemon ── SQLite / 凭据保险库 / 事件与操作管理
         │
         ├── skein-core：SSH、PTY、SFTP、转发策略与领域逻辑
-        └── skein-network：身份、证书、QUIC、中继、TUN/Wintun/utun
+        └── skein-network：身份、证书、QUIC、中继、TUN/Wintun
 
   skein-agent  ── 目标节点入网、虚拟网卡与目标侧服务代理
   skein-server ── 自部署协调、中继、管理面、健康与指标
@@ -178,7 +178,7 @@ unset SKEIN_SECRET
 | `skein-core` | SSH / SFTP / PTY 核心、校验逻辑、转发引擎与领域服务 |
 | `skein-store` | SQLite v12 迁移、WAL、事务、审计、事件、设置与仓储实现 |
 | `skein-ipc` | 本地 IPC 帧格式、握手、HMAC 认证、Unix Socket 与 Windows Named Pipe |
-| `skein-network` | 节点身份、Node CA / Admin CA、票据、QUIC/TLS、UDP mux、TUN / Wintun / utun |
+| `skein-network` | 节点身份、Node CA / Admin CA、票据、QUIC/TLS、UDP mux、TUN / Wintun |
 | `skein-daemon` | 常驻进程、RPC 分发、事件总线、operation 管理、凭据保险库与会话恢复 |
 | `skein-cli` | 面向人类与 AI 的结构化本地 CLI（二进制名 `skein`） |
 | `skein-agent` | 目标机节点程序：入网、信令故障切换、直连/中继、虚拟网卡与服务代理 |
@@ -197,7 +197,7 @@ unset SKEIN_SECRET
 | Node.js / npm | Node.js 24 与 npm，构建和测试桌面前端 |
 | Windows | Visual Studio 2022 / Build Tools（MSVC）、Windows SDK；WebView2 由安装程序引导安装 |
 | Linux | `build-essential`、`pkg-config`、`libssl-dev`、`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`、`librsvg2-dev`、`libayatana-appindicator3-dev`、`libxdo-dev` |
-| 打包工具 | Linux：`dpkg-deb`、`tar`；Windows：Tauri CLI 2，可选 WSL 用于构建 Linux sidecar；macOS：Xcode 命令行工具 |
+| 打包工具 | Linux：`dpkg-deb`、`tar`；Windows：Tauri CLI 2，可选 WSL 用于构建 Linux sidecar |
 
 ### 构建与静态检查
 
@@ -225,12 +225,9 @@ cargo test --workspace
 ```bash
 # Linux：.deb、.tar.gz 与 SHA256SUMS
 ./scripts/package-linux.sh
-
-# macOS：app、DMG 与 pkg（需在 macOS 上执行）
-./scripts/package-macos.sh
 ```
 
-Windows 打包脚本会下载并校验固定哈希的 Wintun 运行库，并可通过 WSL 暂存 Linux sidecar。macOS 的签名与公证依赖对应发布证书及环境变量。应用图标可从源图重新生成：
+Windows 打包脚本会下载并校验固定哈希的 Wintun 运行库，并可通过 WSL 暂存 Linux sidecar。应用图标可从源图重新生成：
 
 ```bash
 python3 scripts/generate-icons.py
@@ -251,7 +248,7 @@ Skein/
 │   ├── skein-agent/       # 目标机节点程序
 │   ├── skein-server/      # 自部署协调与中继服务器
 │   └── skein-gui/         # Tauri 2 桌面壳与 React 前端
-├── deploy/                # systemd、launchd、WinSW、Docker、K8s 与 Windows 安装钩子
+├── deploy/                # systemd、WinSW、Docker、K8s 与 Windows 安装钩子
 ├── docs/                  # 架构、契约、安装、CLI、安全、部署与运维文档
 ├── scripts/               # 打包、安装、备份、更新验证、供应链与发布脚本
 ├── .github/               # CI、发布流水线与协作模板
@@ -280,7 +277,7 @@ cargo test --workspace
 python3 scripts/generate-supply-chain.py --check
 ```
 
-CI 在 Linux 上执行完整测试、静态检查、供应链校验与 `cargo audit`，并在 Windows / macOS 上执行前端检查、跨平台编译与可移植单测。真实 OpenSSH、TUN 与网络命名空间集成测试在 Linux 环境运行；不具备相应权限的测试会按测试设计跳过。
+CI 在 Linux 上执行完整测试、静态检查、供应链校验与 `cargo audit`，并在 Windows 上执行前端检查、跨平台编译与可移植单测。真实 OpenSSH、TUN 与网络命名空间集成测试在 Linux 环境运行；不具备相应权限的测试会按测试设计跳过。
 
 各平台差异、已实现能力与明确未验证项见 [跨平台兼容性](docs/platform-compatibility.md) 和 [安全与可观测性](docs/security-observability.md)。不要把脚本模板或 CI 配置等同于真实机器上的部署验收。
 
@@ -296,7 +293,7 @@ CI 在 Linux 上执行完整测试、静态检查、供应链校验与 `cargo au
 ## 当前限制
 
 1. Windows 单机 Wintun 网卡、路由与清理、MSI/NSIS 安装流程已验证，但 Windows 真实跨机 Wintun 数据面、跨机 `loopback_proxy` 与远程 Windows SSH 部署尚未完成实机验证。
-2. macOS 的构建、打包、签名与公证脚本以及 CI 健康检查入口已提供，但原生安装、托盘、utun 与签名/公证尚未在真实 macOS 环境验证；0.1.1 暂不提供 macOS 安装包，发布流水线仅发布 Linux/Windows。
+2. 仅支持 Windows 与 Linux，不支持 macOS；发布流水线仅发布 Windows 与 Linux 安装包。
 3. Windows 0.1.1 构建产物当前未签名；Linux 随 Release 提供 `.deb` 与 `.tar.gz`，RPM 与 AppImage 尚未作为成品产出。
 4. 项目不内置公共协调/中继服务器；使用虚拟局域网和内网穿透前需要自行部署或接入可信服务器。
 5. 自动更新默认关闭，没有官方更新源；更新清单签名验证器与回滚流程可用，但不会自动下载安装。

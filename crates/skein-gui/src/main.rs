@@ -242,10 +242,6 @@ fn open_in_folder(path: String) -> Result<(), SkeinError> {
         let mut command = std::process::Command::new("explorer.exe");
         command.arg(&folder);
         command
-    } else if cfg!(target_os = "macos") {
-        let mut command = std::process::Command::new("open");
-        command.arg(&folder);
-        command
     } else {
         let mut command = std::process::Command::new("xdg-open");
         command.arg(&folder);

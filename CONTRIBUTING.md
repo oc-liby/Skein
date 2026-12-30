@@ -10,7 +10,9 @@ Skein 采用单一 Cargo workspace 组织 Rust 后端、网络核心、CLI、Age
 | Node.js / npm | Node.js 24 与 npm，用于构建和测试桌面前端 |
 | Windows | Visual Studio 2022 / Build Tools（MSVC）与 Windows SDK |
 | Linux | `build-essential`、`pkg-config`、`libssl-dev`、`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`、`librsvg2-dev`、`libayatana-appindicator3-dev`、`libxdo-dev` |
-| 打包 | Linux 需要 `dpkg-deb` 与 `tar`；Windows 打包需要 Tauri CLI 2；macOS 需要 Xcode 命令行工具 |
+| 打包 | Linux 需要 `dpkg-deb` 与 `tar`；Windows 打包需要 Tauri CLI 2 |
+
+Skein 仅支持 Windows 与 Linux，不支持 macOS。
 
 首次安装前端依赖：
 

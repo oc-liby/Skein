@@ -59,17 +59,7 @@ pub fn default_data_dir() -> PathBuf {
             return PathBuf::from(local).join("Skein").join("Agent");
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("Skein")
-                .join("Agent");
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(unix)]
     {
         if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
             return PathBuf::from(xdg).join("skein-agent");
@@ -88,7 +78,6 @@ pub fn default_data_dir() -> PathBuf {
 pub const fn display_data_dir(platform: &str) -> &'static str {
     match platform.as_bytes() {
         b"windows" => r"C:\ProgramData\Skein\Agent",
-        b"macos" => "~/Library/Application Support/Skein/Agent",
         _ => "~/.local/share/skein-agent",
     }
 }

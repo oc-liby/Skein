@@ -77,8 +77,6 @@ fn export_args<'a>(
 fn fake_agent_binary() -> Vec<u8> {
     let mut bytes = if cfg!(windows) {
         b"MZ".to_vec()
-    } else if cfg!(target_os = "macos") {
-        vec![0xCF, 0xFA, 0xED, 0xFE]
     } else {
         let mut elf = vec![0_u8; 20];
         elf[..4].copy_from_slice(b"\x7FELF");

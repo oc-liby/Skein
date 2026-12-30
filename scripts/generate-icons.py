@@ -7,8 +7,6 @@ normal builds do not need Python imaging dependencies.
 
 from __future__ import annotations
 
-import struct
-from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -22,20 +20,6 @@ PNG_TARGETS = {
     "128x128@2x.png": 256,
 }
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
-# Include 1x/2x slots from 16px through 1024px for macOS Finder and Dock.
-ICNS_ENTRIES = (
-    (b"icp4", 16),
-    (b"icp5", 32),
-    (b"icp6", 64),
-    (b"ic07", 128),
-    (b"ic08", 256),
-    (b"ic09", 512),
-    (b"ic10", 1024),
-    (b"ic11", 32),
-    (b"ic12", 64),
-    (b"ic13", 256),
-    (b"ic14", 512),
-)
 CORNER_RADIUS_RATIO = 0.20
 
 
@@ -73,29 +57,6 @@ def render_icon(source: Image.Image, has_alpha: bool, size: int) -> Image.Image:
     return rendered
 
 
-def write_icns(path: Path, frames: dict[int, Image.Image]) -> None:
-    entries: list[tuple[bytes, bytes]] = []
-    for icon_type, size in ICNS_ENTRIES:
-        buffer = BytesIO()
-        frames[size].save(buffer, format="PNG", optimize=True)
-        entries.append((icon_type, buffer.getvalue()))
-
-    toc_length = 8 + len(entries) * 8
-    total_length = 8 + toc_length + sum(8 + len(data) for _, data in entries)
-    with path.open("wb") as output:
-        output.write(b"icns")
-        output.write(struct.pack(">I", total_length))
-        output.write(b"TOC ")
-        output.write(struct.pack(">I", toc_length))
-        for icon_type, data in entries:
-            output.write(icon_type)
-            output.write(struct.pack(">I", 8 + len(data)))
-        for icon_type, data in entries:
-            output.write(icon_type)
-            output.write(struct.pack(">I", 8 + len(data)))
-            output.write(data)
-
-
 def main() -> None:
     source, has_alpha = load_source()
     frames: dict[int, Image.Image] = {}
@@ -116,16 +77,13 @@ def main() -> None:
         append_images=ico_frames[:-1],
     )
 
-    icns_frames = {size: frame(size) for _, size in ICNS_ENTRIES}
-    write_icns(ICONS / "icon.icns", icns_frames)
-
     png_summary = ", ".join(
         f"{filename} ({size}x{size})" for filename, size in PNG_TARGETS.items()
     )
     ico_summary = "/".join(str(size) for size in ICO_SIZES)
     print(
         f"generated from {SOURCE.name}: {png_summary}, "
-        f"icon.ico ({ico_summary}), icon.icns (16-1024 incl. Retina)"
+        f"icon.ico ({ico_summary})"
     )
 
 

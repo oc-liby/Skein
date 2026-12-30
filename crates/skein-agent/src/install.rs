@@ -88,36 +88,6 @@ pub fn render_install_command(
                 notes,
             })
         }
-        "macos" => {
-            let config_json = json!({
-                "server": {
-                    "coordination_url": params.coordination_url,
-                    "relay_url": params.relay_url,
-                    "failover_coordination_urls": params.failover_coordination_urls,
-                    "failover_relay_urls": params.failover_relay_urls,
-                },
-                "network_id": params.network_id,
-                "node_name": params.node_name,
-                "data_dir": "/usr/local/var/lib/skein-agent",
-                "ca_file": "/usr/local/etc/skein-agent/ca.crt",
-                "capabilities": ["ipv4", "quic", "udp", "tcp-fallback", "tun", "hole-punch"],
-                "direct_mode": DirectMode::Auto,
-                "service_proxies": params.service_proxies,
-            });
-            let config_text = serde_json::to_string_pretty(&config_json).unwrap_or_default();
-            let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>com.skein.agent</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>/usr/local/bin/skein-agent</string>\n    <string>run</string>\n    <string>--config</string>\n    <string>/usr/local/etc/skein-agent/config.json</string>\n  </array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n  <key>StandardErrorPath</key><string>/usr/local/var/log/skein-agent.err.log</string>\n</dict>\n</plist>\n".to_owned();
-            let install = format!(
-                "set -euo pipefail\nsudo install -d -m 0755 /usr/local/etc/skein-agent /usr/local/var/lib/skein-agent /usr/local/var/log\nsudo install -m 0755 {binary_shell} /usr/local/bin/skein-agent\nsudo tee /usr/local/etc/skein-agent/ca.crt >/dev/null <<'SKEIN_CA_EOF'\n{ca_pem}\nSKEIN_CA_EOF\nsudo tee /usr/local/etc/skein-agent/config.json >/dev/null <<'SKEIN_CFG_EOF'\n{config_text}\nSKEIN_CFG_EOF\nsudo tee /Library/LaunchDaemons/com.skein.agent.plist >/dev/null <<'SKEIN_PLIST_EOF'\n{plist}SKEIN_PLIST_EOF\nsudo env SKEIN_ENROLL_TOKEN={token} /usr/local/bin/skein-agent enroll --config /usr/local/etc/skein-agent/config.json\nsudo launchctl bootstrap system /Library/LaunchDaemons/com.skein.agent.plist\n"
-            );
-            let uninstall = "sudo launchctl bootout system /Library/LaunchDaemons/com.skein.agent.plist || true\nsudo rm -f /Library/LaunchDaemons/com.skein.agent.plist /usr/local/bin/skein-agent\nsudo rm -rf /usr/local/etc/skein-agent /usr/local/var/lib/skein-agent\n".to_owned();
-            Ok(NodeInstallCommandResult {
-                platform,
-                install_command: install,
-                service_unit: plist,
-                uninstall_command: uninstall,
-                notes,
-            })
-        }
         "windows" => {
             let config_json = json!({
                 "server": {
@@ -148,7 +118,7 @@ pub fn render_install_command(
             })
         }
         other => Err(SkeinError::validation(format!(
-            "unsupported install platform `{other}`; expected linux, macos, or windows"
+            "unsupported install platform `{other}`; expected linux or windows"
         ))),
     }
 }

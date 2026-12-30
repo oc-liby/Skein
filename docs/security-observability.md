@@ -36,13 +36,13 @@
 | 协调 UDP 绑定端点被用于放大/探测 | 反射流量 | 绑定端点只处理 `VELA-BIND/1 <nonce>`（nonce 8–64 字符可见 ASCII），响应仅回显观察到的源地址与 nonce，无状态、不写日志/存储；最小请求/响应比约 1:2，且协调 UDP 端口同时承载 QUIC 连接限流 | 无独立按 IP 限流（后续可复用连接限流器） |
 | 节点私钥/证书泄露或滥用 | 节点身份被冒用 | Ed25519 私钥 0600/目录 0700、原子写；Node CA 与 Admin CA 分离（节点证书无法访问 Admin 面）；每次 RPC 与中继连接复查吊销；`node.revoked` 事件；支持 `cert rotate` 与票据双公钥过渡 | OS Keychain/TPM 保护（后续） |
 | 管理面越权 | 任意建节点/吊销/分配 VIP/热加载/灰度/排水 | Admin 监听使用独立 Admin CA 的 mTLS 客户端证书；管理操作只在自部署服务器显式配置的端口开放；daemon/CLI 不内置官方管理端点；reload/drain/resume/rollout/instances/relays 均经同一 mTLS Admin 面并写审计；暂不支持按管理员角色细分权限 | 最小权限/RBAC 与审计告警增强（后续） |
-| 依赖供应链 | 后门/漏洞 | `Cargo.lock` 锁定、最小依赖、Clippy `-D warnings`；可重复生成的全平台许可证清单与 CycloneDX SBOM；CI 运行 `cargo audit` 并检查供应链文件一致性；提供 `SHA256SUMS`、更新清单 Ed25519 签名验证器与 Wintun 固定哈希下载 | Windows/macOS 真实签名证书与 `cargo audit` 实跑依赖 CI/发行环境 |
+| 依赖供应链 | 后门/漏洞 | `Cargo.lock` 锁定、最小依赖、Clippy `-D warnings`；可重复生成的全平台许可证清单与 CycloneDX SBOM；CI 运行 `cargo audit` 并检查供应链文件一致性；提供 `SHA256SUMS`、更新清单 Ed25519 签名验证器与 Wintun 固定哈希下载 | Windows 真实签名证书与 `cargo audit` 实跑依赖 CI/发行环境 |
 | 明文凭据落盘 | 本地泄露 | OS Keychain 优先 + 0600 主密钥信封加密文件后备（XChaCha20-Poly1305，AAD 绑定 ref/kind）；SQLite 仅元数据；禁止明文降级 | 保持；轮换/迁移（后续） |
 | 本地转发端口暴露 | 局域网/公网访问本机服务 | `forward` 默认仅绑定 `127.0.0.1`；绑定非回环地址必须显式 `allow_non_loopback=true` 并写审计；目标服务必须显式定义为 `service` 且通过 CIDR/端口策略；无通配目标策略 | 端口访问确认 UI 细化与按用户范围限制（后续） |
 | 转发被当作任意代理跳板 | 绕过网络边界访问目标内网 | 目标必须位于虚拟网段且与 `node_id` 当前 VIP 一致；`allowed_cidrs`/`denied_cidrs`/`allowed_ports`/`denied_ports` 校验；策略拒绝返回 `permission_denied` 并审计；`loopback_proxy` 仅允许目标 Agent 显式 `service_proxies` 白名单中的 `127.0.0.1` 端口（不能填写任意目标地址，最多 32 项），且目标须声明 `service-proxy` 能力 | 每租户/每节点服务 ACL 与策略分发 |
 | 目标侧 loopback 代理被滥用 | 目标 Agent 成为任意本地端口转发器 | 白名单只能由目标机配置/部署（`service_proxies`，仅 `127.0.0.1:<port>`），不提供远程动态开放接口；每个代理限制并发 128、仅绑定节点 VIP（不绑定 `0.0.0.0`/宿主 LAN），停止/退出释放监听；修改服务目标绑定与服务创建写审计，内嵌节点监听/错误/停止发布 `service.proxy.state` | 独立远程 Agent 暂无反向控制通道，事件仅日志/`run --json` 可见；后续可加受 mTLS 保护的控制 RPC |
 | SSH 主机证书伪造/过期/吊销未处理 | 中间人/冒用主机 | 当前在 `skein-core::ssh` 自实现 known_hosts 解析：`@cert-authority` 签名与有效期校验、主体匹配、critical options 拒绝、`@revoked`（叶子或 CA）检查、通配符与 hashed 主机匹配；未配置 CA 时 `strict`/`accept_new` 拒绝主机证书 | 需管理员保护 `known_hosts` 中的 CA 信任条目 |
-| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、`~/Library/LaunchAgents`、HKCU Run），执行路径为当前 `skein-gui`，参数固定 `--minimized`；路径按 XDG/XML/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证 | macOS LaunchAgent 原生写入与卸载清理需实机验收 |
+| 桌面自启写入恶意路径 | 劫持启动项 | 自启仅写当前用户配置（`~/.config/autostart`、HKCU Run），执行路径为当前 `skein-gui`，参数固定 `--minimized`；路径按 XDG/Windows 规则转义；不提升权限；Windows HKCU Run 写入与移除已实机验证 | 保持 |
 | 本机 PTY shell 继承高权限 | 以 daemon 身份执行任意命令 | 本机 shell 只由已认证本地 IPC 的 `session.open kind=local` 创建，不经过 SSH、不读取主机凭据；默认用户态 daemon 仅具当前用户权限，GUI 对话框与文档明确提示系统服务/管理员 daemon 会继承高权限 | 以管理员或 `LocalSystem` 运行 daemon 时本机 shell 即高权限；需用户显式选择系统服务模式 |
 
 ## 3. 本地 IPC 安全
@@ -185,7 +185,7 @@
 - [x] `cargo fmt --all -- --check`
 - [x] `cargo clippy --workspace --all-targets -- -D warnings`
 - [x] `cargo test --workspace`（Linux 全量运行；包含会话恢复、SSH CA、双节点转发与网络集成测试）
-- [x] 跨平台检查：CI 配置 Linux 全量测试与 Windows/macOS 跨平台检查/单测；Windows 已验证构建、安装包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、本机 Wintun 与 agent/server 运行；WSL Linux 已验证 OpenSSH SFTP 与双节点转发；Windows 真实跨机 Wintun 与 macOS 原生运行仍未实机验证
+- [x] 跨平台检查：CI 配置 Linux 全量测试与 Windows 跨平台检查/单测；Windows 已验证构建、安装包、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、本机 Wintun 与 agent/server 运行；WSL Linux 已验证 OpenSSH SFTP 与双节点转发；Windows 真实跨机 Wintun 仍未实机验证
 - [x] 许可证与 SBOM：`THIRD_PARTY_LICENSES.md`（622 个跨平台第三方包，零未知）与 `sbom.cdx.json`（CycloneDX 1.5）已生成，CI 执行 `--check` 与 artifact 上传
 - [ ] `cargo audit`：CI 已集成；本机受镜像网络限制未完成真实审计，发布前应在可联网环境确认
 - [x] 发布校验和/更新清单签名验证器：`scripts/release.sh`、`scripts/verify-update.py`、`scripts/verify-release.sh`；Ed25519 签名/篡改拒绝已本地测试；实际证书签名由发布环境 Secret 注入
@@ -195,9 +195,9 @@
 - [x] 虚拟局域网：一次性令牌/哈希存储/原子消费/统一错误、Admin CA 与 Node CA 隔离、吊销复查、中继端到端密文（抓包断言无明文）、状态无票据、daemon 数据库/审计无令牌与私钥
 - [x] Windows Named Pipe 显式 DACL、`PIPE_REJECT_REMOTE_CLIENTS` 与令牌 ACL 实现、交叉编译、单测与原生运行时验证（仅当前用户 SID / 受保护令牌 ACL）
 - [x] 服务器：排水/灰度拒绝不消费令牌、监听重绑定保持既有连接、热加载失败回滚、OTLP 脱敏（mock collector 断言）、中继 E2E 密文与配额月度边界回归
-- [x] 桌面/服务：daemon 一键启动检测、托盘状态、自启路径转义、systemd/launchd/WinSW 模板与幂等安装脚本、Tauri bundle 配置、Linux deb/tar 构建与安装冒烟
+- [x] 桌面/服务：daemon 一键启动检测、托盘状态、自启路径转义、systemd/WinSW 模板与幂等安装脚本、Tauri bundle 配置、Linux deb/tar 构建与安装冒烟
 - [x] 崩溃恢复：真实 kill daemon 后 operation 标记 `interrupted`、会话按原 ID 重连、关闭会话不复活、锁/套接字清理
-- [ ] Windows 跨用户拒绝访问自动化测试、数据库文件 ACL 与 macOS 权限模型验证
+- [ ] Windows 跨用户拒绝访问自动化测试与数据库文件 ACL 验证
 
 ## 8. 隐私与遥测
 

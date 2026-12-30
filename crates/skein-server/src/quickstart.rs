@@ -43,15 +43,12 @@ const SERVER_MATERIAL_FILES: &[&str] = &[
 pub enum QuickstartPlatform {
     Linux,
     Windows,
-    MacOs,
 }
 
 impl QuickstartPlatform {
     pub fn current() -> Self {
         if cfg!(target_os = "windows") {
             Self::Windows
-        } else if cfg!(target_os = "macos") {
-            Self::MacOs
         } else {
             Self::Linux
         }
@@ -457,15 +454,6 @@ fn candidate_quickstart_dirs(
                 );
             }
         }
-        QuickstartPlatform::MacOs => {
-            if let Some(home) = home {
-                candidates.push(
-                    home.join("Library")
-                        .join("Application Support")
-                        .join("SkeinServer"),
-                );
-            }
-        }
     }
     candidates
 }
@@ -658,7 +646,6 @@ fn looks_like_virtual_interface(name: &str) -> bool {
         "zerotier",
         "loopback",
         "dummy",
-        "utun",
     ];
     VIRTUAL_MARKERS.iter().any(|marker| lower.contains(marker))
         || lower.starts_with("tun")
@@ -1261,21 +1248,6 @@ mod tests {
             vec![
                 program_data.join("SkeinServer"),
                 local_app_data.join("Skein").join("SkeinServer"),
-            ]
-        );
-
-        let macos = candidate_quickstart_dirs(
-            QuickstartPlatform::MacOs,
-            Some(&home),
-            Some(&program_data),
-            Some(&local_app_data),
-        );
-        assert_eq!(
-            macos,
-            vec![
-                home.join("Library")
-                    .join("Application Support")
-                    .join("SkeinServer"),
             ]
         );
     }
