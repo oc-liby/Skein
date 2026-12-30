@@ -1501,7 +1501,7 @@ async fn real_two_node_forwarding_direct_relay_failover_and_recovery() {
     .await;
     assert_eq!(history["forward_id"], tcp_forward_id.as_str());
     assert_eq!(history["retention"]["sample_interval_s"], 1);
-    assert!(history["items"].as_array().unwrap().len() >= 1);
+    assert!(!history["items"].as_array().unwrap().is_empty());
 
     let updated = cli_result(
         &daemon_dir,
