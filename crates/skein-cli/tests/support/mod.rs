@@ -148,6 +148,54 @@ pub fn unique_name(prefix: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
+fn render_sshd_config(
+    port: u16,
+    host_key: &Path,
+    pid_file: &Path,
+    username: &str,
+    per_source_penalties: bool,
+) -> String {
+    let per_source_penalties = if per_source_penalties {
+        "PerSourcePenalties no\n"
+    } else {
+        ""
+    };
+    format!(
+        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile .ssh/authorized_keys\nPasswordAuthentication yes\nPubkeyAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM no\nPermitRootLogin no\nAllowTcpForwarding yes\nSubsystem sftp internal-sftp\nStrictModes yes\nAllowUsers {username}\n{per_source_penalties}LogLevel VERBOSE\n",
+        host_key.display(),
+        pid_file.display()
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn write_sshd_config(
+    sshd: &Path,
+    config_path: &Path,
+    port: u16,
+    host_key: &Path,
+    pid_file: &Path,
+    username: &str,
+) {
+    let fallback = render_sshd_config(port, host_key, pid_file, username, false);
+    let candidate = render_sshd_config(port, host_key, pid_file, username, true);
+    std::fs::write(config_path, candidate).unwrap();
+    set_mode(config_path, 0o600);
+    let supported = std::process::Command::new(sshd)
+        .args(["-T", "-f", config_path.to_str().unwrap()])
+        .output()
+        .expect("run sshd -T to probe PerSourcePenalties support")
+        .status
+        .success();
+    if !supported {
+        // OpenSSH < 9.8 rejects PerSourcePenalties (and has no per-source
+        // penalties to disable); 9.8+ keeps `no` so failed authentication
+        // attempts in tests are not delayed by the default penalty.
+        std::fs::write(config_path, fallback).unwrap();
+        set_mode(config_path, 0o600);
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub struct TestSshServer {
     pub root: PathBuf,
     pub port: u16,
@@ -353,45 +401,38 @@ impl TestSshServer {
     }
 
     fn write_config(&self) {
-        let config = format!(
-            "Port {}\n\
-             ListenAddress 127.0.0.1\n\
-             HostKey {}\n\
-             PidFile {}\n\
-             AuthorizedKeysFile .ssh/authorized_keys\n\
-             PasswordAuthentication yes\n\
-             PubkeyAuthentication yes\n\
-             KbdInteractiveAuthentication no\n\
-             UsePAM no\n\
-             PermitRootLogin no\n\
-             AllowTcpForwarding yes\n\
-             Subsystem sftp internal-sftp\n\
-             StrictModes yes\n\
-             AllowUsers {}\n\
-             PerSourcePenalties no\n\
-             LogLevel VERBOSE\n",
+        write_sshd_config(
+            Path::new("/usr/sbin/sshd"),
+            &self.config_path,
             self.port,
-            self.host_key_path.display(),
-            self.root.join("sshd.pid").display(),
-            self.username
+            &self.host_key_path,
+            &self.root.join("sshd.pid"),
+            &self.username,
         );
-        std::fs::write(&self.config_path, config).unwrap();
-        set_mode(&self.config_path, 0o600);
     }
 
     async fn start_sshd(&mut self) {
+        let stderr_path = self.root.join("sshd.stderr.log");
+        let _ = std::fs::remove_file(&stderr_path);
+        let stderr = std::fs::File::create(&stderr_path).expect("create sshd stderr log");
         let mut command = Command::new("/usr/sbin/sshd");
         command
             .args(["-D", "-e", "-f", self.config_path.to_str().unwrap()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(stderr))
             .process_group(0);
         let child = command.spawn().expect("spawn sshd");
         let pid = child.id().expect("sshd pid") as i32;
         self.process_group = Some(pid);
         self.child = Some(child);
-        wait_port_open(self.port).await;
+        let result = {
+            let child = self.child.as_mut().expect("sshd child");
+            wait_port_open(self.port, child, &stderr_path).await
+        };
+        if let Err(error) = result {
+            panic!("{error}");
+        }
     }
 }
 
@@ -526,14 +567,48 @@ fn free_port() -> u16 {
 }
 
 #[cfg(target_os = "linux")]
-async fn wait_port_open(port: u16) {
+fn sshd_start_error(port: u16, status: &str, stderr_path: &Path) -> String {
+    let stderr = std::fs::read_to_string(stderr_path)
+        .unwrap_or_else(|error| format!("<failed to read {}: {error}>", stderr_path.display()));
+    let stderr = stderr.trim_end();
+    let stderr = if stderr.is_empty() { "<empty>" } else { stderr };
+    format!(
+        "sshd port {port} did not open ({status})\nsshd stderr ({}):\n{stderr}",
+        stderr_path.display()
+    )
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_port_open(port: u16, child: &mut Child, stderr_path: &Path) -> Result<(), String> {
     for _ in 0..200 {
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
+            return Ok(());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(sshd_start_error(
+                    port,
+                    &format!("sshd {status}"),
+                    stderr_path,
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return Err(sshd_start_error(
+                    port,
+                    &format!("failed to query sshd status: {error}"),
+                    stderr_path,
+                ));
+            }
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("sshd did not start listening on port {port}");
+    let status = match child.try_wait() {
+        Ok(Some(status)) => format!("sshd {status}"),
+        Ok(None) => "sshd still running after 4s".to_owned(),
+        Err(error) => format!("failed to query sshd status: {error}"),
+    };
+    Err(sshd_start_error(port, &status, stderr_path))
 }
 
 #[cfg(target_os = "linux")]
