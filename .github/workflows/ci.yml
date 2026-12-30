@@ -94,7 +94,7 @@ jobs:
       - run: cargo test -p skein-types -p skein-network -p skein-ipc -p skein-store -p skein-cli -p skein-agent -p skein-server
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
