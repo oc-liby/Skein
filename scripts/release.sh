@@ -58,11 +58,8 @@ case "${PLATFORM}" in
     fi
     ;;
   Darwin)
-    if [[ "${SKIP_BUILD}" -eq 1 ]]; then
-      "${SCRIPT_DIR}/package-macos.sh" --skip-build --output "${RELEASE_DIR}"
-    else
-      "${SCRIPT_DIR}/package-macos.sh" --output "${RELEASE_DIR}"
-    fi
+    echo "error: macOS is not supported; Skein supports Linux and Windows only" >&2
+    exit 1
     ;;
   *)
     echo "error: use scripts/package-windows.ps1 on Windows" >&2

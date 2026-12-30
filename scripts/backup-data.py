@@ -50,9 +50,6 @@ def candidate_data_dirs() -> tuple[Path, Path]:
     if system == "Linux":
         base = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
         return base / "skein", base / "vela"
-    if system == "Darwin":
-        base = home / "Library" / "Application Support"
-        return base / "dev.Skein.Skein", base / "dev.Vela.Vela"
     if system == "Windows":
         base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
         return (

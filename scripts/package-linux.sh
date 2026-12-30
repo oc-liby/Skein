@@ -154,7 +154,6 @@ mkdir -p \
   "${TAR_STAGE}/share/icons/hicolor/128x128/apps" \
   "${TAR_STAGE}/share/doc/skein" \
   "${TAR_STAGE}/deploy/systemd" \
-  "${TAR_STAGE}/deploy/launchd" \
   "${TAR_STAGE}/scripts"
 for binary in skein-gui skein-daemon skein skein-agent skein-server; do
   install -m 0755 "${BIN_DIR}/${binary}" "${TAR_STAGE}/bin/${binary}"
@@ -171,8 +170,6 @@ install -m 0644 "${ROOT_DIR}/deploy/systemd/skein-daemon-user.service" \
   "${TAR_STAGE}/deploy/systemd/skein-daemon-user.service"
 install -m 0644 "${ROOT_DIR}/deploy/systemd/skein-daemon-system.service" \
   "${TAR_STAGE}/deploy/systemd/skein-daemon-system.service"
-install -m 0644 "${ROOT_DIR}/deploy/launchd/dev.skein.daemon.plist" \
-  "${TAR_STAGE}/deploy/launchd/dev.skein.daemon.plist"
 install -m 0755 "${ROOT_DIR}/scripts/install-daemon.sh" \
   "${TAR_STAGE}/scripts/install-daemon.sh"
 install -m 0755 "${ROOT_DIR}/scripts/backup-data.py" \

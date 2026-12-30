@@ -29,8 +29,6 @@ EXTENSIONS = (
     (".rpm", "rpm"),
     (".msi", "msi"),
     (".exe", "nsis"),
-    (".dmg", "dmg"),
-    (".pkg", "pkg"),
     (".zip", "zip"),
     (".appimage", "appimage"),
 )
@@ -58,10 +56,6 @@ def classify(name: str) -> tuple[str, str, str] | None:
         platform_name = "linux"
     elif kind in {"msi", "nsis"} or (kind == "zip" and "windows" in lowered):
         platform_name = "windows"
-    elif kind in {"dmg", "pkg"}:
-        platform_name = "macos"
-    elif "macos" in lowered or "darwin" in lowered:
-        platform_name = "macos"
     elif "windows" in lowered:
         platform_name = "windows"
     else:
