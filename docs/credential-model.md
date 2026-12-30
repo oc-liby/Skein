@@ -53,7 +53,6 @@ SQLite `credentials` 表只保存：
 
 - 每台机器/用户生成 256 位主密钥 `KEK`，优先存放于 OS 原生凭据存储：
   - Windows Credential Manager / DPAPI（用户作用域）
-  - macOS Keychain
   - Linux Secret Service（zbus/Secret Service；无会话总线或不可用时走明确后备）
 - 后备：`<data_dir>/vault/master.key` 保存 256 位 `KEK`（Unix 强制 `0600`，目录 `0700`；读取时拒绝组/其他权限）。轮换后改为版本化文件 `<data_dir>/vault/master.key.<16 hex kek_id>`，`credentials.json` 记录当前 `kek_id`；新密钥文件先落盘、再原子替换密文文件，最后清理旧密钥，崩溃时可确定恢复点。`SKEIN_VAULT_BACKEND=file|os_keychain|auto` 可显式选择（`auto` 默认；旧 `VELA_VAULT_BACKEND` 为 deprecated 回退）。
 - OS Keychain 服务名为 `dev.skein.Skein`；若从旧版本升级且新服务名下无条目，会回退读取旧 `dev.vela.Vela` 并回写新服务名，保证既有保险库主密钥可用。

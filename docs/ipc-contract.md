@@ -6,7 +6,7 @@
 
 IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配置 `tcp://127.0.0.1:<port>` **仅回环**端点，不监听任何非回环网络接口，认证与帧协议不变。
 
-### 1.1 Unix（Linux / macOS）
+### 1.1 Unix（Linux）
 
 - 默认端点：`<data_dir>/run/daemon.sock`（Unix Domain Socket）。
 - Socket 文件权限：`0600`；运行目录 `<data_dir>/run` 权限 `0700`。
@@ -348,8 +348,8 @@ selected_protocol_version_be16
 | `network.vip.list` | `{}` | `VirtualIpList` | 不支持 | 忽略 | 当前网络已知节点及其虚拟 IP |
 | `node.enroll` | `NodeEnrollParams` | `NodeEnrollResult` | 不支持 | 支持 | 本机一次性入网（不启动数据面）；写入 `network/` 材料（0600） |
 | `node.deploy` | `NodeDeployParams`（可选 `ca_cert_pem` 或 `ca_file`、`single_binary`、`service_proxies` 等） | `Operation`（顶层 `operation_id`） | 支持 | 支持（预览含二进制大小、SHA-256 与 `single_binary`；单二进制额外校验 Linux ELF） | 通过已知 SSH 主机 SFTP 部署并启动 Agent；默认上传二进制/配置/CA/令牌文件，`single_binary=true` 时仅支持 Linux 宿主/Linux Agent → Linux 目标：请求校验 ELF 文件头、连接后校验远端 `uname -s=Linux`，只上传二进制并通过 SSH stdin 传令牌执行 `run --token-stdin ... --background`，`files_only` 时 `started=false`（仅上传）；异步、可取消、审计无令牌 |
-| `node.install_command` | `NodeInstallCommandParams`（含可选 `service_proxies`） | `NodeInstallCommandResult` | 不支持 | 支持 | 生成正规 Agent 安装命令/服务单元/卸载命令（Linux/macOS/Windows 模板）；白名单写入生成配置 |
-| `node.agent.export` | `NodeAgentExportParams`（令牌、端点、可选 CA/`agent_binary_path`/`platform`/`output_dir`/`service_proxies`） | `NodeAgentExportResult` | 不支持 | 支持（预览含目标路径/大小/SHA-256，不含令牌与命令） | 导出单个 `skein-agent`/`skein-agent.exe` 到指定绝对目录或默认下载目录并返回含一次性令牌的 `start_command`；不生成 zip/config/script；可选 `platform`（`linux`/`windows`/`macos`）指定目标平台查找顺序（显式路径/环境变量 → 可执行文件同目录、`linux/`、`bin/`、`resources/` → `PATH`），但返回的 `platform`、默认数据目录、日志/停止提示与 `file_name` 始终按实际二进制文件头判定（ELF/PE/Mach-O）；Wintun 内嵌校验仅对 Windows 二进制执行（缺失则 `validation_failed`，不得产出无用单文件）；响应含令牌，**不接受幂等键、禁止进入 batch**，不写 DB/审计/日志/事件；单文件后台运行与日志/停止提示随结果返回 |
+| `node.install_command` | `NodeInstallCommandParams`（含可选 `service_proxies`） | `NodeInstallCommandResult` | 不支持 | 支持 | 生成正规 Agent 安装命令/服务单元/卸载命令（Linux/Windows 模板）；白名单写入生成配置 |
+| `node.agent.export` | `NodeAgentExportParams`（令牌、端点、可选 CA/`agent_binary_path`/`platform`/`output_dir`/`service_proxies`） | `NodeAgentExportResult` | 不支持 | 支持（预览含目标路径/大小/SHA-256，不含令牌与命令） | 导出单个 `skein-agent`/`skein-agent.exe` 到指定绝对目录或默认下载目录并返回含一次性令牌的 `start_command`；不生成 zip/config/script；可选 `platform`（`linux`/`windows`）指定目标平台查找顺序（显式路径/环境变量 → 可执行文件同目录、`linux/`、`bin/`、`resources/` → `PATH`），但返回的 `platform`、默认数据目录、日志/停止提示与 `file_name` 始终按实际二进制文件头判定（ELF/PE）；Wintun 内嵌校验仅对 Windows 二进制执行（缺失则 `validation_failed`，不得产出无用单文件）；响应含令牌，**不接受幂等键、禁止进入 batch**，不写 DB/审计/日志/事件；单文件后台运行与日志/停止提示随结果返回 |
 | `node.revoke` | `NodeRevokeParams` | `NodeRevokeResult` | 支持 | 支持 | 经 Admin mTLS 吊销节点；吊销后拒绝续期/新连接并通知在线节点 |
 | `service.list` | `{}` | `ServiceList` | 不支持 | 忽略 | 列出服务定义（按名称、ID 排序） |
 | `service.get` | `ServiceIdParams { id }` | `ServiceSpec` | 不支持 | 忽略 | 不存在返回 `not_found` |

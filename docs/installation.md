@@ -177,56 +177,15 @@ WinSW 模板与 `scripts\install-daemon.ps1 -DryRun` 的渲染/XML 校验已通�
 
 通过“设置 → 应用”卸载 NSIS/MSI；卸载保留 `%APPDATA%\Skein\Skein\data` 与用户保险库。NSIS 静默卸载已在 Windows 实测（安装目录、注册表项与快捷方式清理，数据目录保留）；MSI 为 `perMachine`，2026-12-27 管理员验收已实际执行安装、卸载与残留检查，`C:\Program Files\Skein` 与机器级卸载项均清理且无残留。需要彻底清理时，在确认备份后删除该目录及 `C:\ProgramData\Skein\Daemon`。
 
-## 4. macOS
+## 4. macOS（不支持）
 
-> 当前 0.1.1 暂不提供 macOS 安装包；以下说明用于保留本机打包脚本与后续 macOS 版本安装参考。
-
-### 4.1 打包产物
-
-- `skein-<version>-macos-<arch>.dmg`：包含 `Skein.app` 与 `/Applications` 链接；
-- `skein-<version>-macos-<arch>.pkg`：安装 `Skein.app`、`/usr/local/bin/{skein,skein-daemon,skein-agent,skein-server}` 与 `/Library/LaunchAgents/dev.skein.daemon.plist`；
-- 构建与签名/公证模板：`scripts/package-macos.sh`、`scripts/sign-macos.sh`。
-
-```bash
-npm install -g @tauri-apps/cli@^2
-APPLE_SIGNING_IDENTITY="Developer ID Application: ..." \
-APPLE_INSTALLER_IDENTITY="Developer ID Installer: ..." \
-APPLE_NOTARY_PROFILE="skein-notary" \
-./scripts/package-macos.sh
-```
-
-未配置 Apple Developer ID 时脚本会生成未签名产物并明确给出 warning；设置 `REQUIRE_SIGNING=1` 可让缺失签名直接失败。
-
-### 4.2 安装与启动
-
-- 方式 A（DMG）：打开 DMG，将 `Skein` 拖入 Applications，启动 `Skein.app`；
-- 方式 B（PKG）：`sudo installer -pkg skein-0.1.1-macos-arm64.pkg -target /`。PKG 安装 LaunchAgent，登录时自动启动本地 daemon（使用 `/usr/local/bin/skein-daemon`）；
-- GUI 会优先连接已运行 daemon；未启动时可在离线横幅一键启动。
-
-### 4.3 LaunchAgent 与自启
-
-- daemon LaunchAgent：`deploy/launchd/dev.skein.daemon.plist`（`RunAtLoad`、异常退出重启、`ProcessType=Background`）；
-- GUI 登录自启：设置页/托盘开关写入 `~/Library/LaunchAgents/dev.skein.ssh-manager.autostart.plist`，参数 `--minimized`，下次登录生效；
-- 可用 `launchctl print gui/$(id -u)/dev.skein.daemon` 查看服务；在真实 macOS 上需完成 `codesign`/`notarytool` 验证。
-
-### 4.4 卸载
-
-```bash
-launchctl bootout "gui/$(id -u)/dev.skein.daemon" 2>/dev/null || true
-sudo rm -f /Library/LaunchAgents/dev.skein.daemon.plist
-sudo rm -rf /Applications/Skein.app
-sudo rm -f /usr/local/bin/{skein,skein-daemon,skein-agent,skein-server}
-rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
-```
-
-删除数据目录前请先备份；OS Keychain 中的保险库主密钥不会随数据目录删除。
+Skein 仅支持 Windows 与 Linux，不支持 macOS；不再提供 macOS 安装包、服务管理配置或签名/公证说明。
 
 ## 5. 数据目录
 
 | 平台 | 默认数据目录（`AppPaths`） |
 | --- | --- |
 | Linux | `$XDG_DATA_HOME/skein` 或 `~/.local/share/skein` |
-| macOS | `~/Library/Application Support/dev.Skein.Skein` |
 | Windows | `%APPDATA%\Skein\Skein\data` |
 
 可通过 `SKEIN_DATA_DIR` 或 `skein --data-dir <dir>`/`skein-daemon --data-dir <dir>` 覆盖。运行时环境变量以 `SKEIN_*` 为主；旧 `VELA_DATA_DIR`、`VELA_IPC_ENDPOINT`、`VELA_LOG`、`VELA_DAEMON_METRICS_LISTEN`、`VELA_DAEMON_BIN`、`VELA_VAULT_BACKEND`、`VELA_ENROLL_TOKEN` 仍作为 deprecated 回退读取（见 `docs/platform-compatibility.md`）。数据目录包含：
@@ -237,13 +196,13 @@ rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
 - `known_hosts`（Skein 管理的 TOFU 主机密钥）
 - `run/ipc.token`、`run/daemon.sock`（Unix；Windows 为每数据目录派生的命名管道）
 
-**旧版本数据的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧版本默认目录（Linux `~/.local/share/vela`、macOS `~/Library/Application Support/dev.Vela.Vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会跨目录复制旧默认目录；但若所指目录内只有 `vela.db` 而无 `skein.db`，会在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件备份（不覆盖已有 `skein.db`，锁保护、幂等）。
+**旧版本数据的自动迁移**：首次以默认数据目录启动时，若新目录不存在或无 `skein.db`，且旧版本默认目录（Linux `~/.local/share/vela`、Windows `%APPDATA%\Vela\Vela\data`）存在，会在进程间锁保护下复制迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db`、`vault/` 与 `gui-window-state.json`；不复制 `daemon.lock` 与 `run/ipc.token`，旧目录原样保留作备份。显式传入 `--data-dir`、设置 `SKEIN_DATA_DIR` 或旧 `VELA_DATA_DIR` 时不会跨目录复制旧默认目录；但若所指目录内只有 `vela.db` 而无 `skein.db`，会在该目录内就地迁移 `vela.db`（含 `-wal`/`-shm`）→ `skein.db` 并保留旧文件备份（不覆盖已有 `skein.db`，锁保护、幂等）。
 
 ## 6. 升级
 
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
 2. 停止 daemon（`systemctl --user stop skein-daemon` 或托盘退出/系统服务停止；若从旧版本升级，先停止旧的 `vela-daemon`/`VelaDaemon` 服务）；
-3. 安装新包（deb/MSI/NSIS/dmg/pkg 或替换二进制）；
+3. 安装新包（deb/MSI/NSIS 或替换二进制）；
 4. 启动 daemon；daemon 会执行校验和迁移（当前最新 schema 为 v12），并按上一节规则完成默认数据目录的跨目录迁移，或显式数据目录内 `vela.db`→`skein.db` 的就地迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `skein --json health`、`skein --json version` 与事件序号。
 
@@ -251,4 +210,4 @@ rm -rf "$HOME/Library/Application Support/dev.Skein.Skein"
 
 ## 7. 验证记录
 
-已验证项与未验证项见 [跨平台兼容性](platform-compatibility.md)：Windows 已完成构建/测试、SFTP 目录列表、目标侧代理引擎与服务绑定、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine` 安装/卸载验证；Linux 已实际构建并验证 deb/tar.gz、TUN、OpenSSH SFTP 与双节点转发；Windows 真实 Wintun 跨机数据面/转发、Authenticode 签名以及 macOS 原生安装/utun/签名公证仍未验证。不要把 CI 配置或脚本模板当作实机验证结果。
+已验证项与未验证项见 [跨平台兼容性](platform-compatibility.md)：Windows 已完成构建/测试、SFTP 目录列表、目标侧代理引擎与服务绑定、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine` 安装/卸载验证；Linux 已实际构建并验证 deb/tar.gz、TUN、OpenSSH SFTP 与双节点转发；Windows 真实 Wintun 跨机数据面/转发与 Authenticode 签名仍未验证。Skein 仅支持 Windows 与 Linux，不支持 macOS。不要把 CI 配置或脚本模板当作实机验证结果。

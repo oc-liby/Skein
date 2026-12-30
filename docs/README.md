@@ -23,14 +23,14 @@
 
 - [虚拟局域网与 P2P 内网穿透边界](network-boundaries.md)：网卡、路由、服务转发与目标节点代理的职责边界。
 - [节点、协调与中继协议](agent-relay-protocol.md)：节点身份、准入、QUIC、打洞、中继、端到端加密与配额。
-- [跨平台兼容性](platform-compatibility.md)：Windows、Linux、macOS 的支持范围与已/未验证项。
+- [跨平台兼容性](platform-compatibility.md)：Windows 与 Linux 的支持范围与已/未验证项（不支持 macOS）。
 
 ## 部署、安全与发布
 
 - [自部署与运维手册](deployment.md)：单实例快速启动、多实例弱状态、Redis/etcd、热加载、灰度、排水、证书轮换、Compose 与 K8s。
 - [安全与可观测性](security-observability.md)：威胁模型、IPC 安全、凭据脱敏、审计、Prometheus、OTLP 与发布检查清单。
 - [压力与故障演练记录](operations/benchmarks.md)：本地回环环境下的中继、故障切换与配额结果，以及未验证项。
-- [发布与打包流程](release-process.md)：Linux / Windows 发布流水线、macOS 本机打包与签名模板（0.1.1 暂不发布）、校验和与更新清单。
+- [发布与打包流程](release-process.md)：Linux / Windows 发布流水线、校验和与更新清单（不支持 macOS）。
 - [第三方许可证](../THIRD_PARTY_LICENSES.md) 与 [CycloneDX SBOM](../sbom.cdx.json)。
 
 ## 仓库级文件
