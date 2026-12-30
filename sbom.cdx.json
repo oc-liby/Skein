@@ -3258,7 +3258,7 @@
     },
     {
       "bom-ref": "pkg:cargo/fnv@1.0.7",
-      "description": "Fowler\u9225\u63d8oll\u9225\u63e4o hash function",
+      "description": "Fowler\u2013Noll\u2013Vo hash function",
       "externalReferences": [
         {
           "type": "vcs",
@@ -9307,7 +9307,7 @@
     },
     {
       "bom-ref": "pkg:cargo/strsim@0.11.1",
-      "description": "Implementations of string similarity metrics. Includes Hamming, Levenshtein,\nOSA, Damerau-Levenshtein, Jaro, Jaro-Winkler, and S\u9176rensen-Dice.\n",
+      "description": "Implementations of string similarity metrics. Includes Hamming, Levenshtein,\nOSA, Damerau-Levenshtein, Jaro, Jaro-Winkler, and S\u00f8rensen-Dice.\n",
       "externalReferences": [
         {
           "type": "vcs",
