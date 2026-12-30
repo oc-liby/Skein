@@ -453,7 +453,7 @@ function Invoke-MsiVerification {
         Add-Result "Msi" "SKIP" "Skipped by -SkipMsi"
         return
     }
-    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Skein_*_x64_en-US.msi" -File -ErrorAction SilentlyContinue |
+    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Skein_*_x64_zh-CN.msi" -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $msi) {
         Add-Result "Msi" "FAIL" "MSI installer not found in dist directory"

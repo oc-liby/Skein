@@ -1,6 +1,6 @@
-# Build Windows NSIS/MSI installers and a portable zip with bundled sidecars
-# and the verified Wintun runtime. Run on Windows with Rust, Node.js, and
-# `cargo tauri` (tauri-cli v2) installed.
+# Build Windows NSIS/Chinese MSI installers, a portable zip, and a standalone
+# Windows Agent with bundled sidecars and the verified Wintun runtime. Run on
+# Windows with Rust, Node.js, and `cargo tauri` (tauri-cli v2) installed.
 param(
     [switch]$SkipBuild,
     [switch]$SkipSign,
@@ -196,7 +196,7 @@ if (Test-Path -LiteralPath $NsisDir) {
     $Installers += Get-ChildItem -LiteralPath $NsisDir -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object { $_.FullName }
 }
 if (Test-Path -LiteralPath $MsiDir) {
-    $Installers += Get-ChildItem -LiteralPath $MsiDir -File | Where-Object { $_.Extension -in ".exe", ".msi" } | ForEach-Object { $_.FullName }
+    $Installers += Get-ChildItem -LiteralPath $MsiDir -File | Where-Object { $_.Extension -eq ".msi" -and $_.Name -like "*_zh-CN.msi" } | ForEach-Object { $_.FullName }
 }
 if ($Installers.Count -eq 0) {
     throw "Tauri build completed but no NSIS/MSI installer was found under target\release\bundle"
@@ -204,7 +204,7 @@ if ($Installers.Count -eq 0) {
 
 if (-not $SkipSign) {
     $LASTEXITCODE = 0
-    & (Join-Path $RootDir "scripts\sign-windows.ps1") -Paths $Installers
+    & (Join-Path $RootDir "scripts\sign-windows.ps1") -Paths ($Installers + $ReleaseAgentPath)
     if (-not $? -or ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0)) {
         throw "Windows signing failed"
     }
@@ -244,7 +244,10 @@ $PortableZip = Join-Path $OutputDir "$PortableName.zip"
 if (Test-Path -LiteralPath $PortableZip) { Remove-Item -Force -LiteralPath $PortableZip }
 Compress-Archive -Path $PortableDir -DestinationPath $PortableZip
 
-$Produced = @($PortableZip)
+$AgentOutput = Join-Path $OutputDir "skein-agent-$Version-windows-x64.exe"
+Copy-Item -Force -LiteralPath $ReleaseAgentPath -Destination $AgentOutput
+
+$Produced = @($PortableZip, $AgentOutput)
 foreach ($installer in $Installers) {
     $destination = Join-Path $OutputDir (Split-Path -Leaf $installer)
     Copy-Item -Force -LiteralPath $installer -Destination $destination

@@ -71,26 +71,36 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 
 ## 下载
 
-最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.1 Windows x64 构建产物如下（具体大小以实际构建与 Release 页面为准）：
+最新版本与平台文件请前往 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前 0.1.1 最终发布资产如下（具体大小以实际构建与 Release 页面为准）：
 
 | 文件 | 类型 | 说明 |
 | --- | --- | --- |
+| `skein-server-0.1.1-linux-x64` | Linux 服务器端 | x86_64 musl 静态单文件，用于协调与中继服务器 |
+| `skein-0.1.1-linux-x64` | Linux 客户端 CLI | x86_64 musl 静态单文件，连接本机 daemon |
+| `skein-daemon-0.1.1-linux-x64` | Linux 客户端 daemon | x86_64 musl 静态单文件，常驻本地守护进程 |
+| `skein-agent-0.1.1-linux-x64` | 节点 Agent（Linux） | x86_64 musl 静态单文件 |
+| `skein-agent-0.1.1-windows-x64.exe` | 节点 Agent（Windows） | Windows x64 单文件，内置 Wintun |
 | `Skein_0.1.1_x64-setup.exe` | NSIS 安装程序 | 默认当前用户安装，可选择简体中文或英文 |
-| `Skein_0.1.1_x64_en-US.msi` | MSI（英文） | 机器级安装，适合受管设备 |
 | `Skein_0.1.1_x64_zh-CN.msi` | MSI（简体中文） | 机器级安装，适合受管设备 |
 | `skein-0.1.1-windows-x64.zip` | 便携 ZIP | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
+| `SHA256SUMS` | SHA-256 校验和 | 上述 8 个发布资产的校验和 |
 
-当前 Windows 0.1.1 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页提供 `SHA256SUMS.txt`，下载后请先校验文件完整性。
+当前 Windows 0.1.1 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页统一提供 `SHA256SUMS`，下载后请先校验文件完整性；Release 不附带其他文档、更新清单或安装包。
 
-### Linux 安装包
+### Linux 静态单文件
 
-Linux 构建产物随 Release 发布，也可通过源码脚本本地生成 `.deb` 与便携包：
+Linux Release 仅提供上表四个 x86_64 musl 静态单文件二进制，不发布 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后赋可执行权限并安装到 `PATH`，例如：
 
 ```bash
-./scripts/package-linux.sh
+chmod +x skein-daemon-0.1.1-linux-x64 skein-0.1.1-linux-x64 \
+  skein-server-0.1.1-linux-x64 skein-agent-0.1.1-linux-x64
+sudo install -m 0755 skein-daemon-0.1.1-linux-x64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.1-linux-x64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.1-linux-x64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.1-linux-x64 /usr/local/bin/skein-agent
 ```
 
-脚本会构建 release 二进制，并产出 `dist/linux/skein_0.1.1_amd64.deb`、`dist/linux/skein-0.1.1-linux-x86_64.tar.gz` 与 `SHA256SUMS`。需要系统已安装 Rust、Node.js、WebKitGTK 4.1 / GTK3 开发包、AppIndicator 开发包、`dpkg-deb` 与 `tar`。
+`scripts/package-linux.sh` 仅用于本机生成 `.deb` 与 `.tar.gz` 调试包，不进入 Release 资产。
 
 ## 快速开始
 
@@ -196,8 +206,8 @@ unset SKEIN_SECRET
 | Rust | 稳定工具链，workspace 最低支持 `rust-version = "1.92"` |
 | Node.js / npm | Node.js 24 与 npm，构建和测试桌面前端 |
 | Windows | Visual Studio 2022 / Build Tools（MSVC）、Windows SDK；WebView2 由安装程序引导安装 |
-| Linux | `build-essential`、`pkg-config`、`libssl-dev`、`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`、`librsvg2-dev`、`libayatana-appindicator3-dev`、`libxdo-dev` |
-| 打包工具 | Linux：`dpkg-deb`、`tar`；Windows：Tauri CLI 2，可选 WSL 用于构建 Linux sidecar |
+| Linux | `build-essential`、`pkg-config`、`libssl-dev`、`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`、`librsvg2-dev`、`libayatana-appindicator3-dev`、`libxdo-dev`；构建 Linux Release 时另需 `musl-tools` 与 `x86_64-unknown-linux-musl` 目标 |
+| 打包工具 | Windows：Tauri CLI 2，可选 WSL 用于构建 Linux sidecar；`dpkg-deb`、`tar` 仅用于本地调试脚本 `scripts/package-linux.sh`（不进入 Release） |
 
 ### 构建与静态检查
 
@@ -217,14 +227,18 @@ cargo test --workspace
 
 ### 生成发布包
 
-```powershell
-# Windows：NSIS、MSI 与便携 ZIP
-./scripts/package-windows.ps1
-```
+GitHub Release 流水线定义在 `.github/workflows/release.yml`。Linux Release 由流水线构建四个 `x86_64-unknown-linux-musl` 静态单文件并重命名：
 
 ```bash
-# Linux：.deb、.tar.gz 与 SHA256SUMS
-./scripts/package-linux.sh
+cargo build --release --locked --target x86_64-unknown-linux-musl \
+  -p skein-agent -p skein-server -p skein-daemon -p skein-cli
+```
+
+本机 Windows 打包可运行：
+
+```powershell
+# Windows：NSIS、中文 MSI、便携 ZIP 与独立 Windows Agent
+./scripts/package-windows.ps1
 ```
 
 Windows 打包脚本会下载并校验固定哈希的 Wintun 运行库，并可通过 WSL 暂存 Linux sidecar。应用图标可从源图重新生成：
@@ -293,8 +307,8 @@ CI 在 Linux 上执行完整测试、静态检查、供应链校验与 `cargo au
 ## 当前限制
 
 1. Windows 单机 Wintun 网卡、路由与清理、MSI/NSIS 安装流程已验证，但 Windows 真实跨机 Wintun 数据面、跨机 `loopback_proxy` 与远程 Windows SSH 部署尚未完成实机验证。
-2. 仅支持 Windows 与 Linux，不支持 macOS；发布流水线仅发布 Windows 与 Linux 安装包。
-3. Windows 0.1.1 构建产物当前未签名；Linux 随 Release 提供 `.deb` 与 `.tar.gz`，RPM 与 AppImage 尚未作为成品产出。
+2. 仅支持 Windows 与 Linux，不支持 macOS；发布流水线发布 Linux 四个 musl 静态单文件与 Windows GUI/Agent 资产。
+3. Windows 0.1.1 构建产物当前未签名；Linux 发布为 x86_64 musl 静态单文件二进制，不提供 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。
 4. 项目不内置公共协调/中继服务器；使用虚拟局域网和内网穿透前需要自行部署或接入可信服务器。
 5. 自动更新默认关闭，没有官方更新源；更新清单签名验证器与回滚流程可用，但不会自动下载安装。
 6. Docker、Kubernetes、外部 Redis/etcd 实例和真实跨区域网络延迟尚未完成实机集群验收。

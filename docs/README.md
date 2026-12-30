@@ -30,7 +30,7 @@
 - [自部署与运维手册](deployment.md)：单实例快速启动、多实例弱状态、Redis/etcd、热加载、灰度、排水、证书轮换、Compose 与 K8s。
 - [安全与可观测性](security-observability.md)：威胁模型、IPC 安全、凭据脱敏、审计、Prometheus、OTLP 与发布检查清单。
 - [压力与故障演练记录](operations/benchmarks.md)：本地回环环境下的中继、故障切换与配额结果，以及未验证项。
-- [发布与打包流程](release-process.md)：Linux / Windows 发布流水线、校验和与更新清单（不支持 macOS）。
+- [发布与打包流程](release-process.md)：Linux / Windows 最终 Release 资产清单、打包与 `SHA256SUMS`（不支持 macOS）。
 - [第三方许可证](../THIRD_PARTY_LICENSES.md) 与 [CycloneDX SBOM](../sbom.cdx.json)。
 
 ## 仓库级文件

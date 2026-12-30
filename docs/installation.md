@@ -22,39 +22,40 @@
 
 ### 2.1 支持环境
 
-- x86_64 / aarch64，glibc 2.31+；
-- 桌面依赖：WebKitGTK 4.1、GTK 3、librsvg、AppIndicator（具体包名随发行版略有差异，Debian/Ubuntu 见下）；
+- Release 静态单文件：x86_64（`x86_64-unknown-linux-musl` 目标）；
+- 源码构建的桌面 GUI：x86_64 / aarch64、glibc 2.31+，桌面依赖 WebKitGTK 4.1、GTK 3、librsvg、AppIndicator（具体包名随发行版略有差异，Debian/Ubuntu 见下）；
 - 可选运行依赖：`openssh-client`（SSH 主机操作）、`iproute2`（TUN/虚拟网段路由）、`systemd`（用户/系统服务）；
 - 虚拟局域网 TUN 需要 `/dev/net/tun` 与 `CAP_NET_ADMIN`（用户级桌面模式通常仅 SSH/SFTP/转发可用；需要 TUN 时使用系统服务或由管理员授权）。
 
-### 2.2 安装 `.deb`
+### 2.2 安装发布二进制
+
+Linux Release 仅提供四个 x86_64 musl 静态单文件二进制，不提供 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后按需安装：
 
 ```bash
-sudo apt-get update
-sudo dpkg -i dist/linux/skein_0.1.1_amd64.deb
-# 如提示缺少依赖：
-sudo apt-get -f install
+chmod +x skein-daemon-0.1.1-linux-x64 skein-0.1.1-linux-x64 \
+  skein-server-0.1.1-linux-x64 skein-agent-0.1.1-linux-x64
+sudo install -m 0755 skein-daemon-0.1.1-linux-x64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.1-linux-x64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.1-linux-x64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.1-linux-x64 /usr/local/bin/skein-agent
 ```
 
-安装位置：
-
-- `/usr/bin/skein-gui`、`/usr/bin/skein-daemon`、`/usr/bin/skein`、`/usr/bin/skein-agent`、`/usr/bin/skein-server`
-- `/usr/share/applications/dev.skein.ssh-manager.desktop`
-- `/usr/share/icons/hicolor/.../dev.skein.ssh-manager.png`
-- `/usr/lib/systemd/user/skein-daemon.service`
-- `/usr/lib/skein/install-daemon.sh`、`backup-data.py`、`verify-update.py`
-- `/usr/share/doc/skein/`（README、第三方许可证、SBOM、docs）
+- `skein-daemon` 与 `skein` 为 Linux 客户端组件，前者常驻、后者通过本地 IPC 调用；
+- `skein-server` 为协调/中继服务器，`skein-agent` 为节点 Agent，按部署手册安装到对应主机；
+- 若安装到自定义目录，请确保 systemd 单元、`PATH` 与启动命令指向同一路径。
 
 ### 2.3 启动方式
 
-1. 从应用菜单启动 `Skein`，或执行 `skein-gui`；
-2. 若 daemon 未运行，窗口顶部显示离线提示，点击 **启动守护进程**；GUI 会优先尝试已安装的服务，否则直接拉起 `skein-daemon`，随后自动重连；
-3. 也可手动前台运行或交给 systemd 托管：
+Linux Release 不包含桌面 GUI，请直接启动 daemon 并用 CLI 连接：
 
 ```bash
 # 前台调试（数据目录可自定义）
 skein-daemon --data-dir /tmp/skein-demo --log info
+# 另一终端验证
+skein --data-dir /tmp/skein-demo --json health
 ```
+
+若从源码构建 Linux GUI，可从应用菜单启动 `Skein` 或执行 `skein-gui`；daemon 未运行时，窗口顶部显示离线提示，点击 **启动守护进程** 后 GUI 会优先尝试已安装的服务，否则直接拉起 `skein-daemon` 并自动重连。daemon 也可交给 systemd 托管。
 
 托盘菜单包含：连接状态、显示 Skein、启动守护进程、重新连接守护进程、开机自启、重置窗口位置、退出 Skein。关闭窗口默认隐藏到托盘，不退出 daemon；单实例激活、托盘左键或任务栏恢复会先取消最小化再显示并聚焦已有窗口。窗口最小化时不会覆盖上次保存的尺寸与位置，启动时若保存位置不在任一显示器工作区内会回退为居中显示。Windows 下 GUI 探测服务与读写自启项时隐藏控制台窗口，不闪烁黑框。
 
@@ -70,7 +71,7 @@ GUI 顶部菜单栏六个一级入口为 **开始 / SSH 连接 / 虚拟局域网
 
 ```bash
 # 安装单元并立即启用
-scripts/install-daemon.sh install --mode user --binary /usr/bin/skein-daemon
+scripts/install-daemon.sh install --mode user --binary /usr/local/bin/skein-daemon
 
 # 可选：登录前/注销后保持用户服务
 loginctl enable-linger "$USER"
@@ -83,6 +84,8 @@ scripts/install-daemon.sh uninstall --mode user
 
 用户级服务不提升权限；它适合 SSH 管理、会话、SFTP、P2P 内网穿透与 CLI/AI 控制。若需要创建 TUN 虚拟网卡，使用系统服务或为 `skein-daemon` 配置受控的 `CAP_NET_ADMIN`。
 
+`scripts/install-daemon.sh` 支持 `--unit-dir DIR`、`--dry-run`、`--no-start`，便于审核或离线部署；重复执行安装是幂等的。
+
 ### 2.5 系统级 systemd 服务（可选）
 
 系统服务以专用 `skein` 用户运行，数据目录为 `/var/lib/skein`，需要 root 创建用户：
@@ -90,26 +93,22 @@ scripts/install-daemon.sh uninstall --mode user
 ```bash
 sudo useradd --system --home /var/lib/skein --shell /usr/sbin/nologin skein
 sudo install -d -o skein -g skein -m 0750 /var/lib/skein
-sudo scripts/install-daemon.sh install --mode system --binary /usr/bin/skein-daemon
+sudo scripts/install-daemon.sh install --mode system --binary /usr/local/bin/skein-daemon
 ```
 
 系统服务启用 `AmbientCapabilities=CAP_NET_ADMIN`、`ProtectSystem=strict`、`ProtectHome=true`、`ReadWritePaths=/var/lib/skein`，适合常驻主机/无桌面场景。
 
 > 注意：系统服务与桌面登录用户的数据目录不同。若使用系统服务，CLI/GUI 客户端也必须指向同一数据目录/端点（例如设置 `SKEIN_DATA_DIR=/var/lib/skein`）并具备访问权限；普通单用户桌面应优先使用用户级服务或 GUI 直接启动。
 
-### 2.6 便携压缩包
+### 2.6 校验下载文件
+
+发布页提供统一的 `SHA256SUMS`。在下载目录按需校验：
 
 ```bash
-tar -xzf skein-0.1.1-linux-x86_64.tar.gz
-sudo install -m 0755 skein-0.1.1-linux-x86_64/bin/* /usr/local/bin/
-sudo install -m 0644 skein-0.1.1-linux-x86_64/share/applications/dev.skein.ssh-manager.desktop \
-  /usr/share/applications/
-sudo install -m 0644 skein-0.1.1-linux-x86_64/share/icons/hicolor/128x128/apps/dev.skein.ssh-manager.png \
-  /usr/share/icons/hicolor/128x128/apps/
-scripts/install-daemon.sh install --mode user --binary /usr/local/bin/skein-daemon
+sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-`scripts/install-daemon.sh` 支持 `--unit-dir DIR`、`--dry-run`、`--no-start`，便于审核或离线部署；重复执行安装是幂等的。
+全部已下载文件应显示 `OK`。`scripts/package-linux.sh` 仍可用于本机调试并生成 `.deb`/`.tar.gz`，但这些文件不属于 Release 资产。
 
 ### 2.7 开机自启（GUI）
 
@@ -125,13 +124,15 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 
 ### 3.1 安装包
 
-发布流水线产出 NSIS（`.exe`）与 MSI（`.msi`）安装包，以及便携 `.zip`：
+发布流水线产出 NSIS（`Skein_<version>_x64-setup.exe`）、简体中文 MSI（`Skein_<version>_x64_zh-CN.msi`）、便携 `.zip`，以及独立 Windows 节点 Agent（`skein-agent-<version>-windows-x64.exe`）：
 
 - NSIS/MSI 配置位于 `crates/skein-gui/tauri.conf.json` 与 `scripts/package-windows.ps1`；
+- MSI 仅配置 `zh-CN`，发布文件为 `Skein_<version>_x64_zh-CN.msi`，不再生成 `en-US.msi`；
 - WebView2 使用 `downloadBootstrapper` 引导（需要联网；本机已预装 WebView2 159.0.4402.78，安装器会跳过引导步骤，离线/无 WebView2 环境的引导安装未实机验证）；
-- Tauri sidecar 会把 `skein-daemon.exe` 与 `skein.exe` 安装到应用目录；GUI 在应用同目录查找 daemon；
+- Tauri sidecar 会把 `skein-daemon.exe`、`skein.exe` 与 `skein-agent.exe` 安装到应用目录；GUI 在应用同目录查找 daemon；
 - Wintun：`scripts/fetch-wintun.ps1` 下载官方 Wintun 0.14.1、固定校验 ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256，打包脚本把 `wintun.dll` 和许可证作为资源放在资源根目录（即安装后 `skein-gui.exe` 同目录），因此 `LoadLibraryW("wintun.dll")` 可直接加载；`deploy/windows/nsis-hooks.nsh` 也兼容复制 `resources\wintun.dll`。
 - Linux 随包 sidecar：打包脚本默认调用 `scripts\stage-linux-sidecars.ps1`，经 WSL（默认 `kali`）构建 `x86_64-unknown-linux-musl` 的 `skein-agent`、`skein-server`、`skein-daemon` 与 `skein` 到 `crates\skein-gui\tauri-resources\linux\`（已 gitignore，不提交二进制）；安装包资源映射为 `linux/skein-agent`、`linux/skein-server`、`linux/skein-daemon`、`linux/skein`，便携 zip 也包含 `linux/` 目录。Windows GUI 一键部署 Linux SSH 主机时无需手填路径：daemon 会从显式路径/`SKEIN_AGENT_BIN`/`SKEIN_SERVER_BIN`、可执行文件同目录、`linux/`、`bin/`、`resources/` 与 `PATH` 自动定位并校验 ELF 文件头；缺失时明确报错，可在高级选项手动填写路径。「远程主机」连接 WSL 发行版时使用同目录 `linux/skein-daemon` 与 `linux/skein` 自动安装/更新到 `~/.local/bin`，并以 `--ipc tcp://127.0.0.1:<port>` 启动；GUI 退出不停止该进程，需手动“停止”。也可先单独运行 `scripts\stage-linux-sidecars.ps1`，或传入 `-AgentBinary`/`-ServerBinary`/`-DaemonBinary`/`-CliBinary` 使用预构建二进制；`-SkipLinuxSidecars` 可跳过该步骤。
+- 独立 Windows Agent 来自 `target\release\skein-agent.exe`（已内嵌 Wintun）；本地 `dist\windows\SHA256SUMS.txt` 仅用于手工校验，不进入 Release，发布页统一使用 `SHA256SUMS`。
 
 ```powershell
 .\scripts\package-windows.ps1
@@ -145,7 +146,7 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 .\scripts\package-windows.ps1 -SkipLinuxSidecars
 ```
 
-已在 Windows 10 x64 原生（普通用户与管理员权限）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）、`skein-agent`/`skein-server`/daemon `--no-tun` 运行，以及 MSI `perMachine` 安装/卸载、WinSW 服务生命周期和真实 Wintun 单机网卡/IP/路由/MTU/metric/清理。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Skein\Skein` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Skein`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。
+已在 Windows 10 x64 原生（普通用户与管理员权限）验证：NSIS currentUser 安装/覆盖升级/卸载、便携 zip、安装后 GUI 启动/托盘/关闭到托盘/单实例/`--minimized`、HKCU 自启、Named Pipe 与令牌 ACL、本机 PTY shell（`portable-pty`/ConPTY，含默认 PowerShell 与显式 `cmd.exe`）、`skein-agent`/`skein-server`/daemon `--no-tun` 运行，以及 MSI `perMachine` 安装/卸载、WinSW 服务生命周期和真实 Wintun 单机网卡/IP/路由/MTU/metric/清理。注意：MSI 的 Tauri WiX `RegistrySearch` 会读取 `HKCU\Software\Skein\Skein` 默认值，若曾安装旧 NSIS，MSI 可能沿用 `%LOCALAPPDATA%\Skein`；需要干净 perMachine 安装时应先移除该键，`scripts\verify-windows-admin.ps1` 会自动备份并在测试后恢复。资产收敛为中文 MSI 与独立 Windows Agent 后，发布前需重新打包并复跑该验收脚本。Windows 真实 Wintun 跨机数据面/转发仍未实机验证；Authenticode 签名需配置证书。
 
 ### 3.2 启动与自启
 
@@ -202,7 +203,7 @@ Skein 仅支持 Windows 与 Linux，不支持 macOS；不再提供 macOS 安装�
 
 1. 先备份：`python3 scripts/backup-data.py backup --data-dir <dir> --output <file>.tar.gz`；
 2. 停止 daemon（`systemctl --user stop skein-daemon` 或托盘退出/系统服务停止；若从旧版本升级，先停止旧的 `vela-daemon`/`VelaDaemon` 服务）；
-3. 安装新包（deb/MSI/NSIS 或替换二进制）；
+3. 安装新包（Windows MSI/NSIS/ZIP 或替换 Linux 二进制）；
 4. 启动 daemon；daemon 会执行校验和迁移（当前最新 schema 为 v12），并按上一节规则完成默认数据目录的跨目录迁移，或显式数据目录内 `vela.db`→`skein.db` 的就地迁移。若数据库 schema 高于二进制支持版本，启动会拒绝并报告，避免静默降级；
 5. 验证 `skein --json health`、`skein --json version` 与事件序号。
 
@@ -210,4 +211,4 @@ Skein 仅支持 Windows 与 Linux，不支持 macOS；不再提供 macOS 安装�
 
 ## 7. 验证记录
 
-已验证项与未验证项见 [跨平台兼容性](platform-compatibility.md)：Windows 已完成构建/测试、SFTP 目录列表、目标侧代理引擎与服务绑定、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine` 安装/卸载验证；Linux 已实际构建并验证 deb/tar.gz、TUN、OpenSSH SFTP 与双节点转发；Windows 真实 Wintun 跨机数据面/转发与 Authenticode 签名仍未验证。Skein 仅支持 Windows 与 Linux，不支持 macOS。不要把 CI 配置或脚本模板当作实机验证结果。
+已验证项与未验证项见 [跨平台兼容性](platform-compatibility.md)：Windows 已完成构建/测试、SFTP 目录列表、目标侧代理引擎与服务绑定、NSIS 安装/覆盖升级/卸载、便携 zip、GUI 生命周期、Named Pipe/令牌 ACL、本机 PTY、`--no-tun` agent/server/daemon、单机 Wintun 网卡/IP/路由/清理、WinSW 服务与 MSI `perMachine` 安装/卸载验证；Linux 已实际构建并验证发布二进制、TUN、OpenSSH SFTP 与双节点转发（历史本地调试包也验证过 deb/tar.gz）；Windows 真实 Wintun 跨机数据面/转发与 Authenticode 签名仍未验证。Skein 仅支持 Windows 与 Linux，不支持 macOS。不要把 CI 配置或脚本模板当作实机验证结果。

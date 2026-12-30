@@ -14,6 +14,8 @@
 
 > 兼容：新清单统一写 `skein.update.v1`；GUI 与 `scripts/verify-update.py` 读取时同时接受旧 `vela.update.v1`。
 
+> Release 流水线默认只发布 8 个构建产物与 `SHA256SUMS`，不生成 `update-manifest.json`；以下清单用于用户自行维护的更新渠道，可用 `scripts/build-update-manifest.py` 手动生成。
+
 `scripts/build-update-manifest.py` 生成：
 
 ```json
@@ -27,13 +29,13 @@
   "notes_url": "",
   "assets": [
     {
-      "name": "skein-0.1.1-linux-x86_64.tar.gz",
-      "platform": "linux",
+      "name": "Skein_0.1.1_x64_zh-CN.msi",
+      "platform": "windows",
       "arch": "x86_64",
-      "kind": "tar.gz",
+      "kind": "msi",
       "size": 12345678,
       "sha256": "…64 hex…",
-      "url": "skein-0.1.1-linux-x86_64.tar.gz"
+      "url": "Skein_0.1.1_x64_zh-CN.msi"
     }
   ],
   "rollback": {
@@ -46,23 +48,32 @@
 
 约定：
 
-- `url` 不含产品内置地址；`release.sh --base-url` 只用于用户自行指定的分发前缀；
+- `url` 不含产品内置地址；`scripts/build-update-manifest.py --base-url` 只用于用户自行指定的分发前缀；
 - `signature_required` 必须为 `true` 才被验证器接受；
 - `version` 必须高于当前版本；`min_version` 是允许直接升级的最低版本；
 - 资产按平台/架构/类型匹配，验证器拒绝名称或哈希不一致的资产；
 - 更新清单签名覆盖清单原始字节（不要把清单重新格式化后再验证签名字节）。
+- `scripts/build-update-manifest.py` 当前按常见扩展名分类资产：Linux Release 的无扩展名 musl 二进制不会被自动归类，Windows Agent 的 `.exe` 会被视为 `nsis`；自建更新目录只放 GUI 安装包，Linux 侧升级按安装文档手工替换二进制。
 
 ## 3. 签名与信任
 
 使用 Ed25519：
 
 ```bash
-# 离线/CI 保管私钥；只把公钥交给信任该渠道的用户
+# 离线保管私钥；只把公钥交给信任该渠道的用户
 openssl genpkey -algorithm ED25519 -out update-signing-key.pem
 openssl pkey -in update-signing-key.pem -pubout -out update-public-key.pem
 
-# release.sh 在 SKEIN_UPDATE_SIGNING_KEY 存在时签名
-SKEIN_UPDATE_SIGNING_KEY=/secure/update-signing-key.pem ./scripts/release.sh --skip-tests
+# 自建更新渠道时手动生成清单并签名原始字节
+mkdir -p dist/update-assets
+cp -f dist/release/Skein_0.1.1_x64_zh-CN.msi dist/update-assets/
+python3 scripts/build-update-manifest.py \
+  --version 0.1.1 \
+  --release-dir dist/update-assets \
+  --output dist/update-assets/update-manifest.json
+openssl pkeyutl -sign -inkey /secure/update-signing-key.pem -rawin \
+  -in dist/update-assets/update-manifest.json \
+  -out dist/update-assets/update-manifest.json.sig
 ```
 
 生成文件：
@@ -70,8 +81,7 @@ SKEIN_UPDATE_SIGNING_KEY=/secure/update-signing-key.pem ./scripts/release.sh --s
 ```text
 update-manifest.json
 update-manifest.json.sig   # Ed25519 over raw manifest bytes
-SHA256SUMS                 # 所有发布资产
-SHA256SUMS.asc             # 可选 GPG 签名（SKEIN_GPG_KEY）
+SHA256SUMS                 # Release 默认提供，只覆盖 8 个构建产物
 ```
 
 信任规则：
@@ -87,9 +97,9 @@ python3 scripts/verify-update.py \
   --manifest update-manifest.json \
   --signature update-manifest.json.sig \
   --public-key update-public-key.pem \
-  --asset skein-0.1.1-linux-x86_64.tar.gz \
+  --asset Skein_0.1.1_x64_zh-CN.msi \
   --current-version 0.0.9 \
-  --platform linux --arch x86_64
+  --platform windows --arch x86_64
 ```
 
 验证器执行：
@@ -112,7 +122,7 @@ python3 scripts/verify-update.py \
 3. 点击“下载并校验”后，资产以临时 `.part` 文件写入 `<data_dir>/updates/cache/<version>/`，流式校验精确字节数与 SHA-256，成功后原子改名为资产文件并保存已签名清单/签名快照；再次下载会复用并重新校验已有缓存。
 4. 点击“安装更新…”会弹出明确确认对话框；确认后后端从缓存重新读取清单/签名并再次验签，重新校验资产哈希，确认 `version`/`asset_name` 与已签名清单一致后才启动安装器：
    - Windows：`.msi` 启动 `msiexec.exe /i <path>`；NSIS `.exe` 直接启动安装器；ZIP 标记为手动安装；
-   - Linux：`.deb`/`.rpm` 经 `pkexec dpkg -i` / `pkexec rpm -Uvh`；`tar.gz`/AppImage/ZIP 保留缓存并提示手动安装；
+   - Linux：当前 Release 的无扩展名 musl 二进制不在自动安装白名单内，保留缓存并提示手动替换/安装；如自建清单提供 `.deb`/`.rpm` 可经 `pkexec dpkg -i` / `pkexec rpm -Uvh`，`tar.gz`/AppImage/ZIP 保留缓存并提示手动安装；
    - 不使用 shell，不静默安装，不删除旧版本缓存以便回滚。
 5. 安装前请停止/保存工作并按 `docs/backup-restore.md` 生成数据备份；若安装后启动失败，使用保留的上一版本安装包与备份恢复（见第 6 节）。
 
@@ -141,5 +151,6 @@ python3 scripts/verify-update.py \
 ## 7. 当前实现边界
 
 - 已实现：清单生成与 OpenSSL 验证脚本、`skein-gui::update` Rust 验证/下载/缓存/确认安装逻辑、设置页“软件更新”Tab（配置、检查、下载校验、确认安装、错误/结果展示）、本地/HTTPS 源、用户 CA、Ed25519 公钥指纹展示、大小/SHA-256 强制校验、安装器命令白名单、保留缓存与 `last-install.json`、`createUpdaterArtifacts=false`。
+- Release 流水线不生成更新清单，默认发布资产只有 8 个构建产物与 `SHA256SUMS`；更新清单与签名由用户自建渠道按需生成和分发。
 - 默认关闭且不内置官方服务器；没有后台自动下载或静默安装。启动检查也仅在用户显式启用并勾选后只读拉取清单，不下载资产。
 - 单元测试覆盖：默认关闭、HTTP 拒绝、版本比较/资产选择、签名/清单篡改拒绝、本地包下载缓存、确认门禁、缓存篡改拒绝、安装器命令不放 shell 与 ZIP 手动路径。HTTPS 真实证书链、真实 MSI/NSIS/DEB/RPM 安装器执行、OS 级回滚与代理/断点续传尚未在目标平台实机验收，不得宣称已验证。

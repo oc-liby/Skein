@@ -54,13 +54,21 @@ jobs:
         run: |
           cargo fetch --locked
           python3 scripts/generate-supply-chain.py --check
-      - name: Build Linux packages
-        run: ./scripts/package-linux.sh
-      - name: Build Linux sidecars for Windows packages
+      - name: Build Linux release binaries and Windows sidecars
         run: |
+          set -euo pipefail
+          VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
           cargo build --release --locked --target x86_64-unknown-linux-musl \
             -p skein-agent -p skein-server -p skein-daemon -p skein-cli
-          mkdir -p dist/linux-sidecars
+          mkdir -p dist/linux dist/linux-sidecars
+          install -m 0755 target/x86_64-unknown-linux-musl/release/skein-server \
+            "dist/linux/skein-server-${VERSION}-linux-x64"
+          install -m 0755 target/x86_64-unknown-linux-musl/release/skein \
+            "dist/linux/skein-${VERSION}-linux-x64"
+          install -m 0755 target/x86_64-unknown-linux-musl/release/skein-daemon \
+            "dist/linux/skein-daemon-${VERSION}-linux-x64"
+          install -m 0755 target/x86_64-unknown-linux-musl/release/skein-agent \
+            "dist/linux/skein-agent-${VERSION}-linux-x64"
           for binary in skein-agent skein-server skein-daemon skein; do
             install -m 0755 "target/x86_64-unknown-linux-musl/release/${binary}" \
               "dist/linux-sidecars/${binary}"
@@ -124,7 +132,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: dist/windows/*
+          path: |
+            dist/windows/Skein_*_x64-setup.exe
+            dist/windows/Skein_*_x64_zh-CN.msi
+            dist/windows/skein-*-windows-x64.zip
+            dist/windows/skein-agent-*-windows-x64.exe
           if-no-files-found: error
 
   publish:
@@ -145,49 +157,32 @@ jobs:
           set -euo pipefail
           VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
           mkdir -p dist/release
-          find downloaded -type f -exec cp -f {} dist/release/ \;
-          cp -f sbom.cdx.json THIRD_PARTY_LICENSES.md README.md dist/release/
-          if [[ -f "docs/releases/v${VERSION}.md" ]]; then
-            cp -f "docs/releases/v${VERSION}.md" dist/release/RELEASE_NOTES.md
-          fi
-          python3 scripts/build-update-manifest.py \
-            --version "${VERSION}" \
-            --release-dir dist/release \
-            --output dist/release/update-manifest.json
+          expected=(
+            "skein-server-${VERSION}-linux-x64"
+            "skein-${VERSION}-linux-x64"
+            "skein-daemon-${VERSION}-linux-x64"
+            "skein-agent-${VERSION}-linux-x64"
+            "skein-agent-${VERSION}-windows-x64.exe"
+            "Skein_${VERSION}_x64-setup.exe"
+            "Skein_${VERSION}_x64_zh-CN.msi"
+            "skein-${VERSION}-windows-x64.zip"
+          )
+          for asset in "${expected[@]}"; do
+            source_path="$(find downloaded -type f -name "${asset}" -print -quit)"
+            if [[ -z "${source_path}" ]]; then
+              echo "error: missing release asset: ${asset}" >&2
+              exit 1
+            fi
+            cp -f "${source_path}" "dist/release/${asset}"
+          done
           (
             cd dist/release
             files=()
             while IFS= read -r -d '' file; do
-              base="${file#./}"
-              case "${base}" in
-                SHA256SUMS|SHA256SUMS.asc|update-manifest.json|update-manifest.json.sig) continue ;;
-              esac
               files+=("${file}")
             done < <(find . -maxdepth 1 -type f -print0 | sort -z)
             sha256sum "${files[@]}" | sed 's#  \./#  #' > SHA256SUMS
           )
-      - name: Sign update manifest and checksums (optional)
-        env:
-          UPDATE_SIGNING_KEY_PEM: ${{ secrets.SKEIN_UPDATE_SIGNING_KEY_PEM }}
-          GPG_PRIVATE_KEY: ${{ secrets.SKEIN_GPG_PRIVATE_KEY }}
-          GPG_KEY_ID: ${{ secrets.SKEIN_GPG_KEY_ID }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${UPDATE_SIGNING_KEY_PEM}" ]]; then
-            printf '%s\n' "${UPDATE_SIGNING_KEY_PEM}" > "$RUNNER_TEMP/update-key.pem"
-            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/update-key.pem" -rawin \
-              -in dist/release/update-manifest.json \
-              -out dist/release/update-manifest.json.sig
-          else
-            echo "::notice::SKEIN_UPDATE_SIGNING_KEY_PEM is not configured; manifest remains unsigned"
-          fi
-          if [[ -n "${GPG_PRIVATE_KEY}" ]]; then
-            printf '%s' "${GPG_PRIVATE_KEY}" | gpg --batch --import
-            gpg --batch --yes --armor --local-user "${GPG_KEY_ID}" \
-              --detach-sign --output dist/release/SHA256SUMS.asc dist/release/SHA256SUMS
-          else
-            echo "::notice::SKEIN_GPG_PRIVATE_KEY is not configured; checksums remain unsigned"
-          fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-bundle
@@ -208,15 +203,11 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DRAFT_INPUT}" == "true" ]]; then
             DRAFT_ARGS=(--draft)
           fi
-          NOTES_ARGS=(--generate-notes)
-          if [[ -f dist/release/RELEASE_NOTES.md ]]; then
-            NOTES_ARGS=(--notes-file dist/release/RELEASE_NOTES.md)
-          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/release/* --clobber
           else
             gh release create "${TAG}" dist/release/* \
               --title "Skein ${TAG}" \
-              "${NOTES_ARGS[@]}" \
+              --generate-notes \
               "${DRAFT_ARGS[@]}"
           fi

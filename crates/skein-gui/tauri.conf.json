@@ -86,7 +86,7 @@
         "installerHooks": "../../deploy/windows/nsis-hooks.nsh"
       },
       "wix": {
-        "language": ["en-US", "zh-CN"]
+        "language": ["zh-CN"]
       }
     }
   }
