@@ -55,6 +55,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run full test suite (privileged SSH/TUN/netns integrations)
         run: |
+          cargo build -p skein-daemon
           sudo -E env "PATH=$PATH" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
             cargo test --workspace
           sudo chown -R "$(id -u):$(id -g)" target

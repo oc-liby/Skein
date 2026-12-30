@@ -45,6 +45,7 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo build -p skein-daemon
           sudo -E env "PATH=$PATH" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
             cargo test --workspace
           sudo chown -R "$(id -u):$(id -g)" target

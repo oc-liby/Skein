@@ -43,6 +43,7 @@ if [[ "${SKIP_TESTS}" -eq 0 ]]; then
   npm run build --prefix crates/skein-gui/frontend
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets -- -D warnings
+  cargo build -p skein-daemon
   cargo test --workspace
   python3 scripts/generate-supply-chain.py --check
 fi
