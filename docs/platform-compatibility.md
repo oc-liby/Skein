@@ -50,7 +50,7 @@ Windows 仍未在真实机器验证的重点项：跨机 Wintun 数据面 / 转�
 | Agent / Server | 协调、中继、部署、配额均已验证 | `skein-server init/run`、健康 / 指标 / 令牌、`skein-agent` 入网、内嵌节点 `--no-tun` 双节点直连已验证 |
 | 目标侧 `127.0.0.1` 代理 | 真实 TUN / netns 双节点场景已验证 | TCP / UDP 回环转发单测与契约通过；真实 Wintun 跨机代理未实机 |
 | 系统服务 | systemd user / system 模板与 `install-daemon.sh` | WinSW 模板与 `install-daemon.ps1`；服务安装 / 启动 / 状态 / 卸载已验证 |
-| 安装包 | `package-linux.sh` 生成 deb 与 tar.gz；RPM / AppImage 仅模板 | NSIS currentUser、MSI perMachine、便携 ZIP 已构建并验证；当前未签名 |
+| 发布与安装包 | Release 提供四个 `x86_64-unknown-linux-musl` 静态单文件二进制；`package-linux.sh` 仅用于本地生成 deb 与 tar.gz 调试包 | NSIS currentUser、MSI perMachine、便携 ZIP 与独立 Agent 已有构建/验证记录；当前未签名，中文 MSI 与独立 Agent 需发布前复验 |
 | 桌面自启 | XDG autostart | `HKCU\...\Run\Skein`，已验证 |
 | GUI 与托盘 | WebKitGTK + AppIndicator / StatusNotifier | WebView2 + 系统托盘；窗口、单实例、关闭到托盘、`--minimized` 已验证 |
 
@@ -115,6 +115,6 @@ python3 scripts/generate-supply-chain.py --check
 CI 配置：
 
 - `.github/workflows/ci.yml`：Linux 执行前端检查、脚本语法检查、fmt、clippy、全量测试、供应链一致性与 `cargo audit`；Windows 执行前端检查、跨平台编译与可移植单测。
-- `.github/workflows/release.yml`：Linux/Windows 构建与打包，可选导入 Windows 签名证书、Ed25519 更新签名密钥与 GPG 密钥，汇总产物、生成 `update-manifest.json` 与 `SHA256SUMS` 后创建 Release。
+- `.github/workflows/release.yml`：Linux 构建四个 musl 二进制，Windows 构建 GUI 安装包/便携 zip 与独立 Agent，publish job 只汇总 8 个固定产物并生成 `SHA256SUMS` 后创建 Release（不含更新清单、GPG 签名或额外文档）。
 
 真实 OpenSSH、TUN 与网络命名空间测试依赖 Linux 权限与环境；缺少条件时按测试设计跳过。CI 配置与脚本模板不能替代真实机器上的平台验收。
