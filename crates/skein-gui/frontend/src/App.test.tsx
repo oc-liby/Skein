@@ -123,7 +123,7 @@ describe("App", () => {
     expect(
       within(banner).getByRole("button", { name: /切换语言/ }),
     ).toBeInTheDocument();
-    expect(within(banner).getByText("v0.1.0")).toBeInTheDocument();
+    expect(within(banner).getByText("v0.1.1")).toBeInTheDocument();
     expect(within(banner).getByText("IPC v1")).toBeInTheDocument();
 
     await user.click(within(nav).getByRole("button", { name: "开始" }));
