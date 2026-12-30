@@ -16,7 +16,7 @@ fn daemon_binary() -> PathBuf {
     let candidate = skein.with_file_name("skein-daemon");
     assert!(
         candidate.is_file(),
-        "skein-daemon binary not found at {}; run `cargo test --workspace`",
+        "skein-daemon binary not found at {}; run `cargo build -p skein-daemon` before `cargo test --workspace`",
         candidate.display()
     );
     candidate
