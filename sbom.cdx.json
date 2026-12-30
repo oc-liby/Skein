@@ -701,25 +701,6 @@
       "version": "0.21.7"
     },
     {
-      "bom-ref": "pkg:cargo/base64@0.22.1",
-      "description": "encodes and decodes base64 as bytes or utf8",
-      "externalReferences": [
-        {
-          "type": "vcs",
-          "url": "https://github.com/marshallpierce/rust-base64"
-        }
-      ],
-      "licenses": [
-        {
-          "expression": "MIT OR Apache-2.0"
-        }
-      ],
-      "name": "base64",
-      "purl": "pkg:cargo/base64@0.22.1",
-      "type": "library",
-      "version": "0.22.1"
-    },
-    {
       "bom-ref": "pkg:cargo/base64@0.23.1",
       "description": "encodes and decodes base64 as bytes or utf8",
       "externalReferences": [
@@ -5976,7 +5957,7 @@
       "version": "0.4.6"
     },
     {
-      "bom-ref": "pkg:cargo/num-conv@0.1.0",
+      "bom-ref": "pkg:cargo/num-conv@0.2.2",
       "description": "`num_conv` is a crate to convert between integer types without using `as` casts. This provides\nbetter certainty when refactoring, makes the exact behavior of code more explicit, and allows using\nturbofish syntax.\n",
       "externalReferences": [
         {
@@ -5990,9 +5971,9 @@
         }
       ],
       "name": "num-conv",
-      "purl": "pkg:cargo/num-conv@0.1.0",
+      "purl": "pkg:cargo/num-conv@0.2.2",
       "type": "library",
-      "version": "0.1.0"
+      "version": "0.2.2"
     },
     {
       "bom-ref": "pkg:cargo/num-integer@0.1.47",
@@ -7085,7 +7066,7 @@
       "version": "0.3.34"
     },
     {
-      "bom-ref": "pkg:cargo/plist@1.8.0",
+      "bom-ref": "pkg:cargo/plist@1.11.1",
       "description": "A rusty plist parser. Supports Serde serialization.",
       "externalReferences": [
         {
@@ -7101,9 +7082,9 @@
         }
       ],
       "name": "plist",
-      "purl": "pkg:cargo/plist@1.8.0",
+      "purl": "pkg:cargo/plist@1.11.1",
       "type": "library",
-      "version": "1.8.0"
+      "version": "1.11.1"
     },
     {
       "bom-ref": "pkg:cargo/png@0.18.1",
@@ -7416,7 +7397,7 @@
       "version": "1.0.107"
     },
     {
-      "bom-ref": "pkg:cargo/quick-xml@0.38.4",
+      "bom-ref": "pkg:cargo/quick-xml@0.43.0",
       "description": "High performance xml reader and writer",
       "externalReferences": [
         {
@@ -7432,9 +7413,9 @@
         }
       ],
       "name": "quick-xml",
-      "purl": "pkg:cargo/quick-xml@0.38.4",
+      "purl": "pkg:cargo/quick-xml@0.43.0",
       "type": "library",
-      "version": "0.38.4"
+      "version": "0.43.0"
     },
     {
       "bom-ref": "pkg:cargo/quinn-proto@0.11.19",
@@ -9852,7 +9833,7 @@
       "version": "1.1.10"
     },
     {
-      "bom-ref": "pkg:cargo/time-core@0.1.7",
+      "bom-ref": "pkg:cargo/time-core@0.1.9",
       "description": "This crate is an implementation detail and should not be relied upon directly.",
       "externalReferences": [
         {
@@ -9866,12 +9847,12 @@
         }
       ],
       "name": "time-core",
-      "purl": "pkg:cargo/time-core@0.1.7",
+      "purl": "pkg:cargo/time-core@0.1.9",
       "type": "library",
-      "version": "0.1.7"
+      "version": "0.1.9"
     },
     {
-      "bom-ref": "pkg:cargo/time-macros@0.2.25",
+      "bom-ref": "pkg:cargo/time-macros@0.2.32",
       "description": "    Procedural macros for the time crate.\n    This crate is an implementation detail and should not be relied upon directly.\n",
       "externalReferences": [
         {
@@ -9885,12 +9866,12 @@
         }
       ],
       "name": "time-macros",
-      "purl": "pkg:cargo/time-macros@0.2.25",
+      "purl": "pkg:cargo/time-macros@0.2.32",
       "type": "library",
-      "version": "0.2.25"
+      "version": "0.2.32"
     },
     {
-      "bom-ref": "pkg:cargo/time@0.3.45",
+      "bom-ref": "pkg:cargo/time@0.3.55",
       "description": "Date and time library. Fully interoperable with the standard library. Mostly compatible with #![no_std].",
       "externalReferences": [
         {
@@ -9904,9 +9885,9 @@
         }
       ],
       "name": "time",
-      "purl": "pkg:cargo/time@0.3.45",
+      "purl": "pkg:cargo/time@0.3.55",
       "type": "library",
-      "version": "0.3.45"
+      "version": "0.3.55"
     },
     {
       "bom-ref": "pkg:cargo/tinystr@0.8.5",
@@ -12208,7 +12189,7 @@
       "version": "1.0.1"
     },
     {
-      "bom-ref": "pkg:cargo/zbus@5.19.0",
+      "bom-ref": "pkg:cargo/zbus@5.19.2",
       "description": "API for D-Bus communication",
       "externalReferences": [
         {
@@ -12224,12 +12205,12 @@
         }
       ],
       "name": "zbus",
-      "purl": "pkg:cargo/zbus@5.19.0",
+      "purl": "pkg:cargo/zbus@5.19.2",
       "type": "library",
-      "version": "5.19.0"
+      "version": "5.19.2"
     },
     {
-      "bom-ref": "pkg:cargo/zbus_macros@5.19.0",
+      "bom-ref": "pkg:cargo/zbus_macros@5.19.2",
       "description": "proc-macros for zbus",
       "externalReferences": [
         {
@@ -12245,9 +12226,9 @@
         }
       ],
       "name": "zbus_macros",
-      "purl": "pkg:cargo/zbus_macros@5.19.0",
+      "purl": "pkg:cargo/zbus_macros@5.19.2",
       "type": "library",
-      "version": "5.19.0"
+      "version": "5.19.2"
     },
     {
       "bom-ref": "pkg:cargo/zbus_names@4.3.5",
@@ -12496,7 +12477,7 @@
       "version": "1.0.23"
     },
     {
-      "bom-ref": "pkg:cargo/zvariant@5.15.1",
+      "bom-ref": "pkg:cargo/zvariant@5.15.2",
       "description": "D-Bus & GVariant encoding & decoding (deprecated: merged into zbus)",
       "externalReferences": [
         {
@@ -12512,9 +12493,9 @@
         }
       ],
       "name": "zvariant",
-      "purl": "pkg:cargo/zvariant@5.15.1",
+      "purl": "pkg:cargo/zvariant@5.15.2",
       "type": "library",
-      "version": "5.15.1"
+      "version": "5.15.2"
     },
     {
       "bom-ref": "pkg:cargo/zvariant_derive@5.15.1",
@@ -12538,7 +12519,7 @@
       "version": "5.15.1"
     },
     {
-      "bom-ref": "pkg:cargo/zvariant_utils@4.2.0",
+      "bom-ref": "pkg:cargo/zvariant_utils@4.2.1",
       "description": "Various utilities used internally by the zvariant crate.",
       "externalReferences": [
         {
@@ -12554,9 +12535,9 @@
         }
       ],
       "name": "zvariant_utils",
-      "purl": "pkg:cargo/zvariant_utils@4.2.0",
+      "purl": "pkg:cargo/zvariant_utils@4.2.1",
       "type": "library",
-      "version": "4.2.0"
+      "version": "4.2.1"
     },
     {
       "bom-ref": "pkg:cargo/skein-agent@0.1.1",
@@ -12880,7 +12861,7 @@
         "pkg:cargo/num-traits@0.2.19",
         "pkg:cargo/rusticata-macros@4.1.0",
         "pkg:cargo/thiserror@2.0.21",
-        "pkg:cargo/time@0.3.45"
+        "pkg:cargo/time@0.3.55"
       ],
       "ref": "pkg:cargo/asn1-rs@0.7.2"
     },
@@ -13013,9 +12994,6 @@
         "pkg:cargo/rand@0.8.8"
       ],
       "ref": "pkg:cargo/base64@0.21.7"
-    },
-    {
-      "ref": "pkg:cargo/base64@0.22.1"
     },
     {
       "ref": "pkg:cargo/base64@0.23.1"
@@ -13344,7 +13322,7 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/time@0.3.45",
+        "pkg:cargo/time@0.3.55",
         "pkg:cargo/version_check@0.9.5"
       ],
       "ref": "pkg:cargo/cookie@0.18.4"
@@ -13573,9 +13551,6 @@
       "ref": "pkg:cargo/der@0.8.3"
     },
     {
-      "dependsOn": [
-        "pkg:cargo/powerfmt@0.2.1"
-      ],
       "ref": "pkg:cargo/deranged@0.5.9"
     },
     {
@@ -14328,7 +14303,6 @@
     {
       "dependsOn": [
         "pkg:cargo/base64@0.21.7",
-        "pkg:cargo/base64@0.22.1",
         "pkg:cargo/base64@0.23.1",
         "pkg:cargo/bytes@1.12.2",
         "pkg:cargo/futures-channel@0.3.34",
@@ -14898,7 +14872,7 @@
       "ref": "pkg:cargo/num-complex@0.4.6"
     },
     {
-      "ref": "pkg:cargo/num-conv@0.1.0"
+      "ref": "pkg:cargo/num-conv@0.2.2"
     },
     {
       "dependsOn": [
@@ -15380,13 +15354,13 @@
     },
     {
       "dependsOn": [
-        "pkg:cargo/base64@0.22.1",
+        "pkg:cargo/base64@0.23.1",
         "pkg:cargo/indexmap@2.15.0",
-        "pkg:cargo/quick-xml@0.38.4",
+        "pkg:cargo/quick-xml@0.43.0",
         "pkg:cargo/serde@1.0.230",
-        "pkg:cargo/time@0.3.45"
+        "pkg:cargo/time@0.3.55"
       ],
-      "ref": "pkg:cargo/plist@1.8.0"
+      "ref": "pkg:cargo/plist@1.11.1"
     },
     {
       "dependsOn": [
@@ -15519,7 +15493,7 @@
       "dependsOn": [
         "pkg:cargo/memchr@2.8.4"
       ],
-      "ref": "pkg:cargo/quick-xml@0.38.4"
+      "ref": "pkg:cargo/quick-xml@0.43.0"
     },
     {
       "dependsOn": [
@@ -15620,7 +15594,7 @@
         "pkg:cargo/pem@4.0.1",
         "pkg:cargo/ring@0.17.14",
         "pkg:cargo/rustls-pki-types@1.16.0",
-        "pkg:cargo/time@0.3.45",
+        "pkg:cargo/time@0.3.55",
         "pkg:cargo/x509-parser@0.18.1",
         "pkg:cargo/yasna@0.6.0"
       ],
@@ -15668,7 +15642,6 @@
     {
       "dependsOn": [
         "pkg:cargo/base64@0.21.7",
-        "pkg:cargo/base64@0.22.1",
         "pkg:cargo/base64@0.23.1",
         "pkg:cargo/brotli@9.1.6",
         "pkg:cargo/bytes@1.12.2",
@@ -15977,7 +15950,7 @@
         "pkg:cargo/once_cell@1.21.4",
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/sha2@0.11.0",
-        "pkg:cargo/zbus@5.19.0"
+        "pkg:cargo/zbus@5.19.2"
       ],
       "ref": "pkg:cargo/secret-service@5.2.0"
     },
@@ -15999,7 +15972,7 @@
         "pkg:cargo/log@0.4.35",
         "pkg:cargo/security-framework-sys@2.17.0",
         "pkg:cargo/tempfile@3.27.0",
-        "pkg:cargo/time@0.3.45",
+        "pkg:cargo/time@0.3.55",
         "pkg:cargo/x509-parser@0.18.1"
       ],
       "ref": "pkg:cargo/security-framework@3.7.0"
@@ -16386,7 +16359,7 @@
         "pkg:cargo/skein-types@0.1.1",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/thiserror@2.0.21",
-        "pkg:cargo/time@0.3.45",
+        "pkg:cargo/time@0.3.55",
         "pkg:cargo/tokio-rustls@0.26.6",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/tracing@0.1.45",
@@ -16593,7 +16566,6 @@
     {
       "dependsOn": [
         "pkg:cargo/base64@0.21.7",
-        "pkg:cargo/base64@0.22.1",
         "pkg:cargo/base64@0.23.1",
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157"
@@ -16787,7 +16759,7 @@
         "pkg:cargo/log@0.4.35",
         "pkg:cargo/memchr@2.8.4",
         "pkg:cargo/phf@0.14.0",
-        "pkg:cargo/plist@1.8.0",
+        "pkg:cargo/plist@1.11.1",
         "pkg:cargo/proc-macro2@1.0.107",
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/regex@1.13.2",
@@ -16849,7 +16821,7 @@
     {
       "dependsOn": [
         "pkg:cargo/fastrand@2.5.0",
-        "pkg:cargo/getrandom@0.4.4",
+        "pkg:cargo/getrandom@0.3.4",
         "pkg:cargo/once_cell@1.21.4",
         "pkg:cargo/rustix@1.1.6"
       ],
@@ -16896,26 +16868,25 @@
       "ref": "pkg:cargo/thread_local@1.1.10"
     },
     {
-      "ref": "pkg:cargo/time-core@0.1.7"
+      "ref": "pkg:cargo/time-core@0.1.9"
     },
     {
       "dependsOn": [
-        "pkg:cargo/num-conv@0.1.0",
-        "pkg:cargo/time-core@0.1.7"
+        "pkg:cargo/num-conv@0.2.2",
+        "pkg:cargo/time-core@0.1.9"
       ],
-      "ref": "pkg:cargo/time-macros@0.2.25"
+      "ref": "pkg:cargo/time-macros@0.2.32"
     },
     {
       "dependsOn": [
         "pkg:cargo/deranged@0.5.9",
-        "pkg:cargo/itoa@1.0.19",
-        "pkg:cargo/num-conv@0.1.0",
+        "pkg:cargo/num-conv@0.2.2",
         "pkg:cargo/powerfmt@0.2.1",
         "pkg:cargo/serde_core@1.0.230",
-        "pkg:cargo/time-core@0.1.7",
-        "pkg:cargo/time-macros@0.2.25"
+        "pkg:cargo/time-core@0.1.9",
+        "pkg:cargo/time-macros@0.2.32"
       ],
-      "ref": "pkg:cargo/time@0.3.45"
+      "ref": "pkg:cargo/time@0.3.55"
     },
     {
       "dependsOn": [
@@ -17004,7 +16975,6 @@
     {
       "dependsOn": [
         "pkg:cargo/base64@0.21.7",
-        "pkg:cargo/base64@0.22.1",
         "pkg:cargo/base64@0.23.1",
         "pkg:cargo/bitflags@1.3.2",
         "pkg:cargo/bitflags@2.13.2",
@@ -17772,14 +17742,14 @@
         "pkg:cargo/ring@0.17.14",
         "pkg:cargo/rusticata-macros@4.1.0",
         "pkg:cargo/thiserror@2.0.21",
-        "pkg:cargo/time@0.3.45"
+        "pkg:cargo/time@0.3.55"
       ],
       "ref": "pkg:cargo/x509-parser@0.18.1"
     },
     {
       "dependsOn": [
         "pkg:cargo/bit-vec@0.9.1",
-        "pkg:cargo/time@0.3.45"
+        "pkg:cargo/time@0.3.55"
       ],
       "ref": "pkg:cargo/yasna@0.6.0"
     },
@@ -17804,7 +17774,7 @@
       "dependsOn": [
         "pkg:cargo/keyring-core@1.1.0",
         "pkg:cargo/secret-service@5.2.0",
-        "pkg:cargo/zbus@5.19.0"
+        "pkg:cargo/zbus@5.19.2"
       ],
       "ref": "pkg:cargo/zbus-secret-service-keyring-store@1.0.1"
     },
@@ -17832,11 +17802,11 @@
         "pkg:cargo/tracing@0.1.45",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/winnow@1.0.5",
-        "pkg:cargo/zbus_macros@5.19.0",
+        "pkg:cargo/zbus_macros@5.19.2",
         "pkg:cargo/zbus_names@4.3.5",
-        "pkg:cargo/zvariant@5.15.1"
+        "pkg:cargo/zvariant@5.15.2"
       ],
-      "ref": "pkg:cargo/zbus@5.19.0"
+      "ref": "pkg:cargo/zbus@5.19.2"
     },
     {
       "dependsOn": [
@@ -17845,16 +17815,16 @@
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/syn@3.0.10",
         "pkg:cargo/zbus_names@4.3.5",
-        "pkg:cargo/zvariant@5.15.1",
-        "pkg:cargo/zvariant_utils@4.2.0"
+        "pkg:cargo/zvariant@5.15.2",
+        "pkg:cargo/zvariant_utils@4.2.1"
       ],
-      "ref": "pkg:cargo/zbus_macros@5.19.0"
+      "ref": "pkg:cargo/zbus_macros@5.19.2"
     },
     {
       "dependsOn": [
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/winnow@1.0.5",
-        "pkg:cargo/zvariant@5.15.1"
+        "pkg:cargo/zvariant@5.15.2"
       ],
       "ref": "pkg:cargo/zbus_names@4.3.5"
     },
@@ -17933,9 +17903,9 @@
         "pkg:cargo/winnow@1.0.5",
         "pkg:cargo/zcheapstr@1.4.0",
         "pkg:cargo/zvariant_derive@5.15.1",
-        "pkg:cargo/zvariant_utils@4.2.0"
+        "pkg:cargo/zvariant_utils@4.2.1"
       ],
-      "ref": "pkg:cargo/zvariant@5.15.1"
+      "ref": "pkg:cargo/zvariant@5.15.2"
     },
     {
       "dependsOn": [
@@ -17943,7 +17913,7 @@
         "pkg:cargo/proc-macro2@1.0.107",
         "pkg:cargo/quote@1.0.47",
         "pkg:cargo/syn@3.0.10",
-        "pkg:cargo/zvariant_utils@4.2.0"
+        "pkg:cargo/zvariant_utils@4.2.1"
       ],
       "ref": "pkg:cargo/zvariant_derive@5.15.1"
     },
@@ -17955,7 +17925,7 @@
         "pkg:cargo/syn@3.0.10",
         "pkg:cargo/winnow@1.0.5"
       ],
-      "ref": "pkg:cargo/zvariant_utils@4.2.0"
+      "ref": "pkg:cargo/zvariant_utils@4.2.1"
     }
   ],
   "metadata": {

@@ -109,7 +109,7 @@ ring = "0.17.14"
 x509-parser = "0.18.1"
 ipnet = { version = "2.12.3", features = ["serde"] }
 if-addrs = "0.16.0"
-time = "0.3.45"
+time = "0.3.55"
 async-trait = "0.1.92"
 tauri = { version = "2.13.1", features = ["tray-icon"] }
 tauri-build = "2.8.1"
