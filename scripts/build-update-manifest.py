@@ -56,7 +56,7 @@ def classify(name: str) -> tuple[str, str, str] | None:
 
     if kind in {"deb", "rpm"}:
         platform_name = "linux"
-    elif kind in {"msi", "nsis", "zip"} and "windows" in lowered:
+    elif kind in {"msi", "nsis"} or (kind == "zip" and "windows" in lowered):
         platform_name = "windows"
     elif kind in {"dmg", "pkg"}:
         platform_name = "macos"
