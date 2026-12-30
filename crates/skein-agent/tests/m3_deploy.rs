@@ -86,14 +86,93 @@ fn generate_key(path: &Path) {
     set_mode(path, 0o600);
 }
 
-async fn wait_port_open(port: u16) {
+fn render_sshd_config(
+    port: u16,
+    host_key: &Path,
+    pid_file: &Path,
+    username: &str,
+    per_source_penalties: bool,
+) -> String {
+    let per_source_penalties = if per_source_penalties {
+        "PerSourcePenalties no\n"
+    } else {
+        ""
+    };
+    format!(
+        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile .ssh/authorized_keys\nPasswordAuthentication yes\nPubkeyAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPermitRootLogin no\nAllowTcpForwarding yes\nSubsystem sftp internal-sftp\nStrictModes yes\nAllowUsers {username}\n{per_source_penalties}LogLevel ERROR\n",
+        host_key.display(),
+        pid_file.display()
+    )
+}
+
+fn write_sshd_config(
+    sshd: &Path,
+    config_path: &Path,
+    port: u16,
+    host_key: &Path,
+    pid_file: &Path,
+    username: &str,
+) {
+    let fallback = render_sshd_config(port, host_key, pid_file, username, false);
+    let candidate = render_sshd_config(port, host_key, pid_file, username, true);
+    std::fs::write(config_path, candidate).unwrap();
+    set_mode(config_path, 0o600);
+    let supported = std::process::Command::new(sshd)
+        .args(["-T", "-f", config_path.to_str().unwrap()])
+        .output()
+        .expect("run sshd -T to probe PerSourcePenalties support")
+        .status
+        .success();
+    if !supported {
+        // OpenSSH < 9.8 rejects PerSourcePenalties (and has no per-source
+        // penalties to disable); 9.8+ keeps `no` so failed authentication
+        // attempts in tests are not delayed by the default penalty.
+        std::fs::write(config_path, fallback).unwrap();
+        set_mode(config_path, 0o600);
+    }
+}
+
+fn sshd_start_error(port: u16, status: &str, stderr_path: &Path) -> String {
+    let stderr = std::fs::read_to_string(stderr_path)
+        .unwrap_or_else(|error| format!("<failed to read {}: {error}>", stderr_path.display()));
+    let stderr = stderr.trim_end();
+    let stderr = if stderr.is_empty() { "<empty>" } else { stderr };
+    format!(
+        "sshd port {port} did not open ({status})\nsshd stderr ({}):\n{stderr}",
+        stderr_path.display()
+    )
+}
+
+async fn wait_port_open(port: u16, child: &mut Child, stderr_path: &Path) -> Result<(), String> {
     for _ in 0..200 {
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return;
+            return Ok(());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Err(sshd_start_error(
+                    port,
+                    &format!("sshd {status}"),
+                    stderr_path,
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return Err(sshd_start_error(
+                    port,
+                    &format!("failed to query sshd status: {error}"),
+                    stderr_path,
+                ));
+            }
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("sshd port {port} did not open");
+    let status = match child.try_wait() {
+        Ok(Some(status)) => format!("sshd {status}"),
+        Ok(None) => "sshd still running after 4s".to_owned(),
+        Err(error) => format!("failed to query sshd status: {error}"),
+    };
+    Err(sshd_start_error(port, &status, stderr_path))
 }
 
 struct TestSshServer {
@@ -182,13 +261,15 @@ impl TestSshServer {
         generate_key(&host_key);
         let port = free_tcp_port();
         let config_path = root.join("sshd_config");
-        let config = format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile .ssh/authorized_keys\nPasswordAuthentication yes\nPubkeyAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPermitRootLogin no\nAllowTcpForwarding yes\nSubsystem sftp internal-sftp\nStrictModes yes\nAllowUsers {username}\nPerSourcePenalties no\nLogLevel ERROR\n",
-            host_key.display(),
-            root.join("sshd.pid").display()
+        let pid_file = root.join("sshd.pid");
+        write_sshd_config(
+            Path::new("/usr/sbin/sshd"),
+            &config_path,
+            port,
+            &host_key,
+            &pid_file,
+            &username,
         );
-        std::fs::write(&config_path, config).unwrap();
-        set_mode(&config_path, 0o600);
         let mut server = Self {
             root: root.clone(),
             home,
@@ -206,17 +287,26 @@ impl TestSshServer {
     }
 
     async fn start_sshd(&mut self) {
+        let stderr_path = self.root.join("sshd.stderr.log");
+        let _ = std::fs::remove_file(&stderr_path);
+        let stderr = std::fs::File::create(&stderr_path).expect("create sshd stderr log");
         let mut command = Command::new("/usr/sbin/sshd");
         command
             .args(["-D", "-e", "-f", self.config_path.to_str().unwrap()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::from(stderr))
             .process_group(0);
         let child = command.spawn().expect("spawn sshd");
         self.process_group = child.id().map(|pid| pid as i32);
         self.child = Some(child);
-        wait_port_open(self.port).await;
+        let result = {
+            let child = self.child.as_mut().expect("sshd child");
+            wait_port_open(self.port, child, &stderr_path).await
+        };
+        if let Err(error) = result {
+            panic!("{error}");
+        }
     }
 
     async fn cleanup(mut self) {
@@ -615,4 +705,38 @@ async fn node_deploy_uploads_enrolls_starts_cancels_and_audits() {
     ssh.cleanup().await;
     daemon.shutdown().await.unwrap();
     server.shutdown().await;
+}
+
+#[test]
+fn sshd_config_uses_per_source_penalties_only_when_supported() {
+    let temp = TempDir::new().unwrap();
+    let config_path = temp.path().join("sshd_config");
+    let host_key = temp.path().join("host_key_ed25519");
+    let pid_file = temp.path().join("sshd.pid");
+
+    let legacy = temp.path().join("sshd-legacy");
+    std::fs::write(
+        &legacy,
+        "#!/bin/sh\nif grep -q PerSourcePenalties \"$3\"; then\n  echo 'Bad configuration option: PerSourcePenalties' >&2\n  exit 255\nfi\nexit 0\n",
+    )
+    .unwrap();
+    set_mode(&legacy, 0o755);
+    write_sshd_config(&legacy, &config_path, 2222, &host_key, &pid_file, "deploy");
+    let config = std::fs::read_to_string(&config_path).unwrap();
+    assert!(
+        !config.contains("PerSourcePenalties"),
+        "legacy sshd rejected PerSourcePenalties but config kept it:\n{config}"
+    );
+    assert!(config.contains("Port 2222\n"));
+    assert!(config.contains("LogLevel ERROR\n"));
+
+    let modern = temp.path().join("sshd-modern");
+    std::fs::write(&modern, "#!/bin/sh\nexit 0\n").unwrap();
+    set_mode(&modern, 0o755);
+    write_sshd_config(&modern, &config_path, 2222, &host_key, &pid_file, "deploy");
+    let config = std::fs::read_to_string(&config_path).unwrap();
+    assert!(
+        config.contains("PerSourcePenalties no\n"),
+        "modern sshd supports PerSourcePenalties but config omitted it:\n{config}"
+    );
 }
