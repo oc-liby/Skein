@@ -107,9 +107,8 @@ pub(crate) fn normalize_binary_target_platform(
         Some(raw) => match raw.to_ascii_lowercase().as_str() {
             "linux" => Ok(Some("linux")),
             "windows" | "win32" => Ok(Some("windows")),
-            "macos" | "darwin" | "osx" => Ok(Some("macos")),
             _ => Err(SkeinError::validation(format!(
-                "unsupported target platform `{raw}`; expected linux, windows or macos"
+                "unsupported target platform `{raw}`; expected linux or windows"
             ))),
         },
     }
@@ -138,12 +137,6 @@ pub(crate) fn bundled_binary_directories() -> Vec<PathBuf> {
             directories.push(prefix.join("bin").join("linux"));
             directories.push(prefix.join("resources"));
             directories.push(prefix.join("resources").join("linux"));
-            if cfg!(target_os = "macos") {
-                directories.push(prefix.join("Resources"));
-                directories.push(prefix.join("Resources").join("linux"));
-                directories.push(prefix.join("Helpers"));
-                directories.push(prefix.join("Helpers").join("linux"));
-            }
         }
     }
     if let Some(path_var) = std::env::var_os("PATH") {
@@ -258,7 +251,6 @@ fn ensure_binary_platform(
     {
         let detail = match actual {
             "windows" => "a Windows PE executable",
-            "macos" => "a macOS Mach-O executable",
             "linux" => "a Linux ELF executable",
             _ => "an unsupported executable",
         };
@@ -322,17 +314,6 @@ pub(crate) fn detect_agent_binary_platform(path: &Path) -> SkeinResult<&'static 
     }
     if head == b"\x7FELF" {
         return Ok("linux");
-    }
-    if matches!(
-        head,
-        [0xFE, 0xED, 0xFA, 0xCE]
-            | [0xCE, 0xFA, 0xED, 0xFE]
-            | [0xFE, 0xED, 0xFA, 0xCF]
-            | [0xCF, 0xFA, 0xED, 0xFE]
-            | [0xCA, 0xFE, 0xBA, 0xBE]
-            | [0xBE, 0xBA, 0xFE, 0xCA]
-    ) {
-        return Ok("macos");
     }
     Err(SkeinError::validation(format!(
         "cannot determine platform of binary {} from its file header",
@@ -1518,10 +1499,6 @@ mod tests {
         let pe = directory.path().join("agent-windows.exe");
         std::fs::write(&pe, b"MZwindows").unwrap();
         assert_eq!(detect_agent_binary_platform(&pe).unwrap(), "windows");
-
-        let macho = directory.path().join("agent-macos");
-        std::fs::write(&macho, [0xCF_u8, 0xFA, 0xED, 0xFE, b'm', b'a', b'c']).unwrap();
-        assert_eq!(detect_agent_binary_platform(&macho).unwrap(), "macos");
 
         let unknown = directory.path().join("agent-unknown");
         std::fs::write(&unknown, b"not-a-binary").unwrap();

@@ -1312,7 +1312,7 @@ impl NetworkManager {
                 "Stop the background Agent with `{}` (or `skein-agent stop` with the default data directory).",
                 plan.stop_command_hint
             ),
-            "Remote SSH one-click deployment supports only a Linux Agent from a Linux host onto a Linux target; Windows/macOS targets should copy this single executable and run the start command."
+            "Remote SSH one-click deployment supports only a Linux Agent from a Linux host onto a Linux target; Windows targets should copy this single executable and run the start command."
                 .to_owned(),
         ];
         Ok(NodeAgentExportResult {
@@ -2279,28 +2279,6 @@ mod tests {
         );
         assert_eq!(plan.stop_command_hint, "skein-agent.exe stop");
         assert_eq!(plan.file_name, "skein-agent.exe");
-
-        let macho_binary = directory.path().join("skein-agent-macos");
-        std::fs::write(&macho_binary, [0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]).unwrap();
-        let plan = manager
-            .plan_agent_export(&export_params(
-                &macho_binary,
-                Some("macos"),
-                &ca_pem,
-                &output_dir,
-            ))
-            .unwrap();
-        assert_eq!(plan.platform, "macos");
-        assert_eq!(
-            plan.default_data_dir,
-            "~/Library/Application Support/Skein/Agent"
-        );
-        assert_eq!(
-            plan.log_file_hint,
-            "~/Library/Application Support/Skein/Agent/logs/agent.log"
-        );
-        assert_eq!(plan.stop_command_hint, "./skein-agent stop");
-        assert_eq!(plan.file_name, "skein-agent");
     }
 
     fn server_params() -> NetworkServerCreateParams {

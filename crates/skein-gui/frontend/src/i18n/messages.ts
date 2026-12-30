@@ -1514,7 +1514,7 @@ export const zh = {
   "network.wizard.agentBinaryOverride": "Agent 二进制路径覆盖（可选）",
   "network.wizard.agentBinaryOverrideHint": "留空使用随包 skein-agent / skein-agent.exe。",
   "network.wizard.singleBinaryNote":
-    "Agent 是单个原生二进制（Windows 为 skein-agent.exe，已内嵌 Wintun，首次启用 TUN 自动释放到数据目录；Linux/macOS 为 skein-agent），无需 ZIP、配置文件、安装脚本或同目录 DLL；--background 后台运行不弹控制台窗口。",
+    "Agent 是单个原生二进制（Windows 为 skein-agent.exe，已内嵌 Wintun，首次启用 TUN 自动释放到数据目录；Linux 为 skein-agent），无需 ZIP、配置文件、安装脚本或同目录 DLL；--background 后台运行不弹控制台窗口。",
   "network.wizard.generateAgent": "生成 Agent 单文件",
   "network.wizard.generatingAgent": "正在生成…",
   "network.wizard.exportReady": "单文件 Agent 已生成",
@@ -1531,7 +1531,7 @@ export const zh = {
   "network.wizard.sshDeploy": "部署单文件 Agent",
   "network.wizard.deploying": "部署中…",
   "network.wizard.sshDeployNote":
-    "只上传单个二进制并通过 stdin 传递注册令牌，不落地配置或脚本；单文件 SSH 部署当前仅支持 Linux 主机导出的 Linux Agent 部署到 Linux 目标（平台不一致会在连接前明确失败，目标架构也需匹配），需要 TUN 时优先选择系统级后台（sudo）。Windows/macOS Agent 请复制单文件到目标机运行启动命令。",
+    "只上传单个二进制并通过 stdin 传递注册令牌，不落地配置或脚本；单文件 SSH 部署当前仅支持 Linux 主机导出的 Linux Agent 部署到 Linux 目标（平台不一致会在连接前明确失败，目标架构也需匹配），需要 TUN 时优先选择系统级后台（sudo）。Windows Agent 请复制单文件到目标机运行启动命令。",
   "network.wizard.deploySuccess": "单文件 Agent 已部署并在后台启动",
   "network.wizard.deployUploadedOnly": "单文件 Agent 已上传（尚未启动）",
   "network.wizard.deployUploadedOnlyMessage":
@@ -1607,7 +1607,7 @@ export const zh = {
   "network.wizard.pageAdvancedHint": "对端路径、代理状态与路径变化事件",
   "network.wizard.installCommandTitle": "跨平台安装命令（服务托管）",
   "network.wizard.installCommandDesc":
-    "Windows 推荐直接使用第 2 步的单文件后台方式；Linux/macOS 可选 systemd 或 LaunchAgent 托管。命令含一次性令牌，请按秘密处理。",
+    "Windows 推荐直接使用第 2 步的单文件后台方式；Linux 可选 systemd 托管。命令含一次性令牌，请按秘密处理。",
   "network.wizard.generatingInstall": "生成中…",
 
   "forward.title": "P2P 内网穿透",
@@ -3428,7 +3428,7 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.agentBinaryOverride": "Agent binary path override (optional)",
   "network.wizard.agentBinaryOverrideHint": "Leave empty to use the bundled skein-agent / skein-agent.exe.",
   "network.wizard.singleBinaryNote":
-    "The Agent is one native binary (skein-agent.exe on Windows embeds Wintun and extracts it to the data directory on first TUN use; skein-agent on Linux/macOS); no ZIP, config file, install script or sibling DLL is required, and --background opens no console window.",
+    "The Agent is one native binary (skein-agent.exe on Windows embeds Wintun and extracts it to the data directory on first TUN use; skein-agent on Linux); no ZIP, config file, install script or sibling DLL is required, and --background opens no console window.",
   "network.wizard.generateAgent": "Generate single-file Agent",
   "network.wizard.generatingAgent": "Generating…",
   "network.wizard.exportReady": "Single-file Agent generated",
@@ -3445,7 +3445,7 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.sshDeploy": "Deploy single-file Agent",
   "network.wizard.deploying": "Deploying…",
   "network.wizard.sshDeployNote":
-    "Uploads only the single binary and passes the token on stdin; no config or script is left on the host. Single-binary SSH deploy currently supports only a Linux Agent from a Linux host onto a Linux target (platform mismatches fail before upload and architectures must match); choose system background (sudo) when TUN is required. For Windows/macOS Agents, copy the single file and run the start command on the target.",
+    "Uploads only the single binary and passes the token on stdin; no config or script is left on the host. Single-binary SSH deploy currently supports only a Linux Agent from a Linux host onto a Linux target (platform mismatches fail before upload and architectures must match); choose system background (sudo) when TUN is required. For Windows Agents, copy the single file and run the start command on the target.",
   "network.wizard.deploySuccess": "Single-file Agent deployed and running in the background",
   "network.wizard.deployUploadedOnly": "Single-file Agent uploaded (not started)",
   "network.wizard.deployUploadedOnlyMessage":
@@ -3524,7 +3524,7 @@ export const en: Record<MessageKey, string> = {
   "network.wizard.pageAdvancedHint": "Peer paths, proxy state and path change events",
   "network.wizard.installCommandTitle": "Cross-platform install command (service managed)",
   "network.wizard.installCommandDesc":
-    "On Windows prefer the single-file background flow in step 2; on Linux/macOS you can use a systemd or LaunchAgent unit. The generated command contains a one-time token and must be treated as a secret.",
+    "On Windows prefer the single-file background flow in step 2; on Linux you can use a systemd unit. The generated command contains a one-time token and must be treated as a secret.",
   "network.wizard.generatingInstall": "Generating…",
 
   "forward.title": "P2P Tunneling",

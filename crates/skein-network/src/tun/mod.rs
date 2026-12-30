@@ -1,8 +1,8 @@
 //! Virtual network interface abstraction and platform implementations.
 //!
 //! Linux uses a real `/dev/net/tun` device with a host route scoped strictly
-//! to the virtual CIDR. Windows uses Wintun via dynamic loading, and macOS
-//! uses utun. No implementation ever installs a default route.
+//! to the virtual CIDR. Windows uses Wintun via dynamic loading. No
+//! implementation ever installs a default route.
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -14,9 +14,7 @@ use skein_types::{SkeinError, SkeinResult, network::VirtualInterfaceState};
 
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod unsupported;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -103,11 +101,7 @@ pub async fn create(options: VirtualInterfaceOptions) -> SkeinResult<Arc<dyn Vir
     {
         windows::create(options).await
     }
-    #[cfg(target_os = "macos")]
-    {
-        macos::create(options).await
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         unsupported::create(options).await
     }
@@ -124,11 +118,7 @@ pub fn tun_available() -> bool {
     {
         true
     }
-    #[cfg(target_os = "macos")]
-    {
-        true
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         false
     }

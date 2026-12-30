@@ -634,14 +634,6 @@ fn inspect_linux_server_elf(path: &Path) -> SkeinResult<(&'static str, u64)> {
             path.display()
         )));
     }
-    if header.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
-        || header.starts_with(&[0xfe, 0xed, 0xfa, 0xcf])
-    {
-        return Err(SkeinError::validation(format!(
-            "skein-server binary {} is a macOS Mach-O executable; Linux VPS deployment requires a Linux ELF binary",
-            path.display()
-        )));
-    }
     if !header.starts_with(b"\x7fELF") {
         return Err(SkeinError::validation(format!(
             "skein-server binary {} is not a Linux ELF executable",
@@ -902,11 +894,6 @@ mod tests {
         std::fs::write(&pe, b"MZfake-windows-binary").unwrap();
         let error = validate_server_deploy_request(&test_params(&pe)).unwrap_err();
         assert!(error.message.contains("Windows PE"));
-
-        let macho = directory.path().join("skein-server-macos");
-        std::fs::write(&macho, [0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]).unwrap();
-        let error = validate_server_deploy_request(&test_params(&macho)).unwrap_err();
-        assert!(error.message.contains("Mach-O"));
     }
 
     #[test]
