@@ -53,6 +53,7 @@ def load_metadata() -> dict:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=ROOT,
     )
     return json.loads(result.stdout)
@@ -77,7 +78,7 @@ def find_manifest(registries: list[Path], name: str, version: str) -> Path | Non
 
 def manifest_metadata(manifest: Path) -> dict:
     try:
-        data = tomllib.loads(manifest.read_text())
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     except Exception:
         return {}
     package = data.get("package") or {}
@@ -91,7 +92,7 @@ def manifest_metadata(manifest: Path) -> dict:
 
 def manifest_dependency_names(manifest: Path) -> set[str]:
     try:
-        data = tomllib.loads(manifest.read_text())
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
     except Exception:
         return set()
     names: set[str] = set()
@@ -142,10 +143,12 @@ def license_summary(package: dict) -> str:
 
 
 def load_components(metadata: dict) -> tuple[list[dict], dict[tuple[str, str], set[str]]]:
-    lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
+    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
     registries = registry_roots()
     extra = (
-        json.loads(EXTRA_LICENSES.read_text()) if EXTRA_LICENSES.is_file() else {}
+        json.loads(EXTRA_LICENSES.read_text(encoding="utf-8"))
+        if EXTRA_LICENSES.is_file()
+        else {}
     )
     meta_by_key = {
         (package["name"], package["version"]): package
@@ -440,7 +443,7 @@ def main() -> int:
     if args.check:
         failures = []
         for path, expected in [(LICENSE_FILE, licenses), (SBOM_FILE, sbom_text)]:
-            if not path.is_file() or path.read_text() != expected:
+            if not path.is_file() or path.read_text(encoding="utf-8") != expected:
                 failures.append(str(path.relative_to(ROOT)))
         if failures:
             print(
@@ -459,8 +462,8 @@ def main() -> int:
         print("supply-chain files are up to date")
         return 0
 
-    LICENSE_FILE.write_text(licenses)
-    SBOM_FILE.write_text(sbom_text)
+    LICENSE_FILE.write_text(licenses, encoding="utf-8")
+    SBOM_FILE.write_text(sbom_text, encoding="utf-8")
     print(f"wrote {LICENSE_FILE.relative_to(ROOT)} ({len(third_party)} packages)")
     print(f"wrote {SBOM_FILE.relative_to(ROOT)}")
     if unknown and not args.allow_unknown:
