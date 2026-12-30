@@ -41,6 +41,7 @@ jobs:
           npm ci --prefix crates/skein-gui/frontend
           npm run typecheck --prefix crates/skein-gui/frontend
           npm test --prefix crates/skein-gui/frontend
+          npm run build --prefix crates/skein-gui/frontend
       - name: Rust checks
         run: |
           cargo fmt --all -- --check
