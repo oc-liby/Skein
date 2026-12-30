@@ -506,7 +506,7 @@ function Invoke-MsiVerification {
         Add-Result "MsiFiles" $(if ($missing.Count -eq 0) { "PASS" } else { "FAIL" }) $(if ($missing.Count -eq 0) { "all payload files present under $installDir" } else { "missing: " + ($missing -join ",") })
 
         $entries = Get-SkeinMachineUninstallEntries
-        $registryOk = [bool]($entries | Where-Object { $_.DisplayVersion -eq "0.1.0" -and $_.InstallLocation -like "*Program Files*" })
+        $registryOk = [bool]($entries | Where-Object { $_.DisplayVersion -eq "0.1.1" -and $_.InstallLocation -like "*Program Files*" })
         Add-Result "MsiRegistry" $(if ($registryOk) { "PASS" } else { "FAIL" }) ("entries=" + (($entries | ForEach-Object { $_.DisplayName + "@" + $_.DisplayVersion + "@" + $_.InstallLocation }) -join "; "))
 
         $uninstallLog = Join-Path $TempRoot "msi-uninstall.log"
