@@ -1567,6 +1567,8 @@ enum ExecInterrupt {
     TimedOut,
 }
 
+const TERMINAL_OUTPUT_DRAIN_GRACE: Duration = Duration::from_millis(100);
+
 /// Runs an SSH exec request on an already opened session channel. Output is
 /// capped per stream while continuing to drain the remote channel so the
 /// remote process is never blocked by local backpressure.
@@ -1620,6 +1622,9 @@ pub async fn execute_channel_with_input(
     let mut exit_status = None;
     let mut exit_signal = None;
     let mut request_failed = false;
+    let mut terminal_status_received = false;
+    let mut output_eof_received = false;
+    let mut output_drain_deadline: Option<tokio::time::Instant> = None;
 
     loop {
         let cancel_future = async {
@@ -1635,6 +1640,12 @@ pub async fn execute_channel_with_input(
                     ExecInterrupt::TimedOut
                 }
                 None => std::future::pending::<ExecInterrupt>().await,
+            }
+        };
+        let output_drain_future = async {
+            match output_drain_deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending::<()>().await,
             }
         };
 
@@ -1653,6 +1664,9 @@ pub async fn execute_channel_with_input(
                 let _ = channel.close().await;
                 return Err(interrupt_error(interrupt));
             }
+            _ = output_drain_future => {
+                break;
+            }
             message = channel.wait() => {
                 let Some(message) = message else {
                     break;
@@ -1670,6 +1684,11 @@ pub async fn execute_channel_with_input(
                         } else {
                             stdout_truncated = true;
                         }
+                        if terminal_status_received {
+                            output_drain_deadline = Some(
+                                tokio::time::Instant::now() + TERMINAL_OUTPUT_DRAIN_GRACE,
+                            );
+                        }
                     }
                     ChannelMsg::ExtendedData { data, ext: 1 } => {
                         stderr_bytes = stderr_bytes.saturating_add(data.len() as u64);
@@ -1683,22 +1702,50 @@ pub async fn execute_channel_with_input(
                         } else {
                             stderr_truncated = true;
                         }
+                        if terminal_status_received {
+                            output_drain_deadline = Some(
+                                tokio::time::Instant::now() + TERMINAL_OUTPUT_DRAIN_GRACE,
+                            );
+                        }
                     }
                     ChannelMsg::ExitStatus { exit_status: status } => {
                         exit_status = Some(status);
+                        terminal_status_received = true;
+                        if output_eof_received {
+                            break;
+                        }
+                        output_drain_deadline.get_or_insert_with(|| {
+                            tokio::time::Instant::now() + TERMINAL_OUTPUT_DRAIN_GRACE
+                        });
                     }
                     ChannelMsg::ExitSignal { signal_name, .. } => {
                         exit_signal = Some(format!("{signal_name:?}"));
+                        terminal_status_received = true;
+                        if output_eof_received {
+                            break;
+                        }
+                        output_drain_deadline.get_or_insert_with(|| {
+                            tokio::time::Instant::now() + TERMINAL_OUTPUT_DRAIN_GRACE
+                        });
                     }
                     ChannelMsg::Failure => {
                         request_failed = true;
                     }
-                    ChannelMsg::Success | ChannelMsg::Eof => {}
+                    ChannelMsg::Success => {}
+                    ChannelMsg::Eof => {
+                        output_eof_received = true;
+                        if terminal_status_received {
+                            break;
+                        }
+                    }
                     ChannelMsg::Close => break,
                     _ => {}
                 }
             }
         }
+    }
+    if terminal_status_received {
+        let _ = channel.close().await;
     }
 
     if request_failed

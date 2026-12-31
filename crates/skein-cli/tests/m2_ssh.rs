@@ -414,6 +414,74 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_returns_after_command_exits_with_detached_background_process() {
+    let server = TestSshServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let daemon = start_daemon(&dir, None).await;
+
+    let credential = import_password(&dir, "Background exec password", &server.password).await;
+    let host_id = create_host(
+        &dir,
+        &server,
+        "Background exec host",
+        Some(&credential),
+        None,
+        "accept_new",
+        &[],
+    )
+    .await;
+
+    let started = Instant::now();
+    let inherited_fd = run_cli(
+        &dir,
+        &[
+            "--json",
+            "exec",
+            "--host",
+            &host_id,
+            "--wait-timeout-ms",
+            "5000",
+            "--command",
+            "setsid nohup sleep 30 & echo inherited-fd",
+        ],
+        None,
+    )
+    .await;
+    let inherited_value = inherited_fd.expect_ok();
+    let inherited_operation = &inherited_value["result"];
+    assert_eq!(inherited_operation["status"], "succeeded");
+    assert_eq!(inherited_operation["result"]["stdout"], "inherited-fd\n");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "exec waited for a detached background process: {:?}",
+        started.elapsed()
+    );
+
+    let redirected = run_cli(
+        &dir,
+        &[
+            "--json",
+            "exec",
+            "--host",
+            &host_id,
+            "--wait-timeout-ms",
+            "5000",
+            "--command",
+            "setsid nohup sleep 30 >/dev/null 2>&1 </dev/null & echo redirected",
+        ],
+        None,
+    )
+    .await;
+    let redirected_value = redirected.expect_ok();
+    let redirected_operation = &redirected_value["result"];
+    assert_eq!(redirected_operation["status"], "succeeded");
+    assert_eq!(redirected_operation["result"]["stdout"], "redirected\n");
+
+    daemon.shutdown().await.unwrap();
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ssh_connect_timeout_and_algorithm_config_validation() {
     let dir = TempDir::new().unwrap();
     let daemon = start_daemon(&dir, None).await;
