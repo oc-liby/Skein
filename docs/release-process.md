@@ -8,14 +8,14 @@
 
   | 文件 | 平台与用途 |
   | --- | --- |
-  | `skein-server-<version>-linux-x64` | Linux x86_64 musl 静态单文件服务器端 |
-  | `skein-<version>-linux-x64` | Linux x86_64 musl 静态单文件客户端 CLI |
-  | `skein-daemon-<version>-linux-x64` | Linux x86_64 musl 静态单文件客户端 daemon |
-  | `skein-agent-<version>-linux-x64` | Linux x86_64 musl 静态单文件节点 Agent |
-  | `skein-agent-<version>-windows-x64.exe` | Windows x64 节点 Agent |
-  | `Skein_<version>_x64-setup.exe` | Windows GUI NSIS 安装程序 |
-  | `Skein_<version>_x64_zh-CN.msi` | Windows GUI 简体中文 MSI 安装程序 |
-  | `skein-<version>-windows-x64.zip` | Windows GUI 便携 ZIP |
+  | `skein-server-<version>-linux-x86_64` | Linux x86_64 musl 静态单文件服务器端 |
+  | `skein-<version>-linux-x86_64` | Linux x86_64 musl 静态单文件客户端 CLI |
+  | `skein-daemon-<version>-linux-x86_64` | Linux x86_64 musl 静态单文件客户端 daemon |
+  | `skein-agent-<version>-linux-x86_64` | Linux x86_64 musl 静态单文件节点 Agent |
+  | `skein-agent-<version>-windows-x86_64.exe` | Windows x86_64 节点 Agent |
+  | `Skein_<version>_windows-x86_64-setup.exe` | Windows GUI NSIS 安装程序 |
+  | `Skein_<version>_windows-x86_64_zh-CN.msi` | Windows GUI 简体中文 MSI 安装程序 |
+  | `skein-<version>-windows-x86_64.zip` | Windows GUI 便携 ZIP |
   | `SHA256SUMS` | 上述 8 个资产的 SHA-256 校验和 |
 
 - 不发布 `.deb`、`.tar.gz`、`en-US.msi`、`README.md`、`sbom.cdx.json`、`THIRD_PARTY_LICENSES.md`、`RELEASE_NOTES.md`、`update-manifest.json`（及其签名）或 `SHA256SUMS.asc`；
@@ -43,13 +43,13 @@ cargo build --release --locked --target x86_64-unknown-linux-musl \
   -p skein-agent -p skein-server -p skein-daemon -p skein-cli
 mkdir -p dist/linux dist/linux-sidecars
 install -m 0755 target/x86_64-unknown-linux-musl/release/skein-server \
-  "dist/linux/skein-server-${VERSION}-linux-x64"
+  "dist/linux/skein-server-${VERSION}-linux-x86_64"
 install -m 0755 target/x86_64-unknown-linux-musl/release/skein \
-  "dist/linux/skein-${VERSION}-linux-x64"
+  "dist/linux/skein-${VERSION}-linux-x86_64"
 install -m 0755 target/x86_64-unknown-linux-musl/release/skein-daemon \
-  "dist/linux/skein-daemon-${VERSION}-linux-x64"
+  "dist/linux/skein-daemon-${VERSION}-linux-x86_64"
 install -m 0755 target/x86_64-unknown-linux-musl/release/skein-agent \
-  "dist/linux/skein-agent-${VERSION}-linux-x64"
+  "dist/linux/skein-agent-${VERSION}-linux-x86_64"
 ```
 
 原始文件名的四个二进制同时复制到 `dist/linux-sidecars/`，供 Windows 打包作为随包 Linux sidecar 使用：
@@ -101,8 +101,8 @@ $env:SKEIN_WINDOWS_CERT_THUMBPRINT = "<thumbprint>"
    - NSIS：`currentUser`、中英语言选择、WebView2 `downloadBootstrapper`（静默）、`deploy/windows/nsis-hooks.nsh`；
    - MSI：WiX 仅配置 `zh-CN`，`allowDowngrades=false`，不再生成 `en-US.msi`；
 6. 可选 `scripts/sign-windows.ps1` 签名并 `signtool verify`，签名目标包括 GUI 安装器与独立 Windows Agent；
-7. 复制便携 zip、NSIS 安装器、中文 MSI，并把 `target\release\skein-agent.exe` 复制为 `skein-agent-<version>-windows-x64.exe`；本地同时生成 `dist/windows/SHA256SUMS.txt` 供手工校验；
-8. Release 工作流只上传 `Skein_*_x64-setup.exe`、`Skein_*_x64_zh-CN.msi`、`skein-*-windows-x64.zip` 与 `skein-agent-*-windows-x64.exe` 四项，本地的 `SHA256SUMS.txt` 不进入 Release；最终发布由 publish job 统一生成 `SHA256SUMS`。
+7. 复制便携 zip、NSIS 安装器、中文 MSI，并把 `target\release\skein-agent.exe` 复制为 `skein-agent-<version>-windows-x86_64.exe`；本地同时生成 `dist/windows/SHA256SUMS.txt` 供手工校验；
+8. Release 工作流只上传 `Skein_*_windows-x86_64-setup.exe`、`Skein_*_windows-x86_64_zh-CN.msi`、`skein-*-windows-x86_64.zip` 与 `skein-agent-*-windows-x86_64.exe` 四项，本地的 `SHA256SUMS.txt` 不进入 Release；最终发布由 publish job 统一生成 `SHA256SUMS`。
 
 Windows 原生验证记录覆盖 NSIS currentUser 安装/覆盖升级/卸载、MSI `perMachine` 安装/卸载、便携 zip、WebView2 已预装时跳过引导、Named Pipe/令牌 ACL、GUI 生命周期、本机 PTY shell、SFTP 目录列表、目标侧代理引擎与服务绑定，以及单机 Wintun 网卡/IP/路由/MTU/metric/清理、WinSW 服务生命周期。本次资产收敛后的中文 MSI 与独立 Windows Agent 需在发布前重新打包并复跑 `scripts/verify-windows-admin.ps1`；仍未在 Windows 实机验证：Wintun 跨机数据面/代理路径、WebView2 引导器真实下载安装以及 Authenticode 验签（无签名证书）。
 

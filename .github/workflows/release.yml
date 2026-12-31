@@ -62,13 +62,13 @@ jobs:
             -p skein-agent -p skein-server -p skein-daemon -p skein-cli
           mkdir -p dist/linux dist/linux-sidecars
           install -m 0755 target/x86_64-unknown-linux-musl/release/skein-server \
-            "dist/linux/skein-server-${VERSION}-linux-x64"
+            "dist/linux/skein-server-${VERSION}-linux-x86_64"
           install -m 0755 target/x86_64-unknown-linux-musl/release/skein \
-            "dist/linux/skein-${VERSION}-linux-x64"
+            "dist/linux/skein-${VERSION}-linux-x86_64"
           install -m 0755 target/x86_64-unknown-linux-musl/release/skein-daemon \
-            "dist/linux/skein-daemon-${VERSION}-linux-x64"
+            "dist/linux/skein-daemon-${VERSION}-linux-x86_64"
           install -m 0755 target/x86_64-unknown-linux-musl/release/skein-agent \
-            "dist/linux/skein-agent-${VERSION}-linux-x64"
+            "dist/linux/skein-agent-${VERSION}-linux-x86_64"
           for binary in skein-agent skein-server skein-daemon skein; do
             install -m 0755 "target/x86_64-unknown-linux-musl/release/${binary}" \
               "dist/linux-sidecars/${binary}"
@@ -133,10 +133,10 @@ jobs:
         with:
           name: release-windows
           path: |
-            dist/windows/Skein_*_x64-setup.exe
-            dist/windows/Skein_*_x64_zh-CN.msi
-            dist/windows/skein-*-windows-x64.zip
-            dist/windows/skein-agent-*-windows-x64.exe
+            dist/windows/Skein_*_windows-x86_64-setup.exe
+            dist/windows/Skein_*_windows-x86_64_zh-CN.msi
+            dist/windows/skein-*-windows-x86_64.zip
+            dist/windows/skein-agent-*-windows-x86_64.exe
           if-no-files-found: error
 
   publish:
@@ -158,14 +158,14 @@ jobs:
           VERSION="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
           mkdir -p dist/release
           expected=(
-            "skein-server-${VERSION}-linux-x64"
-            "skein-${VERSION}-linux-x64"
-            "skein-daemon-${VERSION}-linux-x64"
-            "skein-agent-${VERSION}-linux-x64"
-            "skein-agent-${VERSION}-windows-x64.exe"
-            "Skein_${VERSION}_x64-setup.exe"
-            "Skein_${VERSION}_x64_zh-CN.msi"
-            "skein-${VERSION}-windows-x64.zip"
+            "skein-server-${VERSION}-linux-x86_64"
+            "skein-${VERSION}-linux-x86_64"
+            "skein-daemon-${VERSION}-linux-x86_64"
+            "skein-agent-${VERSION}-linux-x86_64"
+            "skein-agent-${VERSION}-windows-x86_64.exe"
+            "Skein_${VERSION}_windows-x86_64-setup.exe"
+            "Skein_${VERSION}_windows-x86_64_zh-CN.msi"
+            "skein-${VERSION}-windows-x86_64.zip"
           )
           for asset in "${expected[@]}"; do
             source_path="$(find downloaded -type f -name "${asset}" -print -quit)"
