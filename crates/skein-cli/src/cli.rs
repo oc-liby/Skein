@@ -1,5 +1,6 @@
 //! Command-line definitions for the `skein` local AI/human interface.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -20,8 +21,8 @@ pub struct Cli {
     /// Override the IPC endpoint (Unix socket, Windows pipe, or tcp://127.0.0.1:<port>).
     #[arg(long, global = true, env = "SKEIN_IPC_ENDPOINT")]
     pub ipc: Option<String>,
-    /// Per-request IPC timeout in milliseconds.
-    #[arg(long, global = true, default_value_t = 30_000)]
+    /// Local IPC request timeout in milliseconds (default: 30000; legacy alias: --timeout-ms).
+    #[arg(long = "ipc-timeout-ms", global = true, default_value_t = 30_000)]
     pub timeout_ms: u64,
     /// Validate and preview a mutating request without persisting changes.
     #[arg(long, global = true)]
@@ -33,17 +34,91 @@ pub struct Cli {
     pub command: Command,
 }
 
+pub fn normalize_legacy_ipc_timeout_args(args: Vec<OsString>) -> Vec<OsString> {
+    const GLOBAL_VALUE_OPTIONS: &[&str] = &[
+        "--data-dir",
+        "--ipc",
+        "--ipc-timeout-ms",
+        "--timeout-ms",
+        "--idempotency-key",
+    ];
+    let mut command_index = None;
+    let mut index = 1;
+    while index < args.len() {
+        let text = args[index].to_string_lossy();
+        if text == "--" {
+            break;
+        }
+        if text.starts_with('-') {
+            if !text.contains('=') && GLOBAL_VALUE_OPTIONS.contains(&text.as_ref()) {
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        command_index = Some(index);
+        break;
+    }
+    let network_test_index = command_index.and_then(|command_index| {
+        if args[command_index].to_str() != Some("network") {
+            return None;
+        }
+        let mut index = command_index + 1;
+        while index < args.len() {
+            let text = args[index].to_string_lossy();
+            if text == "--" {
+                return None;
+            }
+            if text.starts_with('-') {
+                if !text.contains('=') && GLOBAL_VALUE_OPTIONS.contains(&text.as_ref()) {
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+                continue;
+            }
+            return (text == "test").then_some(index);
+        }
+        None
+    });
+    let mut normalized = args;
+    for (index, arg) in normalized.iter_mut().enumerate().skip(1) {
+        let text = arg.to_string_lossy().into_owned();
+        if command_index.is_some_and(|command_index| index > command_index) && text == "--" {
+            break;
+        }
+        if network_test_index.is_some_and(|test_index| index > test_index) {
+            continue;
+        }
+        if text == "--timeout-ms" {
+            *arg = OsString::from("--ipc-timeout-ms");
+        } else if let Some(value) = text.strip_prefix("--timeout-ms=") {
+            *arg = OsString::from(format!("--ipc-timeout-ms={value}"));
+        }
+    }
+    normalized
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Query daemon health, storage, connections, and event sequence.
     Health,
+    /// Show the resolved IPC endpoint, daemon status, hosts, and sessions.
+    Status,
     /// Show product and protocol version capabilities.
     Version,
     /// Manage SSH host configurations.
+    #[command(
+        after_help = "Examples:\n  skein host list --search vps\n  skein host create --name \"VPS 43.161.223.60\" --hostname 43.161.223.60 --username root\n  skein --json host export --host tag:vps --output vps-hosts.json"
+    )]
     Host(Box<HostArgs>),
     /// Manage host groups.
     Group(Box<GroupArgs>),
-    /// Inspect, wait for, or cancel asynchronous operations.
+    /// Inspect, wait for, print logs from, or cancel asynchronous operations.
+    #[command(
+        after_help = "Examples:\n  skein operation wait op_... --wait-timeout-ms 60000\n  skein operation logs op_...\n  skein operation kill op_...\n  skein --json operation get op_...\n\nExec output is captured when the operation finishes; `operation logs` does not stream a running command."
+    )]
     Operation(OperationArgs),
     /// Subscribe to the realtime event stream (NDJSON with --json).
     Events(EventsArgs),
@@ -52,10 +127,19 @@ pub enum Command {
     /// Manage encrypted credentials (metadata-only; secrets are written once via stdin).
     Credential(CredentialArgs),
     /// Open and operate remote PTY sessions.
+    #[command(
+        after_help = "Examples:\n  skein session open host_...\n  skein session read ses_... --offset 0 --max-bytes 65536 --strip-ansi\n  skein --json session read ses_... --offset 0"
+    )]
     Session(SessionArgs),
     /// Execute a non-interactive command on a host or existing session.
+    #[command(
+        after_help = "Examples:\n  skein exec --host \"VPS 43.161.223.60\" --command 'uname -a'\n  skein exec --host ubuntu --command 'echo ok' --quiet\n  skein exec --hosts tag:vps --command 'uptime'\n  skein exec --host ubuntu --detach --command 'sleep 60'\n  skein exec --host ubuntu --shell-escape -- printf '%s\\n' 'hello world'\n  skein operation wait op_... --wait-timeout-ms 60000\n\n--host and --hosts accept host IDs, exact names, hostnames, tags, or explicit tag:<tag> references.\nTrailing `-- <args...>` is joined verbatim by default; --shell-escape applies POSIX shell quoting.\n--quiet/--raw writes only remote stdout/stderr and is incompatible with --json, --dry-run, --detach, and --hosts."
+    )]
     Exec(ExecArgs),
     /// Upload or download files over SFTP.
+    #[command(
+        after_help = "Examples:\n  skein sftp ls --host ubuntu /var/log --max-entries 200\n  skein sftp put --host ubuntu ./app.tar.gz /tmp/app.tar.gz --verify sha256\n  skein sftp put --host ubuntu --recursive ./dist /srv/app\n  skein sftp get --session ses_... --recursive /srv/app ./downloads"
+    )]
     Sftp(SftpArgs),
     /// Inspect or change daemon settings.
     Settings(SettingsArgs),
@@ -118,7 +202,7 @@ pub struct NetworkTestArgs {
     pub ca_file: Option<String>,
     #[arg(long = "network-id")]
     pub network_id: Option<String>,
-    #[arg(long = "timeout-ms")]
+    #[arg(id = "network_test_timeout_ms", long = "timeout-ms")]
     pub timeout_ms: Option<u64>,
 }
 
@@ -1164,11 +1248,15 @@ pub enum OperationCommand {
     /// Wait for an asynchronous operation to finish.
     Wait {
         id: String,
+        /// Wait timeout in milliseconds (default: 30000, max: 300000; separate from --ipc-timeout-ms).
         #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
         wait_timeout_ms: u64,
     },
-    /// Cancel a queued or running asynchronous operation.
+    /// Cancel (or kill) a queued or running asynchronous operation.
+    #[command(alias = "kill")]
     Cancel { id: String },
+    /// Print captured stdout/stderr of a completed exec operation.
+    Logs { id: String },
 }
 
 #[derive(Debug, Args)]
@@ -1370,6 +1458,9 @@ pub struct SessionReadArgs {
     pub offset: Option<u64>,
     #[arg(long = "max-bytes")]
     pub max_bytes: Option<u32>,
+    /// Remove ANSI/VT escape sequences from returned data; offsets remain raw stream offsets.
+    #[arg(long = "strip-ansi")]
+    pub strip_ansi: bool,
 }
 
 #[derive(Debug, Args)]
@@ -1397,28 +1488,40 @@ pub struct SessionResizeArgs {
 
 #[derive(Debug, Args)]
 pub struct ExecArgs {
-    /// Execute on a configured host (opens a dedicated SSH connection).
+    /// Execute on a configured host: host ID, exact name, hostname, tag, or `tag:<tag>` (opens a dedicated SSH connection).
     #[arg(long, conflicts_with = "session")]
     pub host: Option<String>,
+    /// Execute the same command on multiple host references (repeatable; IDs, names, hostnames, tags, or `tag:<tag>`).
+    #[arg(long = "hosts", value_name = "HOST_REF", conflicts_with_all = ["host", "session"])]
+    pub hosts: Vec<String>,
     /// Execute on an already-open session connection.
     #[arg(long, conflicts_with = "host")]
     pub session: Option<String>,
     /// Raw command string. Mutually exclusive with trailing `-- <args...>`.
     #[arg(long, conflicts_with = "args")]
     pub command: Option<String>,
-    /// Remote command timeout in milliseconds.
+    /// Remote command timeout in milliseconds (default: none; 1-86400000; separate from local --ipc-timeout-ms).
     #[arg(long = "exec-timeout-ms")]
     pub exec_timeout_ms: Option<u64>,
+    /// Maximum captured stdout+stderr bytes (1024-2097152; default: 1048576).
     #[arg(long = "max-output-bytes")]
     pub max_output_bytes: Option<u32>,
+    /// Remote output encoding (default: host encoding; e.g. utf-8, gbk, big5).
     #[arg(long)]
     pub encoding: Option<String>,
-    /// Return immediately and leave the operation running asynchronously.
-    #[arg(long)]
-    pub no_wait: bool,
+    /// Return immediately with a queryable operation ID (`--no-wait` is a legacy alias).
+    #[arg(long = "detach", visible_alias = "no-wait")]
+    pub detach: bool,
+    /// Print only remote stdout to stdout and remote stderr to stderr (alias: --raw); incompatible with --json, --dry-run, --detach, and --hosts.
+    #[arg(short = 'q', long = "quiet", visible_alias = "raw")]
+    pub quiet: bool,
+    /// POSIX-shell quote each trailing `-- <arg>` before joining (not for --command or PowerShell/cmd).
+    #[arg(long = "shell-escape")]
+    pub shell_escape: bool,
+    /// Operation wait timeout in milliseconds (default: 30000, max: 300000).
     #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
     pub wait_timeout_ms: u64,
-    /// Command words appended after `--` and joined with spaces verbatim.
+    /// Command words appended after `--`; joined verbatim by default, or POSIX-quoted with --shell-escape.
     #[arg(last = true, conflicts_with = "command")]
     pub args: Vec<String>,
 }
@@ -1457,6 +1560,7 @@ pub enum SftpCommand {
 
 #[derive(Debug, Args)]
 pub struct SftpListArgs {
+    /// Host ID, name, hostname, tag, or `tag:<tag>`.
     #[arg(long, conflicts_with = "session")]
     pub host: Option<String>,
     #[arg(long, conflicts_with = "host")]
@@ -1474,6 +1578,7 @@ pub struct SftpListArgs {
 
 #[derive(Debug, Args)]
 pub struct SftpPutArgs {
+    /// Host ID, name, hostname, tag, or `tag:<tag>`.
     #[arg(long, conflicts_with = "session")]
     pub host: Option<String>,
     #[arg(long, conflicts_with = "host")]
@@ -1492,6 +1597,9 @@ pub struct SftpPutArgs {
     pub no_overwrite: bool,
     #[arg(long = "rate-limit-bps")]
     pub rate_limit_bps: Option<u64>,
+    /// Upload a local directory recursively; LOCAL_DIR maps to REMOTE_DIR and existing directories are merged. Cannot be combined with --dry-run or --no-wait.
+    #[arg(long)]
+    pub recursive: bool,
     #[arg(long)]
     pub no_wait: bool,
     #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
@@ -1500,6 +1608,7 @@ pub struct SftpPutArgs {
 
 #[derive(Debug, Args)]
 pub struct SftpGetArgs {
+    /// Host ID, name, hostname, tag, or `tag:<tag>`.
     #[arg(long, conflicts_with = "session")]
     pub host: Option<String>,
     #[arg(long, conflicts_with = "host")]
@@ -1518,6 +1627,9 @@ pub struct SftpGetArgs {
     pub no_overwrite: bool,
     #[arg(long = "rate-limit-bps")]
     pub rate_limit_bps: Option<u64>,
+    /// Download a remote directory recursively; REMOTE_DIR maps to LOCAL_DIR and existing directories are merged. Cannot be combined with --dry-run or --no-wait.
+    #[arg(long)]
+    pub recursive: bool,
     #[arg(long)]
     pub no_wait: bool,
     #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
@@ -1535,7 +1647,8 @@ pub enum SettingsCommand {
     /// List all settings with current values, defaults, and descriptions.
     #[command(alias = "ls")]
     List,
-    /// Show one setting by key.
+    /// Show one setting by key (alias: show).
+    #[command(alias = "show")]
     Get { key: String },
     /// Validate and update one setting from a JSON value or file.
     Set {
@@ -1625,6 +1738,13 @@ pub enum AuditCommand {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use std::ffi::OsString;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        let normalized =
+            normalize_legacy_ipc_timeout_args(args.iter().map(OsString::from).collect::<Vec<_>>());
+        Cli::try_parse_from(normalized)
+    }
 
     fn assert_subcommands_documented(command: &clap::Command, path: &str) {
         for subcommand in command.get_subcommands() {
@@ -1648,5 +1768,225 @@ mod tests {
     fn every_subcommand_has_help_text() {
         let command = Cli::command();
         assert_subcommands_documented(&command, "skein");
+    }
+
+    #[test]
+    fn legacy_and_new_cli_spellings_parse() {
+        let cli = Cli::try_parse_from([
+            "skein",
+            "--ipc-timeout-ms",
+            "12000",
+            "exec",
+            "--hosts",
+            "tag:vps",
+            "--command",
+            "uptime",
+            "--detach",
+            "--raw",
+        ])
+        .unwrap();
+        assert_eq!(cli.timeout_ms, 12_000);
+        let Command::Exec(exec) = cli.command else {
+            panic!("expected exec command");
+        };
+        assert_eq!(exec.hosts, vec!["tag:vps"]);
+        assert!(exec.detach);
+        assert!(exec.quiet);
+
+        let cli = parse(&[
+            "skein",
+            "--timeout-ms",
+            "9000",
+            "exec",
+            "--host",
+            "VPS 43.161.223.60",
+            "--no-wait",
+            "--",
+            "printf",
+            "%s",
+            "hello world",
+        ])
+        .unwrap();
+        assert_eq!(cli.timeout_ms, 9_000);
+        let Command::Exec(exec) = cli.command else {
+            panic!("expected exec command");
+        };
+        assert!(exec.detach);
+        assert_eq!(exec.args, vec!["printf", "%s", "hello world"]);
+
+        let cli = parse(&[
+            "skein",
+            "exec",
+            "--timeout-ms",
+            "7000",
+            "--host",
+            "ubuntu",
+            "--command",
+            "echo ok",
+        ])
+        .unwrap();
+        assert_eq!(cli.timeout_ms, 7_000);
+        let cli = parse(&[
+            "skein",
+            "exec",
+            "--host",
+            "ubuntu",
+            "--",
+            "echo",
+            "--timeout-ms",
+            "5",
+        ])
+        .unwrap();
+        let Command::Exec(exec) = cli.command else {
+            panic!("expected exec command");
+        };
+        assert_eq!(exec.args, vec!["echo", "--timeout-ms", "5"]);
+
+        let cli = Cli::try_parse_from([
+            "skein",
+            "session",
+            "read",
+            "ses_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+            "--strip-ansi",
+        ])
+        .unwrap();
+        let Command::Session(session) = cli.command else {
+            panic!("expected session command");
+        };
+        let SessionCommand::Read(read) = session.command else {
+            panic!("expected session read");
+        };
+        assert!(read.strip_ansi);
+
+        let cli = Cli::try_parse_from([
+            "skein",
+            "sftp",
+            "put",
+            "--host",
+            "ubuntu",
+            "--recursive",
+            "./dist",
+            "/srv/dist",
+        ])
+        .unwrap();
+        let Command::Sftp(sftp) = cli.command else {
+            panic!("expected sftp command");
+        };
+        let SftpCommand::Put(put) = sftp.command else {
+            panic!("expected sftp put");
+        };
+        assert!(put.recursive);
+    }
+
+    #[test]
+    fn network_test_timeout_still_uses_subcommand_option() {
+        let cli = parse(&[
+            "skein",
+            "--timeout-ms",
+            "9000",
+            "network",
+            "test",
+            "--coordination-url",
+            "https://example.com",
+            "--timeout-ms",
+            "500",
+        ])
+        .unwrap();
+        assert_eq!(cli.timeout_ms, 9000);
+        let Command::Network(network) = cli.command else {
+            panic!("expected network command");
+        };
+        let NetworkCommand::Test(test) = network.command else {
+            panic!("expected network test");
+        };
+        assert_eq!(test.timeout_ms, Some(500));
+
+        let cli = parse(&[
+            "skein",
+            "network",
+            "--timeout-ms",
+            "8000",
+            "test",
+            "--coordination-url",
+            "https://example.com",
+            "--timeout-ms",
+            "400",
+        ])
+        .unwrap();
+        assert_eq!(cli.timeout_ms, 8000);
+        let Command::Network(network) = cli.command else {
+            panic!("expected network command");
+        };
+        let NetworkCommand::Test(test) = network.command else {
+            panic!("expected network test");
+        };
+        assert_eq!(test.timeout_ms, Some(400));
+    }
+
+    #[test]
+    fn settings_show_operation_kill_and_logs_aliases_parse() {
+        let cli = Cli::try_parse_from(["skein", "settings", "show", "network.mtu"]).unwrap();
+        let Command::Settings(settings) = cli.command else {
+            panic!("expected settings command");
+        };
+        let SettingsCommand::Get { key } = settings.command else {
+            panic!("expected settings get");
+        };
+        assert_eq!(key, "network.mtu");
+
+        let cli = Cli::try_parse_from(["skein", "operation", "kill", "op_test"]).unwrap();
+        let Command::Operation(operation) = cli.command else {
+            panic!("expected operation command");
+        };
+        let OperationCommand::Cancel { id } = operation.command else {
+            panic!("expected operation cancel");
+        };
+        assert_eq!(id, "op_test");
+
+        let cli = Cli::try_parse_from(["skein", "operation", "logs", "op_test"]).unwrap();
+        let Command::Operation(operation) = cli.command else {
+            panic!("expected operation command");
+        };
+        assert!(matches!(operation.command, OperationCommand::Logs { .. }));
+
+        let error = Cli::try_parse_from(["skein", "settings", "show"]).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("<KEY>") || text.contains("required"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn typos_list_similar_subcommands() {
+        let error = Cli::try_parse_from(["skein", "exex"]).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("exec"), "{text}");
+        let error = Cli::try_parse_from(["skein", "operation", "lgos"]).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("logs"), "{text}");
+    }
+
+    #[test]
+    fn common_help_includes_examples_and_timeout_guidance() {
+        let command = Cli::command();
+        let mut exec = command
+            .get_subcommands()
+            .find(|subcommand| subcommand.get_name() == "exec")
+            .unwrap()
+            .clone();
+        let help = exec.render_long_help().to_string();
+        assert!(help.contains("Examples:"), "{help}");
+        assert!(help.contains("--shell-escape"), "{help}");
+        assert!(help.contains("--ipc-timeout-ms"), "{help}");
+        assert!(help.contains("default: 30000"), "{help}");
+        let mut operation = command
+            .get_subcommands()
+            .find(|subcommand| subcommand.get_name() == "operation")
+            .unwrap()
+            .clone();
+        let help = operation.render_long_help().to_string();
+        assert!(help.contains("operation logs"), "{help}");
+        assert!(help.contains("operation kill"), "{help}");
     }
 }

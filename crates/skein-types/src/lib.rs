@@ -91,7 +91,7 @@ pub use session::{
 pub use settings::{SettingItem, SettingsGetParams, SettingsList, SettingsSetParams};
 pub use sftp::{
     SftpEntry, SftpEntryType, SftpGetParams, SftpListParams, SftpListPreview, SftpListResult,
-    SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult, TransferDirection,
-    TransferVerifyMode,
+    SftpMkdirParams, SftpMkdirResult, SftpProgress, SftpPutParams, SftpTransferPreview,
+    SftpTransferResult, TransferDirection, TransferVerifyMode,
 };
 pub use ssh::{HostKeyPolicy, SshAlgorithmPreferences};

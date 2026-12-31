@@ -883,3 +883,342 @@ async fn concurrent_requests_and_connection_in_flight_backpressure() {
     assert_eq!(cancelled.expect_ok()["result"]["status"], "cancelled");
     server.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cli_ux_host_resolution_status_audit_settings_and_network_rendering() {
+    let dir = TempDir::new().unwrap();
+    let _daemon = start_daemon(&dir, None).await;
+
+    let shared_tag = unique_name("shared");
+    let only_tag = unique_name("vps");
+    let name_a = format!("VPS 192.0.2.10 {}", unique_name(""));
+    let name_b = format!("VPS 192.0.2.11 {}", unique_name(""));
+    let created_a = run_cli(
+        &dir,
+        &[
+            "--json",
+            "host",
+            "create",
+            "--name",
+            &name_a,
+            "--hostname",
+            "192.0.2.10",
+            "--username",
+            "root",
+            "--tag",
+            &shared_tag,
+            "--tag",
+            &only_tag,
+        ],
+        None,
+    )
+    .await;
+    let host_a = created_a.result()["id"].as_str().unwrap().to_owned();
+    let created_b = run_cli(
+        &dir,
+        &[
+            "--json",
+            "host",
+            "create",
+            "--name",
+            &name_b,
+            "--hostname",
+            "192.0.2.11",
+            "--username",
+            "root",
+            "--tag",
+            &shared_tag,
+        ],
+        None,
+    )
+    .await;
+    let host_b = created_b.result()["id"].as_str().unwrap().to_owned();
+
+    let bad_timeout = run_cli(&dir, &["--json", "--ipc-timeout-ms", "0", "status"], None).await;
+    assert_eq!(bad_timeout.code, Some(2));
+    assert_eq!(
+        bad_timeout.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+    let quiet_json = run_cli(
+        &dir,
+        &[
+            "--json",
+            "exec",
+            "--host",
+            &name_a,
+            "--command",
+            "echo quiet-json",
+            "--quiet",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(quiet_json.code, Some(2));
+    assert_eq!(
+        quiet_json.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+    let quiet_detach = run_cli(
+        &dir,
+        &[
+            "exec",
+            "--host",
+            &name_a,
+            "--command",
+            "echo quiet-detach",
+            "--quiet",
+            "--detach",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(quiet_detach.code, Some(2));
+    assert!(quiet_detach.stderr.contains("validation_failed"));
+
+    let by_name = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "exec",
+            "--host",
+            &name_a,
+            "--command",
+            "echo name",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(by_name.expect_ok()["result"]["host_id"], host_a);
+    let by_hostname = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "exec",
+            "--host",
+            "192.0.2.10",
+            "--command",
+            "echo hostname",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(by_hostname.expect_ok()["result"]["host_id"], host_a);
+    let only_ref = format!("tag:{only_tag}");
+    let by_tag = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "exec",
+            "--host",
+            &only_ref,
+            "--command",
+            "echo tag",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(by_tag.expect_ok()["result"]["host_id"], host_a);
+
+    let shared_ref = format!("tag:{shared_tag}");
+    let ambiguous = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "exec",
+            "--host",
+            &shared_ref,
+            "--command",
+            "echo ambiguous",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(ambiguous.code, Some(5));
+    let ambiguous_json = ambiguous.json.as_ref().unwrap();
+    let error = &ambiguous_json["error"];
+    assert_eq!(error["code"], "conflict");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&host_a), "{message}");
+    assert!(message.contains(&host_b), "{message}");
+    assert!(message.contains("Use a host ID"), "{message}");
+    assert_eq!(error["details"]["candidates"].as_array().unwrap().len(), 2);
+
+    let multi = run_cli(
+        &dir,
+        &[
+            "--json",
+            "--dry-run",
+            "exec",
+            "--hosts",
+            &shared_ref,
+            "--command",
+            "echo multi",
+        ],
+        None,
+    )
+    .await;
+    let multi_value = multi.expect_ok();
+    let results = multi_value["result"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for result in results {
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["preview"]["dry_run"], true);
+    }
+
+    let exported = run_cli(&dir, &["--json", "host", "export", "--host", &name_a], None).await;
+    let exported_hosts = exported.expect_ok()["result"]["hosts"].as_array().unwrap();
+    assert_eq!(exported_hosts.len(), 1);
+    assert_eq!(exported_hosts[0]["id"], host_a);
+
+    let endpoint = AppPaths::resolve(Some(dir.path()), None)
+        .unwrap()
+        .endpoint
+        .display();
+    let status = run_cli(&dir, &["--json", "status"], None).await;
+    let status_value = status.expect_ok();
+    assert_eq!(status_value["result"]["endpoint"], endpoint);
+    assert_eq!(status_value["result"]["status"], "ok");
+    assert_eq!(status_value["result"]["hosts_total"], 2);
+    assert_eq!(status_value["result"]["sessions_total"], 0);
+    let health = run_cli(&dir, &["--json", "health"], None).await;
+    assert_eq!(health.expect_ok()["result"]["endpoint"], endpoint);
+    let health_text = run_cli(&dir, &["health"], None).await;
+    assert_eq!(health_text.code, Some(0));
+    assert!(
+        health_text.stdout.contains("Endpoint:"),
+        "{}",
+        health_text.stdout
+    );
+    assert!(
+        health_text.stdout.contains(&endpoint),
+        "{}",
+        health_text.stdout
+    );
+    let status_text = run_cli(&dir, &["status"], None).await;
+    assert_eq!(status_text.code, Some(0));
+    assert!(
+        status_text.stdout.contains("Endpoint:"),
+        "{}",
+        status_text.stdout
+    );
+    assert!(
+        status_text.stdout.contains("Hosts: 2"),
+        "{}",
+        status_text.stdout
+    );
+    assert!(
+        status_text.stdout.contains("Sessions:"),
+        "{}",
+        status_text.stdout
+    );
+
+    let changed = run_cli(
+        &dir,
+        &[
+            "--json",
+            "settings",
+            "set",
+            "transfer.chunk_size_bytes",
+            "65536",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(changed.expect_ok()["result"]["value"], 65536);
+    let shown = run_cli(
+        &dir,
+        &["--json", "settings", "show", "transfer.chunk_size_bytes"],
+        None,
+    )
+    .await;
+    assert_eq!(shown.expect_ok()["result"]["value"], 65536);
+
+    let audit_json = run_cli(&dir, &["--json", "audit", "list", "--limit", "20"], None).await;
+    let audit_items = audit_json.result()["items"].as_array().unwrap();
+    assert!(!audit_items.is_empty());
+    let audit_human = run_cli(&dir, &["audit", "list", "--limit", "20"], None).await;
+    assert_eq!(audit_human.code, Some(0));
+    let timestamp_token = audit_human
+        .stdout
+        .lines()
+        .find(|line| line.contains("settings.set"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .expect("audit row with timestamp");
+    assert!(
+        timestamp_token.ends_with("+00:00") || timestamp_token.ends_with('Z'),
+        "timestamp was truncated: {timestamp_token}"
+    );
+    assert!(!timestamp_token.contains('…'));
+
+    let network_text = run_cli(&dir, &["network", "status"], None).await;
+    assert_eq!(
+        network_text.code,
+        Some(0),
+        "stderr: {}",
+        network_text.stderr
+    );
+    assert!(
+        network_text.stdout.contains("Network:"),
+        "{}",
+        network_text.stdout
+    );
+    assert!(
+        network_text.stdout.contains("runtime:"),
+        "{}",
+        network_text.stdout
+    );
+    assert!(
+        network_text.stdout.contains("seq:"),
+        "{}",
+        network_text.stdout
+    );
+    assert!(!network_text.stdout.trim_start().starts_with('{'));
+    let network_json = run_cli(&dir, &["--json", "network", "status"], None).await;
+    let snapshot = network_json.result();
+    assert!(snapshot.get("runtime").is_some());
+    assert!(snapshot.get("seq").is_some());
+
+    let test_host_name = unique_name("host-test");
+    let test_host = run_cli(
+        &dir,
+        &[
+            "--json",
+            "host",
+            "create",
+            "--name",
+            &test_host_name,
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            "1",
+            "--username",
+            "root",
+            "--connect-timeout-ms",
+            "1000",
+        ],
+        None,
+    )
+    .await;
+    let test_host_id = test_host.result()["id"].as_str().unwrap().to_owned();
+    let host_test = run_cli(&dir, &["--json", "host", "test", &test_host_id], None).await;
+    let test_operation = host_test.expect_ok()["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let invalid_logs = run_cli(
+        &dir,
+        &["--json", "operation", "logs", &test_operation],
+        None,
+    )
+    .await;
+    assert_eq!(invalid_logs.code, Some(2));
+    assert_eq!(
+        invalid_logs.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+}

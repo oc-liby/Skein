@@ -266,7 +266,13 @@ async fn exec_on_host(dir: &TempDir, host_id: &str, command: &str) -> Value {
         None,
     )
     .await;
-    response.expect_ok()["result"].clone()
+    let value = response.json.as_ref().expect("expected JSON output");
+    assert_eq!(
+        value["ok"], true,
+        "exec JSON envelope failed: stdout={}\nstderr={}",
+        response.stdout, response.stderr
+    );
+    value["result"].clone()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

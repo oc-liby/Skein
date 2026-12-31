@@ -13,7 +13,7 @@ skein [GLOBAL OPTIONS] <COMMAND> [ARGS]
 | `--json` | 关闭 | stdout 输出结构化 JSON（错误也输出 JSON）；`events` 下为 NDJSON |
 | `--data-dir <DIR>` | 环境 `SKEIN_DATA_DIR` / OS 默认目录 | 定位 daemon 端点与 IPC 令牌 |
 | `--ipc <ENDPOINT>` | 环境 `SKEIN_IPC_ENDPOINT` / 默认端点 | 覆盖本地 IPC 端点 |
-| `--timeout-ms <MS>` | `30000` | 单次 IPC 请求超时，范围 1–600000；`operation.wait` 会自动放宽到等待时间 + 5 秒 |
+| `--ipc-timeout-ms <MS>` | `30000` | 单次本地 IPC 请求超时，范围 1–600000；旧名 `--timeout-ms` 在全局位置（以及除 `network test` 外的子命令后）仍兼容；`operation.wait` 会自动放宽到等待时间 + 5 秒。远端命令超时是独立的 `exec --exec-timeout-ms`。`network test --timeout-ms` 保留为该子命令的协调探测超时，若在它后面指定 IPC 超时请用 `--ipc-timeout-ms` |
 | `--dry-run` | 关闭 | 写操作只校验并返回预览，不持久化、不消耗幂等键 |
 | `--idempotency-key <KEY>` | 无 | 1–128 个可打印 ASCII 字符（无空白）；只允许写方法 |
 
@@ -45,10 +45,12 @@ daemon 返回的 RPC 失败响应在 `--json` 下按标准 `Response` 信封输�
 
 ```bash
 skein health
+skein status
 skein version
 ```
 
-- `health`：查询 daemon 健康状态（版本、PID、uptime、协议版本、存储 schema、IPC 连接数、event seq、运行中操作数、能力集）。
+- `health`：查询 daemon 健康状态（版本、PID、uptime、协议版本、存储 schema、IPC 连接数、event seq、运行中操作数、能力集），并在 `--json` 的 `result.endpoint` 与人类输出中显示本次客户端实际解析到的 IPC endpoint（含自动发现的 `tcp://127.0.0.1:<port>`）。
+- `status`：一条命令汇总实际 IPC endpoint、daemon 健康状态、`hosts_total`、`sessions_total` 与 `sessions_connected`。`--json` 仍使用标准 Response 信封，健康字段与计数都位于 `result`。
 - `version`：查询产品版本、API 版本、IPC/Agent 协议范围、可用 RPC 方法列表和功能能力集。
 
 ### 2.2 主机配置
@@ -68,6 +70,8 @@ skein host import <PATH|-> [--conflict-policy fail|skip|overwrite|rename] \
 ```
 
 别名：`list=ls`，`get=show`，`create=add`，`delete=rm`。
+
+所有 `--host` 主机选择参数（`exec`、`sftp ls/put/get`、`host export --host`，以及内部使用 `host_id` 的 session/node 请求）都先走统一主机引用解析：先精确识别 `host_<32 hex>` ID；否则按不区分大小写的精确 `name`、`hostname` 或 `tag` 匹配。显式 `tag:<tag>` 只匹配标签。单个引用命中多个主机时返回 `conflict`（退出码 5），`details.candidates` 列出候选 ID/name/hostname/tags，并提示改用主机 ID。`host get/update/delete/test` 等直接接受资源 ID 的既有参数保持原语义。
 
 #### `host list`
 
@@ -161,7 +165,7 @@ PATCH 语义：未指定字段保持不变，显式清空参数把可空字段�
 #### `host export`
 
 - 导出格式 `skein.hosts` v1 JSON：`format`、`version`、`exported_at`、`groups[]`、`hosts[]`；主机包含全部连接参数、分组、标签、`jump_host_ids`/`jump_host_names`、`credential_ref`、`proxy_credential_ref`，**绝不包含任何秘密**。
-- `--host` 可重复，导出指定主机；否则可用 `--group`、`--tag` 过滤，按分页读取全部匹配主机。
+- `--host` 可重复，接受主机 ID、name、hostname、tag 或 `tag:<tag>`，导出指定主机；否则可用 `--group`、`--tag` 过滤，按分页读取全部匹配主机。
 - `--output PATH|-` 写原始 JSON 文档到文件（临时文件 + 原子重命名）或 stdout；不指定时按普通响应渲染（`--json` 输出标准 Response 信封）。
 
 #### `host import`
@@ -195,16 +199,18 @@ skein operation get <OPERATION_ID>
 skein operation list [--status queued|running|succeeded|failed|cancelled|interrupted] \
                     [--limit N] [--offset N]
 skein operation wait <OPERATION_ID> [--wait-timeout-ms MS]
-skein operation cancel <OPERATION_ID>
+skein operation cancel <OPERATION_ID>   # 别名：kill
+skein operation logs <OPERATION_ID>
 ```
 
 - `operation get/list` 返回持久化操作状态（`Operation` / `OperationList`）。
 - `operation wait` 默认等待 30000 ms，范围 1–300000 ms；终态返回 `Operation`；超时返回 `timeout` 错误（退出码 7，`retryable=true`，`details.operation` 为最新快照）。
-- `operation cancel`：
+- `operation cancel`（别名 `kill`）：
   - 运行中/排队中：发送取消信号，等待最多 1 秒返回最新状态（通常为 `cancelled`）。
   - 已取消：幂等返回当前 `Operation`。
   - 已成功/失败/中断：返回 `operation_not_cancellable`（退出码 5）。
   - `--dry-run`：只读取当前操作状态，不发送取消信号。
+- `operation logs` 仅接受 `kind=exec` 的操作：完成后把捕获的 `stdout` 原样写到 stdout、`stderr` 原样写到 stderr，不追加元信息；运行中调用只提示输出在完成后才可获取（不流式输出）。`--json` 返回与 `operation get` 相同的标准 Response（完整 `Operation`，输出位于 `result.result.stdout/stderr`）。非 exec 操作返回 `validation_failed`；失败/取消/中断且没有结果时输出对应错误到 stderr 并返回该错误码。
 - 当前异步操作类型：`host.test_connection`（直连 TCP 或代理/跳板 SSH 探测）、`exec`、`sftp.put`、`sftp.get`、`network.connect`、`node.deploy`；转发启停为同步本地操作，不创建异步 operation。
 
 ### 2.5 事件订阅
@@ -279,7 +285,7 @@ skein session open --local [--shell PATH] [--cwd DIR] [-- ...ARGS] \
                   [--pixel-width N] [--pixel-height N]
 skein session list
 skein session get <SESSION_ID>
-skein session read <SESSION_ID> [--offset N] [--max-bytes N]
+skein session read <SESSION_ID> [--offset N] [--max-bytes N] [--strip-ansi]
 skein session send <SESSION_ID> (--data TEXT | --file PATH|-)
 skein session resize <SESSION_ID> --cols N --rows N [--pixel-width N] [--pixel-height N]
 skein session close <SESSION_ID>
@@ -291,7 +297,8 @@ skein session close <SESSION_ID>
 - `session open --local`：由 daemon 在本机创建 PTY 并启动本地 shell，不需要配置主机；`--host_id` 与 `--local` 互斥。`--shell` 为空时采用平台默认（Windows `powershell.exe -NoLogo`，Unix `$SHELL` 或 `/bin/sh`）；`--cwd` 必须是已存在目录；`-- args...` 原样作为 shell 参数；编码未指定时默认 `utf-8`。本机 shell 以 daemon 运行账户的 OS 权限执行，不经过 SSH、不读取主机凭据。SSH 与本地 shell 均支持 `--dry-run`（返回 `status=created` 预览且不建连/不启动进程）与 `--idempotency-key`（会话仍存在时返回当前快照并标记 `meta.idempotent_replay=true`，已关闭则重新打开并更新记录）。
 - `Session` 快照包含 `id`、`kind`（`ssh`/`local`）、`host_id`（本机会话省略）、主机或本地 shell 信息（`host_name`/`hostname`/`port`/`username`/`shell`）、状态（`created/connecting/authenticating/connected/reconnecting/closed/failed`）、编码、`term`、`cols/rows`、`output_buffer_bytes`、`output_start_offset`、`output_end_offset`、`output_buffered_bytes`、`output_dropped_bytes`、`output_seq`、重连次数、时间戳、`last_error`、`host_key_fingerprint` 与 `credential_ref`（不含秘密；本机会话的 `credential_ref`/`host_key_fingerprint` 为空）。
 - 输出环形缓冲按 **绝对字节 offset** 管理（从 0 递增），容量 4096–16777216 字节（默认 262144）。`session read` 不传 `--offset` 时从最旧保留字节读取；`--max-bytes` 1–1048576（默认 65536）。若请求 offset 已早于保留窗口，返回 `conflict`（退出码 5，`details.oldest_offset/latest_offset`）。
-- `session read` 返回解码后的 `data`、实际消费字节 `bytes`、`next_offset`（保证落在字符边界）、`oldest_offset/latest_offset` 与 `truncated`（仍有更晚输出未返回）。调用方按 `next_offset` 轮询即可连续读取。
+- `session read` 返回解码后的 `data`、实际消费字节 `bytes`、`next_offset`（保证落在字符边界）、`oldest_offset/latest_offset` 与 `truncated`（仍有更晚输出未返回）。调用方按 `next_offset` 轮询即可连续读取。人类模式 stdout 仍只输出 `data`，并把 `next_offset: N` 写到 stderr；JSON 中 `next_offset` 始终是结果字段。
+- `--strip-ansi` 在 CLI 侧移除返回 `data` 中的 ANSI/VT 控制序列（CSI、OSC、DCS、8-bit CSI 等）；`next_offset` 与缓冲窗口仍按原始字节流计算，不因清理而改变，`bytes` 更新为清理后 UTF-8 字节数。`--json` 同样返回清理后的 `data`。
 - `session send` 将 UTF-8 文本严格编码为会话编码（1 MiB 上限）；不可映射字符返回 `validation_failed`，不会静默替换。审计与事件只记录字节数，不记录输入内容。`session send` 不支持幂等键。
 - `session resize` 更新远程或本机 PTY 尺寸并返回快照（`cols/rows` 1–1000，像素尺寸 ≤100000）；`session close` 关闭远程连接或终止本机 shell 进程、发送 `session.status` 关闭事件并移除活动会话。本机 shell 自然退出（`exit` 或命令结束）进入 `closed`（`reason=shell_exit`）。
 - 断线检测（仅 SSH）：SSH 通道关闭或 keepalive 耗尽后自动进入 `reconnecting`，按 host 配置做指数退避重连并重新请求相同尺寸 PTY；成功发 `session.status`（`reason=reconnected`），耗尽最大次数进入 `failed`。用户主动 `exit` shell（收到退出状态且连接仍存活）按正常关闭处理，不自动重连。本机会话不重连，子进程退出即关闭。
@@ -300,20 +307,22 @@ skein session close <SESSION_ID>
 ### 2.9 非交互命令执行
 
 ```bash
-skein exec (--host <HOST_ID> | --session <SESSION_ID>) \
-          (--command "<CMD>" | -- <CMD ARGS...>) \
+skein exec (--host <HOST_REF> | --session <SESSION_ID> | --hosts <HOST_REF>...) \
+          (--command "<CMD>" | [--shell-escape] -- <CMD ARGS...>) \
           [--exec-timeout-ms MS] [--max-output-bytes N] [--encoding ENC] \
-          [--no-wait] [--wait-timeout-ms MS]
+          [--detach|--no-wait] [--quiet|--raw] [--wait-timeout-ms MS]
 ```
 
-- `--command` 原样作为 SSH exec 命令发送；`-- <args...>` 将参数以单个空格连接后发送（不做 shell 转义，适合由调用方自行构造完整命令）。两者互斥且必须提供其一。
-- `--host` 每次新建独立 SSH 连接并在结束时断开；`--session` 复用已有会话的 SSH 连接打开新 channel，不影响 PTY shell。
+- `--host` 使用统一主机引用解析（ID/name/hostname/tag/`tag:<tag>`），每次新建独立 SSH 连接并在结束时断开；`--session` 复用已有会话的 SSH 连接打开新 channel，不影响 PTY shell。`--hosts` 可重复，按引用解析并去重后对多个主机执行同一命令；显式 `tag:<tag>` 会展开为全部匹配主机，普通引用仍要求唯一匹配。
 - `--session` 目标必须为 `kind=ssh` 的已连接会话；对本机 shell 会话返回 `invalid_request`（本机 shell 不提供 SSH channel）。
-- `exec.start` 立即返回 `Operation` 与顶层 `operation_id`（kind=`exec`）。默认 CLI 随后调用 `operation.wait` 并返回终态 `Operation`；`--no-wait` 立即返回，可由调用方 `operation get/wait/cancel`。
-- 命令超时 `--exec-timeout-ms`：1–86400000 ms；超时后发送 `SIGKILL` 并关闭 channel，operation 进入 `failed`，`error.code=timeout`。外部 `operation cancel` 会发送 `SIGTERM` 并标记 `cancelled`。
+- `--command` 原样作为 SSH exec 命令发送；`-- <args...>` 默认同样按单个空格 **verbatim** 连接（不做 shell 转义，兼容由调用方自行构造完整命令片段）。`--shell-escape` 仅作用于 `-- <args...>`，对每个参数做 POSIX shell 单引号转义；不适用于 `--command`，也不适用于 PowerShell/cmd 远端。两者命令来源互斥且必须提供其一。
+- `exec.start` 立即返回 `Operation` 与顶层 `operation_id`（kind=`exec`）。默认 CLI 随后调用 `operation.wait` 并返回终态 `Operation`；`--detach`（兼容旧名 `--no-wait`）立即返回 queued/running 的 `Operation`，可由调用方 `operation get/wait/logs/kill` 查询、等待、取输出或终止。
+- 超时分为两层：全局 `--ipc-timeout-ms`（兼容 `--timeout-ms`，默认 30000 ms）只限制本地 IPC 请求；`--exec-timeout-ms` 是远端命令超时（默认无超时，范围 1–86400000 ms），超时后发送 `SIGKILL` 并关闭 channel，operation 进入 `failed`，`error.code=timeout`。`--wait-timeout-ms` 只限制同步等待（默认 30000，最大 300000 ms）。外部 `operation kill/cancel` 会发送 `SIGTERM` 并标记 `cancelled`。
+- `--quiet`（别名 `--raw`）只把远端 `stdout` 原样写到 stdout、远端 `stderr` 原样写到 stderr，不打印 Operation/Status/字节数元信息，也不追加换行；与 `--json`、`--dry-run`、`--detach/--no-wait`、`--hosts` 互斥并返回 `validation_failed`。
 - `--max-output-bytes`：1024–2097152（默认 1048576），是 stdout 与 stderr **合计**的捕获上限；超限后继续排空远程输出但不再缓存，结果中设置 `stdout_truncated`/`stderr_truncated`/`truncated` 并保留实际流字节数 `stdout_bytes`/`stderr_bytes`。
-- 结构化结果位于 `Operation.result`（`ExecResult`）：`host_id`/`session_id` 之一、`exit_status`、`signal`、`stdout`、`stderr`、字节数、截断标记、`duration_ms`、`encoding`。
-- 远程非零退出码不代表 CLI 启动失败：`operation.status=succeeded`，退出码在 `result.result.exit_status` 中；CLI 进程退出码仍为 0。若连接/认证/超时等使 operation 终态为 `failed` 或 `cancelled`，`skein exec --wait` 返回 `ok=true` 的终态 `Operation`（CLI 退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数/目标校验失败则在启动阶段直接返回对应错误码。
+- 结构化结果位于 `Operation.result`（`ExecResult`）：`host_id`/`session_id` 之一、`exit_status`、`signal`、`stdout`、`stderr`、字节数、截断标记、`duration_ms`、`encoding`。`operation logs` 在完成后按需读出捕获的 stdout/stderr（不是实时流）。
+- **同步退出码**：等待到终态时，`operation.status=succeeded` 且 `exit_status` 为 0–255 时 CLI 以该值退出（`0` 成功；`>255` 统一映射为 1）；因信号结束且无 `exit_status` 时退出 1。`failed` 使用 `error.code` 的既有退出码（例如 timeout=7、auth_failed=4、unavailable=6）；`cancelled=8`、`interrupted=6`。`--detach`/`--no-wait` 以及 `--dry-run` 不等待终态，照常退出 0。`--json` 仍输出完整标准 Response，进程退出码与人类模式一致；`--quiet` 同样遵循上述退出码。
+- `--hosts` 批量 exec 默认先启动全部主机 operation，再等待各自终态；人类输出按 `Host: <ref> (<host_id>)` 分组，`--json` 的 `result` 为 `{ok, results[]}`，每项包含 `host_ref`、`host_id`、`ok`、`operation_id`、`exit_code`、`operation`（或 `preview`/`error`）。批量模式退出码取首个非零主机退出码；`--idempotency-key` 与 `--quiet/--raw` 不支持批量模式。
 
 ### 2.10 编码白名单
 
@@ -329,10 +338,12 @@ skein sftp ls (--host <HOST_ID> | --session <SESSION_ID>) [REMOTE_PATH] \
              [--max-entries N] [--list-timeout-ms MS]
 skein sftp put (--host <HOST_ID> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
-              [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
+              [--no-overwrite] [--rate-limit-bps N] [--recursive] \
+              [--no-wait] [--wait-timeout-ms MS]
 skein sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
-              [--no-overwrite] [--rate-limit-bps N] [--no-wait] [--wait-timeout-ms MS]
+              [--no-overwrite] [--rate-limit-bps N] [--recursive] \
+              [--no-wait] [--wait-timeout-ms MS]
 ```
 
 - `sftp ls`（别名 `list`/`readdir`）是同步只读 RPC `sftp.list`：默认路径为登录主目录（`.`），返回服务端 `realpath` 规范化后的绝对 `path`、结构化 `entries`（`name`、`type=file|directory|symlink|other`、`path`、`size?`、`permissions?`、`permissions_text?`、`mtime?`、`uid?`、`gid?`）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`。条目按“目录优先、名称大小写不敏感升序”稳定排序，并过滤 `.`/`..`。
@@ -347,13 +358,14 @@ skein sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_
 - 传输期间发布 `sftp.progress` ephemeral 事件，并周期性更新 `operations.progress`；完成事件的 `Operation.result` 为 `SftpTransferResult`：
   `direction`、`host_id`/`session_id`、`local_path`、`remote_path`、`file_bytes`、`resumed_bytes`、`transferred_bytes`、`sha256`、`verified_by`、`chunk_size_bytes`、`duration_ms`、`completed_at`。
 - `--dry-run` 只校验参数、目标与本地文件/目录（上传还返回 `local_size_bytes`），不连接远端、不创建 operation；`--idempotency-key` 将首次返回的 `Operation` 句柄缓存为幂等结果。
+- `--recursive` 用于目录传输：`put` 遍历本地目录并映射到远端根目录，`get` 遍历远端目录并映射到本地根目录，已有目录合并；保留空目录，不跟随本地或远端符号链接/特殊文件（遇到时返回 `validation_failed`）。上传按相对路径调用 `sftp.mkdir` 幂等创建远端目录（daemon 新 RPC，可重复调用），再逐文件启动 `sftp.put`/`sftp.get` operation 并等待完成；`--max-bytes`、`--verify`、`--resume`、`--no-overwrite`、`--rate-limit-bps` 按文件生效，`--wait-timeout-ms` 作用于每个文件。递归模式不支持 `--dry-run`、`--no-wait`、`--idempotency-key`。`--json` 的标准 Response `result` 包含 `direction`、`local_root`、`remote_root`、`files`、`directories`、`transferred_bytes` 与逐文件 `results[]`；人类模式按文件列出并在末尾汇总。
 - 传输失败/取消时 operation 终态为 `failed`/`cancelled`；`skein sftp` 默认等待后返回 `ok=true` 的终态 `Operation`（退出码 0），自动化必须检查 `result.status` 与 `result.error`。参数或本地文件校验失败在启动阶段直接返回错误码。
 
 ### 2.12 设置管理
 
 ```bash
 skein settings list
-skein settings get <KEY>
+skein settings get <KEY>   # 别名：show
 skein settings set <KEY> (<VALUE_JSON> | --file <PATH|->)
 ```
 
@@ -472,9 +484,9 @@ skein node revoke --admin-url <URL> --admin-cert-file <PEM> \
 skein vip list
 ```
 
-- `network status`：返回 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由（`virtual_interface.present` 表示 TUN/Wintun 是否就绪）、节点列表、`mesh_group`（最近一次小网组名/成员/all_nodes）、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。
+- `network status`：`--json` 返回完整 `NetworkStatus` 实时快照，包含当前服务器地址/角色、故障切换端点列表（`server.failover_coordination_urls`/`failover_relay_urls`，当前活跃端点位于 `coordination_url`）、`direct_mode`（`auto`/`relay_only`）、运行时状态（`disconnected`/`enrolling`/`connecting`/`connected`/`reconnecting`/`failed`）、本地节点、虚拟网卡与路由（`virtual_interface.present` 表示 TUN/Wintun 是否就绪）、节点列表、`mesh_group`（最近一次小网组名/成员/all_nodes）、每个对端路径（`connecting`/`direct`/`relayed`/`unreachable`）与指标、中继会话/配额（不含票据）、内嵌节点 `service_proxies`（状态、计数与 `last_error`）、汇总与事件 `seq`。默认人类输出契约要求为文本摘要（`Network:`、`runtime:`、`seq:`、`Local node:`、`Virtual interface:`、`Summary:` 与逐 peer 路径行），不得退化为原始 JSON。
 - `network direct-mode auto|relay-only`：同步切换本地 peer 路径策略并持久化到 `network_configs`，返回更新后的 `NetworkStatus`；`relay-only` 强制中继并关闭直连，`auto` 允许重新探测/升级直连。支持 `--dry-run`（返回当前快照 + `dry_run=true`、`requested_direct_mode`）。不接受幂等键。
-- `network test`：通过匿名 TLS/QUIC 探测协调服务器的 `server.info`（公开网络 ID、网络名称、服务器角色与协议范围），返回 `NetworkTestResult`（`ok`、实际命中的 `coordination_url`、`network_id`/`network_name`、角色、版本、协议范围、延迟与备注）。支持主/备用协调端点与 `--ca-file`（或使用已保存的本地 CA）；`--network-id` 可选，用于核验服务器归属。中继地址只做语法校验，实际中继可达性在连接时验证；支持 `--dry-run`（仅校验 URL/CA/超时并返回预览，不访问网络）。
+- `network test`：通过匿名 TLS/QUIC 探测协调服务器的 `server.info`（公开网络 ID、网络名称、服务器角色与协议范围），返回 `NetworkTestResult`（`ok`、实际命中的 `coordination_url`、`network_id`/`network_name`、角色、版本、协议范围、延迟与备注）。支持主/备用协调端点与 `--ca-file`（或使用已保存的本地 CA）；`--network-id` 可选，用于核验服务器归属。`--timeout-ms` 是本子命令的探测超时，与全局 `--ipc-timeout-ms` 独立。中继地址只做语法校验，实际中继可达性在连接时验证；支持 `--dry-run`（仅校验 URL/CA/超时并返回预览，不访问网络）。
 - `network connect`：对应异步操作 `network.connect`；默认等待至终态并输出最终 `Operation`（`result` 为 `NetworkStatus`），`--no-wait` 立即输出 `Operation` 句柄供 `operation wait/get/cancel` 使用。只有调用该命令才 enroll/创建 TUN（GUI/CLI 默认只保存服务器配置，不会自动建虚拟局域网）。可重复的 `--service-proxy <tcp|udp>:<VIP_PORT>=<LOOPBACK_PORT>` 为 daemon 内嵌节点配置显式目标侧白名单，启用项要求 TUN，并持久化到 `network_configs.service_proxies_json`（schema v9）；`--auto-connect` 使 daemon 重启后自动重连并恢复故障切换端点及该白名单。`--no-tun` 仅供诊断/测试，`--relay-only` 强制中继。`--failover-coordination-url` / `--failover-relay-url` 可重复传入，按主端点优先、备用端点顺序轮询；连接成功、排水事件或 `hello`/`peer.sync` 下发的目录会自动补充候选端点。支持 `--dry-run` 与 `--idempotency-key`。
 - `network connect` 多选小网：可重复 `--node-id`（1..N，最多 256 个节点含本机）选择参与节点，`--group` 可选（未指定时由本机+所选节点派生稳定名 `mesh-<12hex>`）。携带选择时必须同时提供 `--server-url` 与 Admin mTLS 的 `--admin-cert-file`/`--admin-key-file`/`--admin-ca-file`；daemon 先经 admin `node.list` 校验节点存在，再创建/更新成员恰好为“本机+所选节点”的组，随后启动数据面。未选节点不参与、收不到该组 peer；Admin 文件只用于本次 RPC，不写入 DB/审计/事件/日志。旧模式（不传 `--node-id`/`--group`）完全兼容，只上线等待，不隐式加入全网；需要旧式全网互通时由管理员显式创建 `--all-nodes` 组。`--dry-run` 不 enroll、不消费令牌、不调用 admin group 写入。
 - `network nodes`（别名 `server-nodes`）：经 daemon 的 `network.server.nodes` 使用 Admin mTLS 调用服务端 `admin.node.list`，返回 `NetworkServerNodeList { network_id, items[] }`，每项仅含 `node_id`、`node_name`、`online`、`virtual_ip`（按在线优先/名称排序）；普通节点证书或错误 `network_id` 被拒绝。
@@ -672,9 +684,10 @@ skein forward history [FORWARD_ID] [--since <RFC3339>] [--until <RFC3339>] [--li
 默认不带 `--json` 时：
 
 - `host list`、`group list`、`operation list` 输出对齐的表格；
-- `host get/create/update`、`group get/create/update`、`operation get/wait/cancel` 输出关键字段；`exec` 操作额外分行显示 exit status、耗时与 stdout/stderr；
-- `credential` 输出元数据（不输出秘密）；`session list` 输出目标（SSH `user@host:port` 或本机 `local:<shell>`）/状态/PTY/输出 offset 表，`session get/open/resize/close` 显示 `Kind`、SSH `Host` 或本机 `Shell`；`session read` 原样输出解码文本；
-- `network status/list`、`node list`、`vip list` 输出节点/路径/虚拟网卡摘要表；`node install-command` 分行输出安装命令、服务定义与卸载命令；`network token create`、`node agent-export` 与 `node deploy` 仅输出必要结果且不打印私钥；`node agent-export` 的启动命令含一次性令牌，只应输出到调用方本次响应；
+- `host get/create/update`、`group get/create/update`、`operation get/wait/cancel/kill/logs` 输出关键字段；`exec` 操作额外分行显示 exit status、耗时与 stdout/stderr；`exec --quiet/--raw` 仅转发远端 stdout/stderr；多 host exec 按 `Host: <ref> (<host_id>)` 分组；
+- `health` 与 `status` 文本显示实际 `Endpoint:`；`status` 末尾显示 `Hosts:` 与 `Sessions:` 计数；`audit list` 的时间戳列按完整 RFC3339 宽度自适应，不截断；
+- `credential` 输出元数据（不输出秘密）；`session list` 输出目标（SSH `user@host:port` 或本机 `local:<shell>`）/状态/PTY/输出 offset 表，`session get/open/resize/close` 显示 `Kind`、SSH `Host` 或本机 `Shell`；`session read` 原样输出解码文本并把 `next_offset:` 写到 stderr；
+- `network status` 输出文本摘要；`network status/list`、`node list`、`vip list` 输出节点/路径/虚拟网卡摘要表；`node install-command` 分行输出安装命令、服务定义与卸载命令；`network token create`、`node agent-export` 与 `node deploy` 仅输出必要结果且不打印私钥；`node agent-export` 的启动命令含一次性令牌，只应输出到调用方本次响应；
 - 错误写 stderr，退出码与 JSON 模式一致；
 - 不输出 ANSI 转义序列，便于重定向与日志采集。
 
