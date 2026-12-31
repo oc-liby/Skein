@@ -168,7 +168,7 @@ skein --json host test host_xxx --wait
 skein --json host export --host host_xxx --output hosts.json
 # --host / --hosts 也接受精确 name、hostname、tag 或显式 tag:vps
 skein --json exec --host "VPS 43.161.223.60" --command "uname -a"
-skein --json host export --host tag:vps --output vps-hosts.json
+skein --json host export --tag vps --output vps-hosts.json
 skein --json --dry-run host import hosts.json
 skein --json host import hosts.json --conflict-policy rename
 ```

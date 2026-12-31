@@ -1366,6 +1366,39 @@ async fn call_sftp_list_recursive(
     .map_err(|error| SkeinError::internal(format!("invalid sftp.list result: {error}")))
 }
 
+fn is_safe_recursive_entry_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+fn recursive_local_child(local_root: &Path, local_dir: &Path, name: &str) -> SkeinResult<PathBuf> {
+    if !is_safe_recursive_entry_name(name) {
+        return Err(SkeinError::validation(format!(
+            "recursive get rejected unsafe remote entry name {name:?}"
+        )));
+    }
+    if !local_dir.starts_with(local_root) {
+        return Err(SkeinError::validation(format!(
+            "recursive get local directory {} is outside destination root {}",
+            local_dir.display(),
+            local_root.display()
+        )));
+    }
+    let child = local_dir.join(name);
+    if !child.starts_with(local_root) {
+        return Err(SkeinError::validation(format!(
+            "recursive get rejected local path {} outside destination root {}",
+            child.display(),
+            local_root.display()
+        )));
+    }
+    Ok(child)
+}
+
 async fn run_recursive_sftp_get(cli: &Cli, client: &IpcClient, args: &SftpGetArgs) -> i32 {
     if let Err(error) = validate_recursive_sftp(cli, args.no_wait, args.wait_timeout_ms) {
         return emit_local_error(cli, error);
@@ -1402,7 +1435,7 @@ async fn run_recursive_sftp_get(cli: &Cli, client: &IpcClient, args: &SftpGetArg
         );
     }
     let mut pending = VecDeque::new();
-    pending.push_back((args.remote_path.clone(), local_root));
+    pending.push_back((args.remote_path.clone(), local_root.clone()));
     let mut directories = 0_usize;
     let mut operations = Vec::new();
     while let Some((remote_dir, local_dir)) = pending.pop_front() {
@@ -1429,9 +1462,12 @@ async fn run_recursive_sftp_get(cli: &Cli, client: &IpcClient, args: &SftpGetArg
             );
         }
         for entry in listing.entries {
+            let child = match recursive_local_child(&local_root, &local_dir, &entry.name) {
+                Ok(child) => child,
+                Err(error) => return emit_local_error(cli, error),
+            };
             match entry.kind {
                 SftpEntryType::Directory => {
-                    let child = local_dir.join(&entry.name);
                     if let Err(error) = std::fs::create_dir_all(&child) {
                         return emit_local_error(
                             cli,
@@ -1444,7 +1480,6 @@ async fn run_recursive_sftp_get(cli: &Cli, client: &IpcClient, args: &SftpGetArg
                     pending.push_back((entry.path, child));
                 }
                 SftpEntryType::File => {
-                    let child = local_dir.join(&entry.name);
                     if let Some(parent) = child.parent()
                         && let Err(error) = std::fs::create_dir_all(parent)
                     {
@@ -4130,5 +4165,29 @@ mod tests {
         assert_eq!(result["data"], "hello");
         assert_eq!(result["bytes"], 5);
         assert_eq!(result["next_offset"], 21);
+    }
+
+    #[test]
+    fn recursive_get_rejects_unsafe_remote_entry_names() {
+        let root = Path::new("dest");
+        for name in [
+            "", ".", "..", "..\\x", "\\x", "C:x", "C:\\x", "a\\b", "../x", "a/b", "a:b", "a\0b",
+        ] {
+            assert!(
+                !is_safe_recursive_entry_name(name),
+                "name should be rejected: {name:?}"
+            );
+            let error = recursive_local_child(root, root, name).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ValidationFailed);
+        }
+        assert!(is_safe_recursive_entry_name("ok.txt"));
+        assert_eq!(
+            recursive_local_child(root, root, "ok.txt").unwrap(),
+            root.join("ok.txt")
+        );
+        assert!(
+            recursive_local_child(root, Path::new("other"), "ok.txt").is_err(),
+            "local directory outside root must be rejected"
+        );
     }
 }

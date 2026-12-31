@@ -110,7 +110,7 @@ pub enum Command {
     Version,
     /// Manage SSH host configurations.
     #[command(
-        after_help = "Examples:\n  skein host list --search vps\n  skein host create --name \"VPS 43.161.223.60\" --hostname 43.161.223.60 --username root\n  skein --json host export --host tag:vps --output vps-hosts.json"
+        after_help = "Examples:\n  skein host list --search vps\n  skein host create --name \"VPS 43.161.223.60\" --hostname 43.161.223.60 --username root\n  skein --json host export --tag vps --output vps-hosts.json"
     )]
     Host(Box<HostArgs>),
     /// Manage host groups.

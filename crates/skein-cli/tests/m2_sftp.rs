@@ -749,5 +749,31 @@ async fn sftp_recursive_put_get_preserves_empty_directories_and_uses_host_name()
     );
     assert!(local_download.join("empty").is_dir());
 
+    let malicious_name = "..\\escape.txt";
+    std::fs::write(remote_root.join(malicious_name), b"escape").unwrap();
+    let unsafe_download = dir.path().join("recursive-unsafe");
+    let unsafe_get = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "get".to_owned(),
+            "--host".to_owned(),
+            host_name.to_owned(),
+            "--recursive".to_owned(),
+            remote_root.display().to_string(),
+            unsafe_download.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(unsafe_get.code, Some(2));
+    assert_eq!(
+        unsafe_get.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+    assert!(!dir.path().join("escape.txt").exists());
+    assert!(!unsafe_download.join(malicious_name).exists());
+
     server.cleanup().await;
 }
