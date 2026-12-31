@@ -32,6 +32,7 @@ use skein_core::{
 };
 use skein_ipc::{
     AppPaths, Endpoint, InstanceInfo, LocalListener, load_or_create_token, prepare_endpoint,
+    remove_runtime_endpoint, write_runtime_endpoint,
 };
 use skein_store::{CURRENT_SCHEMA_VERSION, SqliteStore};
 use skein_types::{
@@ -139,6 +140,7 @@ pub async fn spawn_daemon(config: DaemonConfig) -> SkeinResult<RunningDaemon> {
         let _ = writeln!(lock_writer, "{}", std::process::id());
         let _ = lock_writer.flush();
     }
+    remove_runtime_endpoint(&paths.data_dir)?;
 
     let token = load_or_create_token(&paths.token_path)?;
     let store = Arc::new(SqliteStore::open(&paths.database_path)?);
@@ -383,6 +385,9 @@ pub async fn spawn_daemon(config: DaemonConfig) -> SkeinResult<RunningDaemon> {
             }
         }
     });
+    if paths.endpoint.as_tcp().is_ok() {
+        write_runtime_endpoint(&paths.data_dir, &paths.endpoint)?;
+    }
     let cleanup_paths = paths.clone();
     let join = tokio::spawn(async move {
         let result = run_accept_loop(listener, state, shutdown_rx).await;
@@ -390,6 +395,7 @@ pub async fn spawn_daemon(config: DaemonConfig) -> SkeinResult<RunningDaemon> {
         if let Endpoint::Path(socket_path) = &cleanup_paths.endpoint {
             let _ = std::fs::remove_file(socket_path);
         }
+        let _ = remove_runtime_endpoint(&cleanup_paths.data_dir);
         #[cfg(not(unix))]
         let _ = &cleanup_paths;
         drop(lock_file);

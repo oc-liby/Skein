@@ -21,7 +21,10 @@ pub use handshake::{
     AUTH_SCHEME, ClientHandshake, InstanceInfo, ServerHandshake, client_handshake,
     negotiate_version, server_handshake,
 };
-pub use paths::{AppPaths, Endpoint, default_data_dir, load_or_create_token, read_token};
+pub use paths::{
+    AppPaths, Endpoint, default_data_dir, load_or_create_token, read_token,
+    remove_runtime_endpoint, runtime_endpoint_path, write_runtime_endpoint,
+};
 pub use transport::{
     LocalListener, LocalStream, PeerIdentity, current_effective_uid, ensure_peer_allowed,
     prepare_endpoint,

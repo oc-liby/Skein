@@ -71,7 +71,7 @@ async fn run(cli: Cli) -> i32 {
             )),
         );
     }
-    let paths = match AppPaths::resolve(cli.data_dir.as_deref(), cli.ipc.as_deref()) {
+    let paths = match AppPaths::resolve_client(cli.data_dir.as_deref(), cli.ipc.as_deref()) {
         Ok(paths) => paths,
         Err(error) => return emit_local_error(&cli, error),
     };
