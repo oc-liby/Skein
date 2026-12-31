@@ -23,6 +23,7 @@ const VAULT_DIR: &str = "vault";
 const WINDOW_STATE_FILE: &str = "gui-window-state.json";
 const MIGRATION_LOCK_FILE: &str = ".legacy-migration.lock";
 const MIGRATION_STAGING_DIR: &str = ".legacy-migration-staging";
+const DISCOVERED_ENDPOINT_FILE: &str = "wsl-ipc.endpoint";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
@@ -77,6 +78,21 @@ impl Endpoint {
         {
             Self::Path(data_dir.join("run").join("daemon.sock"))
         }
+    }
+
+    /// Resolves the endpoint recorded for a data directory, falling back to the
+    /// platform default when no valid discovery record exists.
+    pub fn discover_for_data_dir(data_dir: &Path) -> Self {
+        let path = runtime_endpoint_path(data_dir);
+        let Ok(contents) = fs::read_to_string(path) else {
+            return Self::for_data_dir(data_dir);
+        };
+        contents
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .and_then(|value| Self::parse(value).ok())
+            .unwrap_or_else(|| Self::for_data_dir(data_dir))
     }
 
     pub fn display(&self) -> String {
@@ -143,6 +159,24 @@ impl AppPaths {
         data_dir_override: Option<&Path>,
         endpoint_override: Option<&str>,
     ) -> SkeinResult<Self> {
+        Self::resolve_with_discovery(data_dir_override, endpoint_override, false)
+    }
+
+    /// Resolves client paths, preferring a daemon-published runtime endpoint
+    /// over the platform default when neither an explicit endpoint nor an
+    /// environment override is present.
+    pub fn resolve_client(
+        data_dir_override: Option<&Path>,
+        endpoint_override: Option<&str>,
+    ) -> SkeinResult<Self> {
+        Self::resolve_with_discovery(data_dir_override, endpoint_override, true)
+    }
+
+    fn resolve_with_discovery(
+        data_dir_override: Option<&Path>,
+        endpoint_override: Option<&str>,
+        discover_endpoint: bool,
+    ) -> SkeinResult<Self> {
         let explicit_data_dir = match data_dir_override {
             Some(path) => Some(absolute_path(path)?),
             None => match env_os_from_process("SKEIN_DATA_DIR", "VELA_DATA_DIR") {
@@ -162,6 +196,7 @@ impl AppPaths {
             Some(value) => Endpoint::parse(value)?,
             None => match env_string_with_legacy("SKEIN_IPC_ENDPOINT", "VELA_IPC_ENDPOINT") {
                 Some(value) => Endpoint::parse(&value)?,
+                None if discover_endpoint => Endpoint::discover_for_data_dir(&data_dir),
                 None => Endpoint::for_data_dir(&data_dir),
             },
         };
@@ -180,6 +215,75 @@ impl AppPaths {
         create_private_dir(&self.data_dir.join("run"))?;
         Ok(())
     }
+}
+
+pub fn runtime_endpoint_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("run").join(DISCOVERED_ENDPOINT_FILE)
+}
+
+/// Atomically publishes the daemon's runtime endpoint for CLI and GUI clients.
+pub fn write_runtime_endpoint(data_dir: &Path, endpoint: &Endpoint) -> SkeinResult<()> {
+    let path = runtime_endpoint_path(data_dir);
+    let parent = path.parent().ok_or_else(|| {
+        SkeinError::internal(format!(
+            "runtime IPC endpoint path {} has no parent",
+            path.display()
+        ))
+    })?;
+    create_private_dir(parent)?;
+
+    let temp_name = format!(
+        ".wsl-ipc.endpoint.tmp-{:016x}",
+        rand::rngs::OsRng.next_u64()
+    );
+    let temp_path = parent.join(temp_name);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp_path).map_err(|error| {
+        SkeinError::internal(format!(
+            "cannot create temporary runtime IPC endpoint at {}: {error}",
+            temp_path.display()
+        ))
+    })?;
+    file.write_all(endpoint.display().as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .and_then(|_| file.sync_all())
+        .map_err(|error| {
+            SkeinError::internal(format!("cannot write runtime IPC endpoint: {error}"))
+        })?;
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(windows)]
+    {
+        crate::windows_security::set_private_file_acl(&temp_path).map_err(|error| {
+            let _ = fs::remove_file(&temp_path);
+            SkeinError::internal(format!(
+                "cannot apply private ACL to runtime IPC endpoint: {error}"
+            ))
+        })?;
+        remove_any_if_exists(&path)?;
+    }
+    fs::rename(&temp_path, &path).map_err(|error| {
+        let _ = fs::remove_file(&temp_path);
+        SkeinError::internal(format!(
+            "cannot publish runtime IPC endpoint at {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(())
+}
+
+pub fn remove_runtime_endpoint(data_dir: &Path) -> SkeinResult<()> {
+    remove_any_if_exists(&runtime_endpoint_path(data_dir))
 }
 
 pub fn default_data_dir() -> SkeinResult<PathBuf> {
@@ -1080,6 +1184,55 @@ mod tests {
         assert_eq!(
             Endpoint::Tcp(SocketAddr::from(([127, 0, 0, 1], 43127))).display(),
             "tcp://127.0.0.1:43127"
+        );
+    }
+
+    #[test]
+    fn discovers_published_runtime_endpoint_and_falls_back_when_missing() {
+        let dir = tempdir().unwrap();
+        let tcp = Endpoint::Tcp(SocketAddr::from(([127, 0, 0, 1], 43127)));
+
+        assert_eq!(
+            Endpoint::discover_for_data_dir(dir.path()),
+            Endpoint::for_data_dir(dir.path())
+        );
+
+        write_runtime_endpoint(dir.path(), &tcp).unwrap();
+        let endpoint_path = runtime_endpoint_path(dir.path());
+        assert_eq!(
+            fs::read_to_string(&endpoint_path).unwrap().trim(),
+            "tcp://127.0.0.1:43127"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&endpoint_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert_eq!(Endpoint::discover_for_data_dir(dir.path()), tcp);
+
+        remove_runtime_endpoint(dir.path()).unwrap();
+        assert!(!endpoint_path.exists());
+        assert_eq!(
+            Endpoint::discover_for_data_dir(dir.path()),
+            Endpoint::for_data_dir(dir.path())
+        );
+        remove_runtime_endpoint(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn ignores_invalid_runtime_endpoint_records() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("run")).unwrap();
+        fs::write(runtime_endpoint_path(dir.path()), b"tcp://0.0.0.0:43127\n").unwrap();
+        assert_eq!(
+            Endpoint::discover_for_data_dir(dir.path()),
+            Endpoint::for_data_dir(dir.path())
+        );
+        fs::write(runtime_endpoint_path(dir.path()), b"\n  \n").unwrap();
+        assert_eq!(
+            Endpoint::discover_for_data_dir(dir.path()),
+            Endpoint::for_data_dir(dir.path())
         );
     }
 

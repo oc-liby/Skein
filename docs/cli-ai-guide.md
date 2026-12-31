@@ -31,7 +31,7 @@ skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
 | --- | --- |
 | `--json` | 输出结构化 JSON；错误也输出 JSON |
 | `--data-dir` | 指定数据目录（与 GUI/daemon 保持一致） |
-| `--ipc` | 指定 Unix socket 路径、Windows 命名管道名，或 WSL 使用的 `tcp://127.0.0.1:<port>` 回环端点 |
+| `--ipc` | 指定 Unix socket 路径、Windows 命名管道名，或 WSL 使用的 `tcp://127.0.0.1:<port>` 回环端点；省略时客户端优先读取数据目录 `run/wsl-ipc.endpoint` 中 daemon 发布的端点，否则使用平台默认端点 |
 | `--timeout-ms` | 单次连接/请求超时 |
 | `--dry-run` | 只校验/预览，不持久化，不触发真实网络/SSH |
 | `--idempotency-key` | 写操作幂等键（1–128 个安全 ASCII 字符；24 小时内同键同请求重放，不同请求返回 `idempotency_conflict`） |

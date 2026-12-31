@@ -1080,10 +1080,13 @@ pub struct GroupArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum GroupCommand {
+    /// List host groups.
     #[command(alias = "ls")]
     List,
+    /// Show one host group by ID.
     #[command(alias = "show")]
     Get { id: String },
+    /// Create a host group.
     #[command(alias = "add")]
     Create {
         #[arg(long)]
@@ -1093,6 +1096,7 @@ pub enum GroupCommand {
         #[arg(long)]
         order: Option<i32>,
     },
+    /// Rename, reorder, or clear the description of a host group.
     Update {
         id: String,
         #[arg(long)]
@@ -1106,6 +1110,7 @@ pub enum GroupCommand {
         #[arg(long)]
         revision: Option<u64>,
     },
+    /// Delete a host group.
     #[command(alias = "rm")]
     Delete {
         id: String,
@@ -1145,9 +1150,9 @@ impl OperationStatusArg {
 
 #[derive(Debug, Subcommand)]
 pub enum OperationCommand {
-    Get {
-        id: String,
-    },
+    /// Show one asynchronous operation by ID.
+    Get { id: String },
+    /// List recent asynchronous operations, optionally filtered by status.
     List {
         #[arg(long, value_enum)]
         status: Option<OperationStatusArg>,
@@ -1156,14 +1161,14 @@ pub enum OperationCommand {
         #[arg(long, default_value_t = 0)]
         offset: u32,
     },
+    /// Wait for an asynchronous operation to finish.
     Wait {
         id: String,
         #[arg(long = "wait-timeout-ms", default_value_t = 30_000)]
         wait_timeout_ms: u64,
     },
-    Cancel {
-        id: String,
-    },
+    /// Cancel a queued or running asynchronous operation.
+    Cancel { id: String },
 }
 
 #[derive(Debug, Args)]
@@ -1527,11 +1532,12 @@ pub struct SettingsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum SettingsCommand {
+    /// List all settings with current values, defaults, and descriptions.
     #[command(alias = "ls")]
     List,
-    Get {
-        key: String,
-    },
+    /// Show one setting by key.
+    Get { key: String },
+    /// Validate and update one setting from a JSON value or file.
     Set {
         key: String,
         /// JSON value, e.g. `2048`, `"sha256"`, `true`, or `null`.
@@ -1592,6 +1598,7 @@ pub struct AuditFilterArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum AuditCommand {
+    /// List matching redacted audit records.
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
@@ -1612,4 +1619,34 @@ pub enum AuditCommand {
         #[arg(long)]
         limit: Option<u32>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn assert_subcommands_documented(command: &clap::Command, path: &str) {
+        for subcommand in command.get_subcommands() {
+            if subcommand.get_name() == "help" {
+                continue;
+            }
+            let about = subcommand
+                .get_about()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            assert!(
+                !about.trim().is_empty(),
+                "subcommand `{path} {}` is missing help text",
+                subcommand.get_name()
+            );
+            assert_subcommands_documented(subcommand, &format!("{path} {}", subcommand.get_name()));
+        }
+    }
+
+    #[test]
+    fn every_subcommand_has_help_text() {
+        let command = Cli::command();
+        assert_subcommands_documented(&command, "skein");
+    }
 }
