@@ -8,7 +8,81 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect documentation-only changes
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.event.after }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          # Pure-documentation paths: README.md, CHANGELOG.md, CONTRIBUTING.md,
+          # SECURITY.md, docs/**, .github/PULL_REQUEST_TEMPLATE.md, and
+          # .github/ISSUE_TEMPLATE/*.
+          # THIRD_PARTY_LICENSES.md is intentionally excluded because it is
+          # generated and checked by supply-chain CI. Mixed changes, other
+          # paths, tags, manual/unknown events, and pushes without a usable
+          # before/after range run full CI.
+          docs_only=false
+          diff_spec=""
+
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            if [ -n "${PR_BASE_SHA}" ] && [ -n "${PR_HEAD_SHA}" ]; then
+              diff_spec="${PR_BASE_SHA}...${PR_HEAD_SHA}"
+            fi
+          elif [ "${EVENT_NAME}" = "push" ] && [ "${REF_TYPE}" = "branch" ]; then
+            zero_sha="0000000000000000000000000000000000000000"
+            if [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "${zero_sha}" ] &&
+               [ -n "${PUSH_AFTER_SHA}" ] && [ "${PUSH_AFTER_SHA}" != "${zero_sha}" ]; then
+              diff_spec="${PUSH_BEFORE_SHA}..${PUSH_AFTER_SHA}"
+            fi
+          fi
+
+          if [ -n "${diff_spec}" ]; then
+            changed_file_list="$(mktemp)"
+            if git diff --name-only --no-renames -z "${diff_spec}" > "${changed_file_list}"; then
+              mapfile -d '' -t changed_files < "${changed_file_list}"
+              if [ "${#changed_files[@]}" -gt 0 ]; then
+                docs_only=true
+                for path in "${changed_files[@]}"; do
+                  case "${path}" in
+                    README.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|docs/*|.github/PULL_REQUEST_TEMPLATE.md|.github/ISSUE_TEMPLATE/*)
+                      ;;
+                    *)
+                      docs_only=false
+                      break
+                      ;;
+                  esac
+                done
+              fi
+            fi
+            rm -f "${changed_file_list}"
+          fi
+
+          echo "docs_only=${docs_only}" >> "${GITHUB_OUTPUT}"
+          if [ "${docs_only}" = "true" ]; then
+            echo "Documentation-only change detected; linux and windows jobs will be skipped."
+          else
+            echo "Non-documentation change (or undetermined change); running full CI."
+          fi
+
   linux:
+    needs: changes
+    # A conditionally skipped job is reported as a successful required check.
+    # !cancelled() makes an unavailable gate result fall back to full CI.
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +150,10 @@ jobs:
         run: cargo audit
 
   windows:
+    needs: changes
+    # A conditionally skipped job is reported as a successful required check.
+    # !cancelled() makes an unavailable gate result fall back to full CI.
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
