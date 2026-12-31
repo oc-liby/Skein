@@ -75,14 +75,14 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 
 | 文件 | 类型 | 说明 |
 | --- | --- | --- |
-| `skein-server-0.1.1-linux-x64` | Linux 服务器端 | x86_64 musl 静态单文件，用于协调与中继服务器 |
-| `skein-0.1.1-linux-x64` | Linux 客户端 CLI | x86_64 musl 静态单文件，连接本机 daemon |
-| `skein-daemon-0.1.1-linux-x64` | Linux 客户端 daemon | x86_64 musl 静态单文件，常驻本地守护进程 |
-| `skein-agent-0.1.1-linux-x64` | 节点 Agent（Linux） | x86_64 musl 静态单文件 |
-| `skein-agent-0.1.1-windows-x64.exe` | 节点 Agent（Windows） | Windows x64 单文件，内置 Wintun |
-| `Skein_0.1.1_x64-setup.exe` | NSIS 安装程序 | 默认当前用户安装，可选择简体中文或英文 |
-| `Skein_0.1.1_x64_zh-CN.msi` | MSI（简体中文） | 机器级安装，适合受管设备 |
-| `skein-0.1.1-windows-x64.zip` | 便携 ZIP | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
+| `skein-server-0.1.1-linux-x86_64` | Linux 服务器端 | x86_64 musl 静态单文件，用于协调与中继服务器 |
+| `skein-0.1.1-linux-x86_64` | Linux 客户端 CLI | x86_64 musl 静态单文件，连接本机 daemon |
+| `skein-daemon-0.1.1-linux-x86_64` | Linux 客户端 daemon | x86_64 musl 静态单文件，常驻本地守护进程 |
+| `skein-agent-0.1.1-linux-x86_64` | 节点 Agent（Linux） | x86_64 musl 静态单文件 |
+| `skein-agent-0.1.1-windows-x86_64.exe` | 节点 Agent（Windows） | Windows x86_64 单文件，内置 Wintun |
+| `Skein_0.1.1_windows-x86_64-setup.exe` | NSIS 安装程序 | 默认当前用户安装，可选择简体中文或英文 |
+| `Skein_0.1.1_windows-x86_64_zh-CN.msi` | MSI（简体中文） | 机器级安装，适合受管设备 |
+| `skein-0.1.1-windows-x86_64.zip` | 便携 ZIP | 解压即用，包含 Windows 可执行文件、运行资源与 Linux sidecar |
 | `SHA256SUMS` | SHA-256 校验和 | 上述 8 个发布资产的校验和 |
 
 当前 Windows 0.1.1 构建产物**未进行 Authenticode 签名**，首次运行时可能看到 SmartScreen 提示。发布页统一提供 `SHA256SUMS`，下载后请先校验文件完整性；Release 不附带其他文档、更新清单或安装包。
@@ -92,12 +92,12 @@ SSH 连接工作区把主机搜索、多会话终端和可折叠的 SFTP 文件�
 Linux Release 仅提供上表四个 x86_64 musl 静态单文件二进制，不发布 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后赋可执行权限并安装到 `PATH`，例如：
 
 ```bash
-chmod +x skein-daemon-0.1.1-linux-x64 skein-0.1.1-linux-x64 \
-  skein-server-0.1.1-linux-x64 skein-agent-0.1.1-linux-x64
-sudo install -m 0755 skein-daemon-0.1.1-linux-x64 /usr/local/bin/skein-daemon
-sudo install -m 0755 skein-0.1.1-linux-x64 /usr/local/bin/skein
-sudo install -m 0755 skein-server-0.1.1-linux-x64 /usr/local/bin/skein-server
-sudo install -m 0755 skein-agent-0.1.1-linux-x64 /usr/local/bin/skein-agent
+chmod +x skein-daemon-0.1.1-linux-x86_64 skein-0.1.1-linux-x86_64 \
+  skein-server-0.1.1-linux-x86_64 skein-agent-0.1.1-linux-x86_64
+sudo install -m 0755 skein-daemon-0.1.1-linux-x86_64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.1-linux-x86_64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.1-linux-x86_64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.1-linux-x86_64 /usr/local/bin/skein-agent
 ```
 
 `scripts/package-linux.sh` 仅用于本机生成 `.deb` 与 `.tar.gz` 调试包，不进入 Release 资产。

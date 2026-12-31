@@ -140,10 +140,13 @@ pub fn unique_name(prefix: &str) -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    // Keep every component instead of XORing the counter into truncated nanos:
+    // concurrent tests must not be able to derive the same user name or path.
     format!(
-        "{prefix}{:x}{:x}",
+        "{prefix}{:x}{:x}{:x}",
         std::process::id(),
-        (nanos as u64) ^ counter
+        nanos as u64,
+        counter
     )
 }
 
@@ -232,7 +235,11 @@ impl TestSshServer {
         set_mode(&home, 0o700);
         set_mode(&dot_ssh, 0o700);
 
-        let username: String = unique_name("vl").chars().take(20).collect();
+        let username = unique_name("vl");
+        assert!(
+            username.len() <= 32,
+            "temporary SSH username exceeds Linux limit: {username}"
+        );
         let password = format!("SkeinTest-{}!", unique_name("pw"));
         let status = std::process::Command::new("useradd")
             .args([
@@ -359,16 +366,17 @@ impl TestSshServer {
                 libc::kill(-pid, libc::SIGKILL);
             }
         }
-        let _ = std::process::Command::new("pkill")
-            .args(["-u", &self.username])
-            .status();
+        signal_user_processes(&self.username);
         let _ = std::process::Command::new("pkill")
             .args(["-f", self.config_path.to_str().unwrap()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
         if let Some(mut child) = self.child.take() {
             let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         }
         wait_port_closed(self.port).await;
+        wait_user_processes_gone(&self.username).await;
     }
 
     pub async fn restart_sshd(&mut self) {
@@ -387,16 +395,7 @@ impl TestSshServer {
     pub async fn cleanup(mut self) {
         self.stop_sshd().await;
         self.cleaned = true;
-        let _ = std::process::Command::new("pkill")
-            .args(["-u", &self.username])
-            .status();
-        let _ = std::process::Command::new("pkill")
-            .args(["-f", self.config_path.to_str().unwrap()])
-            .status();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let _ = std::process::Command::new("userdel")
-            .arg(&self.username)
-            .status();
+        remove_temp_user(&self.username).await;
         let _ = std::fs::remove_dir_all(&self.root);
     }
 
@@ -447,17 +446,104 @@ impl Drop for TestSshServer {
                 libc::kill(-pid, libc::SIGKILL);
             }
         }
-        let _ = std::process::Command::new("pkill")
-            .args(["-u", &self.username])
-            .status();
+        signal_user_processes(&self.username);
         let _ = std::process::Command::new("pkill")
             .args(["-f", self.config_path.to_str().unwrap()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
-        std::thread::sleep(Duration::from_millis(100));
-        let _ = std::process::Command::new("userdel")
-            .arg(&self.username)
-            .status();
+        remove_temp_user_blocking(&self.username);
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn user_account_exists(username: &str) -> bool {
+    std::process::Command::new("id")
+        .args(["-u", username])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn signal_user_processes(username: &str) {
+    let _ = std::process::Command::new("pkill")
+        .args(["-KILL", "-u", username])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(target_os = "linux")]
+fn user_has_processes(username: &str) -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-u", username])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_user_processes_gone(username: &str) {
+    for _ in 0..100 {
+        if !user_has_processes(username) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn remove_temp_user(username: &str) {
+    if !user_account_exists(username) {
+        return;
+    }
+    signal_user_processes(username);
+    wait_user_processes_gone(username).await;
+    for _ in 0..20 {
+        if matches!(
+            Command::new("userdel").arg(username).status().await,
+            Ok(status) if status.success()
+        ) {
+            return;
+        }
+        if !user_account_exists(username) {
+            return;
+        }
+        signal_user_processes(username);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn remove_temp_user_blocking(username: &str) {
+    if !user_account_exists(username) {
+        return;
+    }
+    signal_user_processes(username);
+    for _ in 0..100 {
+        if !user_has_processes(username) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for _ in 0..20 {
+        if matches!(
+            std::process::Command::new("userdel").arg(username).status(),
+            Ok(status) if status.success()
+        ) {
+            return;
+        }
+        if !user_account_exists(username) {
+            return;
+        }
+        signal_user_processes(username);
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

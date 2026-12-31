@@ -32,8 +32,10 @@ tokio-rustls.workspace = true
 rustls-pemfile.workspace = true
 
 [dev-dependencies]
-skein-daemon = { path = "../skein-daemon" }
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+skein-daemon = { path = "../skein-daemon" }
 
 [build-dependencies]
 tauri-build.workspace = true

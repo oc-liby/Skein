@@ -32,12 +32,12 @@
 Linux Release 仅提供四个 x86_64 musl 静态单文件二进制，不提供 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后按需安装：
 
 ```bash
-chmod +x skein-daemon-0.1.1-linux-x64 skein-0.1.1-linux-x64 \
-  skein-server-0.1.1-linux-x64 skein-agent-0.1.1-linux-x64
-sudo install -m 0755 skein-daemon-0.1.1-linux-x64 /usr/local/bin/skein-daemon
-sudo install -m 0755 skein-0.1.1-linux-x64 /usr/local/bin/skein
-sudo install -m 0755 skein-server-0.1.1-linux-x64 /usr/local/bin/skein-server
-sudo install -m 0755 skein-agent-0.1.1-linux-x64 /usr/local/bin/skein-agent
+chmod +x skein-daemon-0.1.1-linux-x86_64 skein-0.1.1-linux-x86_64 \
+  skein-server-0.1.1-linux-x86_64 skein-agent-0.1.1-linux-x86_64
+sudo install -m 0755 skein-daemon-0.1.1-linux-x86_64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.1-linux-x86_64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.1-linux-x86_64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.1-linux-x86_64 /usr/local/bin/skein-agent
 ```
 
 - `skein-daemon` 与 `skein` 为 Linux 客户端组件，前者常驻、后者通过本地 IPC 调用；
@@ -124,10 +124,10 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 
 ### 3.1 安装包
 
-发布流水线产出 NSIS（`Skein_<version>_x64-setup.exe`）、简体中文 MSI（`Skein_<version>_x64_zh-CN.msi`）、便携 `.zip`，以及独立 Windows 节点 Agent（`skein-agent-<version>-windows-x64.exe`）：
+发布流水线产出 NSIS（`Skein_<version>_windows-x86_64-setup.exe`）、简体中文 MSI（`Skein_<version>_windows-x86_64_zh-CN.msi`）、便携 `.zip`（`skein-<version>-windows-x86_64.zip`），以及独立 Windows 节点 Agent（`skein-agent-<version>-windows-x86_64.exe`）：
 
 - NSIS/MSI 配置位于 `crates/skein-gui/tauri.conf.json` 与 `scripts/package-windows.ps1`；
-- MSI 仅配置 `zh-CN`，发布文件为 `Skein_<version>_x64_zh-CN.msi`，不再生成 `en-US.msi`；
+- MSI 仅配置 `zh-CN`，发布文件为 `Skein_<version>_windows-x86_64_zh-CN.msi`，不再生成 `en-US.msi`；
 - WebView2 使用 `downloadBootstrapper` 引导（需要联网；本机已预装 WebView2 159.0.4402.78，安装器会跳过引导步骤，离线/无 WebView2 环境的引导安装未实机验证）；
 - Tauri sidecar 会把 `skein-daemon.exe`、`skein.exe` 与 `skein-agent.exe` 安装到应用目录；GUI 在应用同目录查找 daemon；
 - Wintun：`scripts/fetch-wintun.ps1` 下载官方 Wintun 0.14.1、固定校验 ZIP 与 `wintun/bin/amd64/wintun.dll` 的 SHA-256，打包脚本把 `wintun.dll` 和许可证作为资源放在资源根目录（即安装后 `skein-gui.exe` 同目录），因此 `LoadLibraryW("wintun.dll")` 可直接加载；`deploy/windows/nsis-hooks.nsh` 也兼容复制 `resources\wintun.dll`。

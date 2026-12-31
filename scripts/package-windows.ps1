@@ -211,7 +211,7 @@ if (-not $SkipSign) {
 }
 
 $Version = (Select-String -Path (Join-Path $RootDir "Cargo.toml") -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-$PortableName = "skein-$Version-windows-x64"
+$PortableName = "skein-$Version-windows-x86_64"
 $PortableDir = Join-Path $RootDir "target\package-windows\$PortableName"
 if (Test-Path -LiteralPath $PortableDir) { Remove-Item -Recurse -Force -LiteralPath $PortableDir }
 New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
@@ -244,12 +244,15 @@ $PortableZip = Join-Path $OutputDir "$PortableName.zip"
 if (Test-Path -LiteralPath $PortableZip) { Remove-Item -Force -LiteralPath $PortableZip }
 Compress-Archive -Path $PortableDir -DestinationPath $PortableZip
 
-$AgentOutput = Join-Path $OutputDir "skein-agent-$Version-windows-x64.exe"
+$AgentOutput = Join-Path $OutputDir "skein-agent-$Version-windows-x86_64.exe"
 Copy-Item -Force -LiteralPath $ReleaseAgentPath -Destination $AgentOutput
 
 $Produced = @($PortableZip, $AgentOutput)
 foreach ($installer in $Installers) {
-    $destination = Join-Path $OutputDir (Split-Path -Leaf $installer)
+    $leaf = Split-Path -Leaf $installer
+    $leaf = $leaf -replace '_x64-setup\.exe$', '_windows-x86_64-setup.exe'
+    $leaf = $leaf -replace '_x64_zh-CN\.msi$', '_windows-x86_64_zh-CN.msi'
+    $destination = Join-Path $OutputDir $leaf
     Copy-Item -Force -LiteralPath $installer -Destination $destination
     $Produced += $destination
 }

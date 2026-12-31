@@ -235,7 +235,7 @@ $TempRoot = Join-Path $env:ProgramData ("SkeinAdminVerify\" + $timestamp)
 New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
 Write-Log ("temp_root={0}" -f $TempRoot)
 
-$portableZip = Get-ChildItem -LiteralPath $DistDir -Filter "skein-*-windows-x64.zip" -File -ErrorAction SilentlyContinue |
+$portableZip = Get-ChildItem -LiteralPath $DistDir -Filter "skein-*-windows-x86_64.zip" -File -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $AppDir = $null
 if ($portableZip) {
@@ -453,7 +453,7 @@ function Invoke-MsiVerification {
         Add-Result "Msi" "SKIP" "Skipped by -SkipMsi"
         return
     }
-    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Skein_*_x64_zh-CN.msi" -File -ErrorAction SilentlyContinue |
+    $msi = Get-ChildItem -LiteralPath $DistDir -Filter "Skein_*_windows-x86_64_zh-CN.msi" -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $msi) {
         Add-Result "Msi" "FAIL" "MSI installer not found in dist directory"
