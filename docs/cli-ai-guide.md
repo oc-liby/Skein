@@ -45,7 +45,7 @@ skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--ipc-timeout-ms N]
   "ok": true,
   "result": { "...": "资源、分页或操作对象" },
   "meta": {
-    "server_version": "0.1.1",
+    "server_version": "0.1.2",
     "protocol_version": 1,
     "duration_ms": 2,
     "dry_run": false,

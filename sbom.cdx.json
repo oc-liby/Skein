@@ -12540,7 +12540,7 @@
       "version": "4.2.1"
     },
     {
-      "bom-ref": "pkg:cargo/skein-agent@0.1.1",
+      "bom-ref": "pkg:cargo/skein-agent@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12553,12 +12553,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-agent@0.1.1",
+      "purl": "pkg:cargo/skein-agent@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-cli@0.1.1",
+      "bom-ref": "pkg:cargo/skein-cli@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12571,12 +12571,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-cli@0.1.1",
+      "purl": "pkg:cargo/skein-cli@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-core@0.1.1",
+      "bom-ref": "pkg:cargo/skein-core@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12589,12 +12589,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-core@0.1.1",
+      "purl": "pkg:cargo/skein-core@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-daemon@0.1.1",
+      "bom-ref": "pkg:cargo/skein-daemon@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12607,12 +12607,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-daemon@0.1.1",
+      "purl": "pkg:cargo/skein-daemon@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-gui@0.1.1",
+      "bom-ref": "pkg:cargo/skein-gui@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12625,12 +12625,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-gui@0.1.1",
+      "purl": "pkg:cargo/skein-gui@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-ipc@0.1.1",
+      "bom-ref": "pkg:cargo/skein-ipc@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12643,12 +12643,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-ipc@0.1.1",
+      "purl": "pkg:cargo/skein-ipc@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-network@0.1.1",
+      "bom-ref": "pkg:cargo/skein-network@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12661,12 +12661,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-network@0.1.1",
+      "purl": "pkg:cargo/skein-network@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-server@0.1.1",
+      "bom-ref": "pkg:cargo/skein-server@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12679,12 +12679,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-server@0.1.1",
+      "purl": "pkg:cargo/skein-server@0.1.2",
       "type": "application",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-store@0.1.1",
+      "bom-ref": "pkg:cargo/skein-store@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12697,12 +12697,12 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-store@0.1.1",
+      "purl": "pkg:cargo/skein-store@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
-      "bom-ref": "pkg:cargo/skein-types@0.1.1",
+      "bom-ref": "pkg:cargo/skein-types@0.1.2",
       "licenses": [
         {
           "expression": "LicenseRef-Skein"
@@ -12715,9 +12715,9 @@
           "value": "true"
         }
       ],
-      "purl": "pkg:cargo/skein-types@0.1.1",
+      "purl": "pkg:cargo/skein-types@0.1.2",
       "type": "library",
-      "version": "0.1.1"
+      "version": "0.1.2"
     }
   ],
   "dependencies": [
@@ -16202,18 +16202,18 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-daemon@0.1.1",
-        "pkg:cargo/skein-ipc@0.1.1",
-        "pkg:cargo/skein-network@0.1.1",
-        "pkg:cargo/skein-server@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-daemon@0.1.2",
+        "pkg:cargo/skein-ipc@0.1.2",
+        "pkg:cargo/skein-network@0.1.2",
+        "pkg:cargo/skein-server@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio-rustls@0.26.6",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/tracing-subscriber@0.3.24",
         "pkg:cargo/tracing@0.1.45"
       ],
-      "ref": "pkg:cargo/skein-agent@0.1.1"
+      "ref": "pkg:cargo/skein-agent@0.1.2"
     },
     {
       "dependsOn": [
@@ -16223,16 +16223,16 @@
         "pkg:cargo/libc@0.2.192",
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/skein-agent@0.1.1",
-        "pkg:cargo/skein-daemon@0.1.1",
-        "pkg:cargo/skein-ipc@0.1.1",
-        "pkg:cargo/skein-network@0.1.1",
-        "pkg:cargo/skein-server@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-agent@0.1.2",
+        "pkg:cargo/skein-daemon@0.1.2",
+        "pkg:cargo/skein-ipc@0.1.2",
+        "pkg:cargo/skein-network@0.1.2",
+        "pkg:cargo/skein-server@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio@1.55.0"
       ],
-      "ref": "pkg:cargo/skein-cli@0.1.1"
+      "ref": "pkg:cargo/skein-cli@0.1.2"
     },
     {
       "dependsOn": [
@@ -16248,14 +16248,14 @@
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha1@0.11.0",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/tracing@0.1.45",
         "pkg:cargo/url@2.5.9",
         "pkg:cargo/zeroize@1.9.2"
       ],
-      "ref": "pkg:cargo/skein-core@0.1.1"
+      "ref": "pkg:cargo/skein-core@0.1.2"
     },
     {
       "dependsOn": [
@@ -16276,20 +16276,20 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-agent@0.1.1",
-        "pkg:cargo/skein-core@0.1.1",
-        "pkg:cargo/skein-ipc@0.1.1",
-        "pkg:cargo/skein-network@0.1.1",
-        "pkg:cargo/skein-server@0.1.1",
-        "pkg:cargo/skein-store@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-agent@0.1.2",
+        "pkg:cargo/skein-core@0.1.2",
+        "pkg:cargo/skein-ipc@0.1.2",
+        "pkg:cargo/skein-network@0.1.2",
+        "pkg:cargo/skein-server@0.1.2",
+        "pkg:cargo/skein-store@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/tracing-subscriber@0.3.24",
         "pkg:cargo/tracing@0.1.45",
         "pkg:cargo/zeroize@1.9.2"
       ],
-      "ref": "pkg:cargo/skein-daemon@0.1.1"
+      "ref": "pkg:cargo/skein-daemon@0.1.2"
     },
     {
       "dependsOn": [
@@ -16304,8 +16304,8 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-ipc@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-ipc@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tauri-build@2.8.1",
         "pkg:cargo/tauri@2.13.1",
         "pkg:cargo/tempfile@3.27.0",
@@ -16313,7 +16313,7 @@
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/url@2.5.9"
       ],
-      "ref": "pkg:cargo/skein-gui@0.1.1"
+      "ref": "pkg:cargo/skein-gui@0.1.2"
     },
     {
       "dependsOn": [
@@ -16327,13 +16327,13 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-core@0.1.1",
-        "pkg:cargo/skein-store@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-core@0.1.2",
+        "pkg:cargo/skein-store@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio@1.55.0"
       ],
-      "ref": "pkg:cargo/skein-ipc@0.1.1"
+      "ref": "pkg:cargo/skein-ipc@0.1.2"
     },
     {
       "dependsOn": [
@@ -16354,7 +16354,7 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/time@0.3.55",
@@ -16363,7 +16363,7 @@
         "pkg:cargo/tracing@0.1.45",
         "pkg:cargo/x509-parser@0.18.1"
       ],
-      "ref": "pkg:cargo/skein-network@0.1.1"
+      "ref": "pkg:cargo/skein-network@0.1.2"
     },
     {
       "dependsOn": [
@@ -16382,8 +16382,8 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-network@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-network@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0",
         "pkg:cargo/tokio-rustls@0.26.6",
         "pkg:cargo/tokio@1.55.0",
@@ -16391,7 +16391,7 @@
         "pkg:cargo/tracing@0.1.45",
         "pkg:cargo/url@2.5.9"
       ],
-      "ref": "pkg:cargo/skein-server@0.1.1"
+      "ref": "pkg:cargo/skein-server@0.1.2"
     },
     {
       "dependsOn": [
@@ -16400,11 +16400,11 @@
         "pkg:cargo/serde@1.0.230",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
-        "pkg:cargo/skein-core@0.1.1",
-        "pkg:cargo/skein-types@0.1.1",
+        "pkg:cargo/skein-core@0.1.2",
+        "pkg:cargo/skein-types@0.1.2",
         "pkg:cargo/tempfile@3.27.0"
       ],
-      "ref": "pkg:cargo/skein-store@0.1.1"
+      "ref": "pkg:cargo/skein-store@0.1.2"
     },
     {
       "dependsOn": [
@@ -16414,7 +16414,7 @@
         "pkg:cargo/thiserror@2.0.21",
         "pkg:cargo/uuid@1.29.3"
       ],
-      "ref": "pkg:cargo/skein-types@0.1.1"
+      "ref": "pkg:cargo/skein-types@0.1.2"
     },
     {
       "ref": "pkg:cargo/slab@0.4.12"
@@ -17928,10 +17928,10 @@
   ],
   "metadata": {
     "component": {
-      "bom-ref": "pkg:cargo/skein-workspace@0.1.1",
+      "bom-ref": "pkg:cargo/skein-workspace@0.1.2",
       "name": "skein",
       "type": "application",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     "tools": [
       {

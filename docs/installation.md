@@ -32,12 +32,12 @@
 Linux Release 仅提供四个 x86_64 musl 静态单文件二进制，不提供 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后按需安装：
 
 ```bash
-chmod +x skein-daemon-0.1.1-linux-x86_64 skein-0.1.1-linux-x86_64 \
-  skein-server-0.1.1-linux-x86_64 skein-agent-0.1.1-linux-x86_64
-sudo install -m 0755 skein-daemon-0.1.1-linux-x86_64 /usr/local/bin/skein-daemon
-sudo install -m 0755 skein-0.1.1-linux-x86_64 /usr/local/bin/skein
-sudo install -m 0755 skein-server-0.1.1-linux-x86_64 /usr/local/bin/skein-server
-sudo install -m 0755 skein-agent-0.1.1-linux-x86_64 /usr/local/bin/skein-agent
+chmod +x skein-daemon-0.1.2-linux-x86_64 skein-0.1.2-linux-x86_64 \
+  skein-server-0.1.2-linux-x86_64 skein-agent-0.1.2-linux-x86_64
+sudo install -m 0755 skein-daemon-0.1.2-linux-x86_64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.2-linux-x86_64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.2-linux-x86_64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.2-linux-x86_64 /usr/local/bin/skein-agent
 ```
 
 - `skein-daemon` 与 `skein` 为 Linux 客户端组件，前者常驻、后者通过本地 IPC 调用；

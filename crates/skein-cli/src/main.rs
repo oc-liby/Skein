@@ -4152,7 +4152,7 @@ mod tests {
                 "truncated": false
             },
             "meta": {
-                "server_version": "0.1.1",
+                "server_version": "0.1.2",
                 "protocol_version": 1,
                 "duration_ms": 0,
                 "dry_run": false,

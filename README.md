@@ -73,18 +73,18 @@ Workspace 划分为 10 个 crate：
 
 ## 下载与安装
 
-最新版本见 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前版本为 `0.1.1`，Release 只包含以下 8 个构建产物和 `SHA256SUMS`：
+最新版本见 [GitHub Releases](https://github.com/oc-liby/Skein/releases/latest)。当前版本为 `0.1.2`，Release 只包含以下 8 个构建产物和 `SHA256SUMS`：
 
 | 文件 | 平台与用途 |
 | --- | --- |
-| `skein-server-0.1.1-linux-x86_64` | Linux x86_64 musl 静态单文件，协调/中继服务器 |
-| `skein-0.1.1-linux-x86_64` | Linux x86_64 musl 静态单文件，客户端 CLI |
-| `skein-daemon-0.1.1-linux-x86_64` | Linux x86_64 musl 静态单文件，客户端 daemon |
-| `skein-agent-0.1.1-linux-x86_64` | Linux x86_64 musl 静态单文件，节点 Agent |
-| `skein-agent-0.1.1-windows-x86_64.exe` | Windows x86_64 节点 Agent，内置 Wintun |
-| `Skein_0.1.1_windows-x86_64-setup.exe` | Windows GUI NSIS 安装程序，默认当前用户安装，可选简体中文或英文 |
-| `Skein_0.1.1_windows-x86_64_zh-CN.msi` | Windows GUI 简体中文 MSI，机器级安装，适合受管设备 |
-| `skein-0.1.1-windows-x86_64.zip` | Windows GUI 便携 ZIP，包含 Windows 可执行文件、运行资源和 Linux sidecar |
+| `skein-server-0.1.2-linux-x86_64` | Linux x86_64 musl 静态单文件，协调/中继服务器 |
+| `skein-0.1.2-linux-x86_64` | Linux x86_64 musl 静态单文件，客户端 CLI |
+| `skein-daemon-0.1.2-linux-x86_64` | Linux x86_64 musl 静态单文件，客户端 daemon |
+| `skein-agent-0.1.2-linux-x86_64` | Linux x86_64 musl 静态单文件，节点 Agent |
+| `skein-agent-0.1.2-windows-x86_64.exe` | Windows x86_64 节点 Agent，内置 Wintun |
+| `Skein_0.1.2_windows-x86_64-setup.exe` | Windows GUI NSIS 安装程序，默认当前用户安装，可选简体中文或英文 |
+| `Skein_0.1.2_windows-x86_64_zh-CN.msi` | Windows GUI 简体中文 MSI，机器级安装，适合受管设备 |
+| `skein-0.1.2-windows-x86_64.zip` | Windows GUI 便携 ZIP，包含 Windows 可执行文件、运行资源和 Linux sidecar |
 | `SHA256SUMS` | 上述 8 个构建产物的 SHA-256 校验和 |
 
 ### Linux
@@ -92,12 +92,12 @@ Workspace 划分为 10 个 crate：
 Linux Release 只提供四个 x86_64 musl 静态单文件，不发布 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包。下载后按需安装：
 
 ```bash
-chmod +x skein-daemon-0.1.1-linux-x86_64 skein-0.1.1-linux-x86_64 \
-  skein-server-0.1.1-linux-x86_64 skein-agent-0.1.1-linux-x86_64
-sudo install -m 0755 skein-daemon-0.1.1-linux-x86_64 /usr/local/bin/skein-daemon
-sudo install -m 0755 skein-0.1.1-linux-x86_64 /usr/local/bin/skein
-sudo install -m 0755 skein-server-0.1.1-linux-x86_64 /usr/local/bin/skein-server
-sudo install -m 0755 skein-agent-0.1.1-linux-x86_64 /usr/local/bin/skein-agent
+chmod +x skein-daemon-0.1.2-linux-x86_64 skein-0.1.2-linux-x86_64 \
+  skein-server-0.1.2-linux-x86_64 skein-agent-0.1.2-linux-x86_64
+sudo install -m 0755 skein-daemon-0.1.2-linux-x86_64 /usr/local/bin/skein-daemon
+sudo install -m 0755 skein-0.1.2-linux-x86_64 /usr/local/bin/skein
+sudo install -m 0755 skein-server-0.1.2-linux-x86_64 /usr/local/bin/skein-server
+sudo install -m 0755 skein-agent-0.1.2-linux-x86_64 /usr/local/bin/skein-agent
 ```
 
 `scripts/package-linux.sh` 仅用于本机生成 `.deb` / `.tar.gz` 调试包，不进入 Release。systemd 用户/系统服务、数据目录、升级和卸载说明见 [安装、启动与卸载](docs/installation.md)。
@@ -106,7 +106,7 @@ sudo install -m 0755 skein-agent-0.1.1-linux-x86_64 /usr/local/bin/skein-agent
 
 NSIS 安装程序默认按当前用户安装，MSI 为 `zh-CN` 机器级安装；便携 ZIP 解压后可直接运行。Windows 安装包和便携 ZIP 同时携带 `skein-daemon.exe`、`skein.exe`、`skein-agent.exe` 和 `linux/` sidecar。
 
-当前 Windows `0.1.1` 构建产物未进行 Authenticode 签名，首次运行时可能出现 SmartScreen 提示。发布页统一提供 `SHA256SUMS`，下载后先校验文件完整性：
+当前 Windows `0.1.2` 构建产物未进行 Authenticode 签名，首次运行时可能出现 SmartScreen 提示。发布页统一提供 `SHA256SUMS`，下载后先校验文件完整性：
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
@@ -267,7 +267,7 @@ Skein/
 ## 当前限制
 
 1. 仅支持 Windows 与 Linux，不支持 macOS。当前 Release 资产均为 x86_64：Linux 只发布四个 musl 静态单文件，不提供 `.deb`、`.tar.gz`、RPM、AppImage 或 Linux GUI 安装包；Windows 发布 GUI 安装包/便携包与独立 Agent。
-2. Windows `0.1.1` 产物未进行 Authenticode 签名。真实跨机 Wintun 数据面/转发、跨机 `loopback_proxy` 和 WebView2 引导器真实下载安装尚未在实机验证；资产收敛后的中文 MSI 与独立 Agent 仍需在发布前复验。
+2. Windows `0.1.2` 产物未进行 Authenticode 签名。真实跨机 Wintun 数据面/转发、跨机 `loopback_proxy` 和 WebView2 引导器真实下载安装尚未在实机验证；资产收敛后的中文 MSI 与独立 Agent 仍需在发布前复验。
 3. 客户端不内置公共协调或中继服务器；使用虚拟局域网与 P2P 内网穿透前，需要自行部署或接入可信的 `skein-server`。
 4. 自动更新默认关闭，没有官方更新源；签名清单验证与回滚流程可用，但不会自动下载安装。
 5. 多实例弱状态的 Redis/etcd 适配器已用进程内假服务测试，真实 Redis/etcd 实例、Docker/Kubernetes 部署、真实跨区域网络延迟以及真实多物理网卡/公网 NAT 场景尚未完成集群级验收；跨主机持久状态（`server.db` 中的节点、VIP、令牌和审计）仍需共享数据层方案。
