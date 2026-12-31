@@ -4,7 +4,7 @@
 
 # Skein
 
-Skein 是一个本地优先的 SSH 管理器、终端工作台和虚拟局域网工具，支持 Windows 与 Linux。仓库包含桌面客户端、本地 CLI、常驻守护进程、目标节点程序，以及可自行部署的协调/中继服务器。
+Skein 是一个支持 Windows 与 Linux 的 SSH 管理器，提供虚拟局域网、P2P 打洞与内网穿透能力。仓库包含桌面客户端、本地 CLI、常驻守护进程、目标节点程序，以及可自行部署的协调/中继服务器。
 
 本地控制面以 `skein-daemon` 为中心：GUI 与 CLI 通过本机 IPC 共用同一套 RPC、事件和资源状态，不直接访问 SQLite。网络面由用户自行部署 `skein-server`，目标机运行 `skein-agent`；客户端不内置公共服务器地址，SSH、终端、SFTP、凭据和桌面管理可以独立使用。
 
@@ -64,7 +64,7 @@ Workspace 划分为 10 个 crate：
 - 主机身份校验：支持 `strict`、`accept_new`、`insecure`、固定主机密钥指纹，以及 `known_hosts` 中的 `@cert-authority` / `@revoked` 主机证书校验。
 - SFTP：远端目录浏览、流式上传/下载、进度与取消、SHA-256 校验、限速、基于前缀校验的断点续传和传输历史。
 - 凭据保险库：优先使用 OS Keychain，不可用时回退到受保护的本地加密文件；每条凭据使用独立 DEK 和 XChaCha20-Poly1305 信封加密。数据库、日志、事件与 RPC 响应只保存 `credential_ref` 和元数据，秘密仅从 stdin 单向写入。
-- 虚拟局域网：Ed25519 节点身份、Node CA / Admin CA 分离、一次性注册令牌、QUIC 直连优先、中继回退、节点间内层 TLS 1.3、NAT 探测、路径状态与延迟/抖动/吞吐指标。
+- 虚拟局域网：Ed25519 节点身份、Node CA / Admin CA 分离、一次性注册令牌、P2P 打洞与 QUIC 直连优先、中继回退、节点间内层 TLS 1.3、NAT 探测、路径状态与延迟/抖动/吞吐指标。
 - P2P 内网穿透：将本机回环端口映射到虚拟局域网节点的服务端口，支持 TCP / UDP、目标地址与端口策略、`target_binding`、目标节点 `127.0.0.1` 显式代理白名单、状态恢复和流量历史。
 - 远程主机与 WSL（Windows）：自动发现 WSL 发行版，使用随包 Linux 客户端安装或更新 `skein-daemon` / `skein` 并控制启停；可在本机与 WSL daemon 间同步凭据、SSH 主机配置和服务器配置。
 - CLI：`skein` 提供结构化 JSON、稳定错误码、资源 ID、异步 operation、事件订阅与游标重放、dry-run、幂等键、批量操作、审计导出与脱敏诊断，便于脚本和 AI 工具调用。
