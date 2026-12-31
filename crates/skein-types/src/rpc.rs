@@ -58,6 +58,7 @@ pub mod methods {
     pub const SFTP_PUT: &str = "sftp.put";
     pub const SFTP_GET: &str = "sftp.get";
     pub const SFTP_LIST: &str = "sftp.list";
+    pub const SFTP_MKDIR: &str = "sftp.mkdir";
 
     pub const SETTINGS_GET: &str = "settings.get";
     pub const SETTINGS_SET: &str = "settings.set";
@@ -153,6 +154,7 @@ pub mod methods {
         SFTP_PUT,
         SFTP_GET,
         SFTP_LIST,
+        SFTP_MKDIR,
         SETTINGS_GET,
         SETTINGS_SET,
         SETTINGS_LIST,

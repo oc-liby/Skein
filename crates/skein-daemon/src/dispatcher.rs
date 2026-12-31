@@ -32,8 +32,8 @@ use skein_types::{
     OperationId, OperationIdParams, OperationListQuery, OperationWaitParams, Request, RequestId,
     Response, ResponseMeta, Session, SessionIdParams, SessionOpenParams, SessionReadParams,
     SessionResizeParams, SessionSendParams, SettingItem, SettingsGetParams, SettingsSetParams,
-    SftpGetParams, SftpListParams, SftpPutParams, SkeinError, SkeinResult, TransferDirection,
-    VersionInfo,
+    SftpGetParams, SftpListParams, SftpMkdirParams, SftpMkdirResult, SftpPutParams, SkeinError,
+    SkeinResult, TransferDirection, VersionInfo,
     rpc::{StorageHealth, methods},
     version::{
         AGENT_PROTOCOL_MAX, AGENT_PROTOCOL_MIN, API_VERSION, IPC_PROTOCOL_MAX, IPC_PROTOCOL_MIN,
@@ -587,6 +587,7 @@ impl Dispatcher {
                 methods::SFTP_PUT => self.sftp_start(request, ctx, TransferDirection::Put),
                 methods::SFTP_GET => self.sftp_start(request, ctx, TransferDirection::Get),
                 methods::SFTP_LIST => self.sftp_list(request, ctx).await,
+                methods::SFTP_MKDIR => self.sftp_mkdir(request, ctx).await,
                 methods::SETTINGS_GET => {
                     let params: SettingsGetParams = parse_params(&request.method, &request.params)?;
                     let item = self.store.get_setting_item(&params.key)?;
@@ -1974,6 +1975,71 @@ impl Dispatcher {
             resource_id.as_deref(),
             AuditOutcome::Success,
             Some(details),
+        );
+        Ok(DispatchOutcome {
+            result: value,
+            operation_id: None,
+            replayed: false,
+        })
+    }
+
+    async fn sftp_mkdir(
+        &self,
+        request: &Request,
+        ctx: &RequestContext,
+    ) -> SkeinResult<DispatchOutcome> {
+        let params: SftpMkdirParams = parse_params(&request.method, &request.params)?;
+        if !request.dry_run
+            && let Some(cached) = self.lookup_cached::<SftpMkdirResult>(request)?
+        {
+            let resource_id = cached
+                .host_id
+                .as_ref()
+                .map(ToString::to_string)
+                .or_else(|| cached.session_id.as_ref().map(ToString::to_string));
+            self.audit_simple(
+                request,
+                ctx,
+                Some("sftp"),
+                resource_id.as_deref(),
+                AuditOutcome::Replayed,
+                Some(json!({ "path": cached.path })),
+            );
+            return Ok(DispatchOutcome {
+                result: to_value("sftp mkdir", &cached)?,
+                operation_id: None,
+                replayed: true,
+            });
+        }
+        let result = if request.dry_run {
+            SftpMkdirResult {
+                host_id: params.host_id.clone(),
+                session_id: params.session_id.clone(),
+                path: params.path.clone(),
+            }
+        } else {
+            self.operations.mkdir_sftp(params).await?
+        };
+        if !request.dry_run {
+            self.save_cached(request, &result)?;
+        }
+        let value = to_value("sftp mkdir", &result)?;
+        let resource_id = result
+            .host_id
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| result.session_id.as_ref().map(ToString::to_string));
+        self.audit_simple(
+            request,
+            ctx,
+            Some("sftp"),
+            resource_id.as_deref(),
+            if request.dry_run {
+                AuditOutcome::DryRun
+            } else {
+                AuditOutcome::Success
+            },
+            Some(json!({ "path": result.path })),
         );
         Ok(DispatchOutcome {
             result: value,
@@ -3450,6 +3516,7 @@ fn is_mutating_method(method: &str) -> bool {
             | methods::EXEC_START
             | methods::SFTP_PUT
             | methods::SFTP_GET
+            | methods::SFTP_MKDIR
             | methods::SETTINGS_SET
             | methods::BATCH_EXECUTE
             | methods::NETWORK_CONNECT
@@ -3500,6 +3567,7 @@ fn allows_idempotency(method: &str) -> bool {
             | methods::EXEC_START
             | methods::SFTP_PUT
             | methods::SFTP_GET
+            | methods::SFTP_MKDIR
             | methods::SETTINGS_SET
             | methods::BATCH_EXECUTE
             | methods::NETWORK_CONNECT

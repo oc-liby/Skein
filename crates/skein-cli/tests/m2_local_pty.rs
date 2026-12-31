@@ -367,6 +367,102 @@ async fn local_pty_interactive_input_resize_and_channel_rejections() {
     assert!(list.result()["items"].as_array().unwrap().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_read_strip_ansi_keeps_next_offset_and_prints_hint() {
+    let dir = TempDir::new().unwrap();
+    let _daemon = start_daemon(&dir, None).await;
+    let opened = run_cli(
+        &dir,
+        &["--json", "session", "open", "--local", "--shell", "/bin/sh"],
+        None,
+    )
+    .await;
+    let session_id = opened.result()["id"].as_str().unwrap().to_owned();
+    let sent = run_cli(
+        &dir,
+        &[
+            "--json",
+            "session",
+            "send",
+            &session_id,
+            "--data",
+            "printf '\\033[31mred\\033[0m\\n'\n",
+        ],
+        None,
+    )
+    .await;
+    sent.expect_ok();
+    let captured = wait_read_contains(&dir, &session_id, "red", Duration::from_secs(10)).await;
+    assert!(captured.contains("\u{1b}[31m"), "captured: {captured:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let raw = run_cli(
+        &dir,
+        &[
+            "--json",
+            "session",
+            "read",
+            &session_id,
+            "--offset",
+            "0",
+            "--max-bytes",
+            "65536",
+        ],
+        None,
+    )
+    .await;
+    let raw_value = raw.result().clone();
+    let stripped = run_cli(
+        &dir,
+        &[
+            "--json",
+            "session",
+            "read",
+            &session_id,
+            "--offset",
+            "0",
+            "--max-bytes",
+            "65536",
+            "--strip-ansi",
+        ],
+        None,
+    )
+    .await;
+    let stripped_value = stripped.result().clone();
+    let stripped_data = stripped_value["data"].as_str().unwrap();
+    assert!(!stripped_data.contains('\u{1b}'), "{stripped_data:?}");
+    assert!(stripped_data.contains("red"), "{stripped_data:?}");
+    assert_eq!(stripped_value["next_offset"], raw_value["next_offset"]);
+    assert!(stripped_value["bytes"].as_u64().unwrap() < raw_value["bytes"].as_u64().unwrap());
+
+    let human = run_cli(
+        &dir,
+        &[
+            "session",
+            "read",
+            &session_id,
+            "--offset",
+            "0",
+            "--max-bytes",
+            "65536",
+            "--strip-ansi",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(human.code, Some(0));
+    assert!(!human.stdout.contains('\u{1b}'), "{:?}", human.stdout);
+    assert!(human.stdout.contains("red"), "{:?}", human.stdout);
+    assert!(
+        human.stderr.contains("next_offset:"),
+        "stderr: {}",
+        human.stderr
+    );
+    let closed = run_cli(&dir, &["--json", "session", "close", &session_id], None).await;
+    closed.expect_ok();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn local_pty_default_shell_and_validation() {
     let dir = TempDir::new().unwrap();

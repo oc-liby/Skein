@@ -23,7 +23,7 @@ skein --json version
 ## 2. 全局选项
 
 ```text
-skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
+skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--ipc-timeout-ms N]
      [--dry-run] [--idempotency-key KEY] <command>
 ```
 
@@ -32,7 +32,7 @@ skein [--json] [--data-dir DIR] [--ipc ENDPOINT] [--timeout-ms N]
 | `--json` | 输出结构化 JSON；错误也输出 JSON |
 | `--data-dir` | 指定数据目录（与 GUI/daemon 保持一致） |
 | `--ipc` | 指定 Unix socket 路径、Windows 命名管道名，或 WSL 使用的 `tcp://127.0.0.1:<port>` 回环端点；省略时客户端优先读取数据目录 `run/wsl-ipc.endpoint` 中 daemon 发布的端点，否则使用平台默认端点 |
-| `--timeout-ms` | 单次连接/请求超时 |
+| `--ipc-timeout-ms` | 单次本地 IPC 请求超时（默认 30000 ms；兼容旧名 `--timeout-ms`）。远端执行超时请用 `exec --exec-timeout-ms`；`network test --timeout-ms` 是该子命令独立的探测超时 |
 | `--dry-run` | 只校验/预览，不持久化，不触发真实网络/SSH |
 | `--idempotency-key` | 写操作幂等键（1–128 个安全 ASCII 字符；24 小时内同键同请求重放，不同请求返回 `idempotency_conflict`） |
 
@@ -119,7 +119,8 @@ op=$(skein --json --idempotency-key probe-1 host test host_xxx | jq -r .operatio
 skein --json operation get "$op"
 skein --json operation wait "$op" --wait-timeout-ms 30000
 skein --json operation list --status running --limit 20
-skein --json operation cancel "$op"    # 仅未终态、可取消操作
+skein --json operation logs "$op"      # 仅 exec；完成后读取捕获的 stdout/stderr
+skein --json operation kill "$op"      # cancel 的别名；仅未终态、可取消操作
 ```
 
 状态：`queued` → `running` → `succeeded | failed | cancelled | interrupted`。daemon 崩溃/强杀并重启后，未完成操作会标记为 `interrupted`；AI 应重新提交而不是等待旧操作。
@@ -165,6 +166,9 @@ skein --json host create --name "Prod Web" --hostname 10.0.0.10 --port 22 \
 skein --json host test host_xxx --wait
 
 skein --json host export --host host_xxx --output hosts.json
+# --host / --hosts 也接受精确 name、hostname、tag 或显式 tag:vps
+skein --json exec --host "VPS 43.161.223.60" --command "uname -a"
+skein --json host export --tag vps --output vps-hosts.json
 skein --json --dry-run host import hosts.json
 skein --json host import hosts.json --conflict-policy rename
 ```
@@ -175,7 +179,7 @@ skein --json host import hosts.json --conflict-policy rename
 ses=$(skein --json session open host_xxx --cols 120 --rows 36 | jq -r .result.id)
 skein --json session list
 skein --json session send "$ses" --data "uname -a\n"
-skein --json session read "$ses" --offset 0 --max-bytes 65536
+skein --json session read "$ses" --offset 0 --max-bytes 65536 --strip-ansi
 skein --json session resize "$ses" --cols 160 --rows 44
 skein --json session close "$ses"
 
@@ -198,9 +202,13 @@ skein --json session open --local --shell cmd.exe --cwd C:\work -- /C "echo loca
 ```bash
 skein --json exec --host host_xxx --command "systemctl is-active nginx"
 skein --json exec --session "$ses" --command "df -h /"
+skein exec --host "VPS 43.161.223.60" --command "printf out; printf err >&2" --quiet
+skein exec --host ubuntu --shell-escape -- printf '%s\n' 'hello world'
+skein --json exec --host ubuntu --detach --command "sleep 60"
+skein --json exec --hosts tag:vps --command "uptime"
 ```
 
-返回 `exit_status`、`signal`、`stdout`、`stderr`、`duration_ms`、`truncated`、`route` 等字段。
+返回 `exit_status`、`signal`、`stdout`、`stderr`、`duration_ms`、`truncated`、`route` 等字段。同步 exec 的进程退出码会透传远端 0–255 退出状态，operation `failed/cancelled` 使用错误码约定（timeout=7、cancelled=8 等）；`--detach`/`--no-wait` 立即返回 0。`--quiet`/`--raw` 只输出远端 stdout/stderr，且不能和 `--json`、`--detach`、`--dry-run`、`--hosts` 同用；多 host 模式按 `Host: <ref> (<host_id>)` 分组（`--json` 为 `result.results[]`）。`-- <args...>` 默认保持 verbatim，只有 `--shell-escape` 才做 POSIX 单引号转义。
 `--session` 目标必须是 `kind=ssh` 的已连接会话；本机 PTY 会话请直接在 shell 内执行命令，不要传给 `exec`/`sftp`。
 
 ### 8.4 SFTP
@@ -210,9 +218,13 @@ skein --json sftp ls --host host_xxx /var/log --max-entries 200 --list-timeout-m
 skein --json sftp put --host host_xxx ./artifact.tar.gz /tmp/artifact.tar.gz \
   --verify sha256 --resume
 skein --json sftp get --session "$ses" /var/log/app.log ./app.log --verify sha256
+skein --json sftp put --host ubuntu --recursive ./dist /srv/app
+skein --json sftp get --host ubuntu --recursive /srv/app ./downloads
 ```
 
-`sftp ls` 返回规范化绝对路径与结构化 `entries`（`name`/`type`/`path`/`size`/`permissions`/`permissions_text`/`mtime` 等）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`；目录优先排序并过滤 `.`/`..`。`--max-entries` 上限 5000，`--list-timeout-ms` 控制本次列目录超时（默认 15000ms，与服务端总超时一致）；`--dry-run` 仅校验目标/路径/参数，不连接远端。
+`sftp ls` 返回规范化绝对路径与结构化 `entries`（`name`/`type`/`path`/`size`/`permissions`/`permissions_text`/`mtime` 等）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`；目录优先排序并过滤 `.`/`..`。`--max-entries` 上限 5000，`--list-timeout-ms` 控制本次列目录超时（默认 15000ms，与服务端总超时一致）；`--dry-run` 仅校验目标/路径/参数，不连接远端。`--recursive` 上传/下载目录并保留空目录，按相对路径映射根目录，不跟随 symlink；它逐文件使用现有 SFTP operation，因此不支持 `--dry-run`、`--no-wait`、`--idempotency-key`。
+
+`skein status` 一条命令查看实际 IPC endpoint、daemon 健康、host 与 session 数量；`skein health` 也会显示实际 endpoint。`network status` 默认输出文本摘要，`--json` 返回完整快照；`audit list` 时间戳列不截断。
 
 ### 8.5 虚拟局域网与节点
 

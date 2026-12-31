@@ -15,7 +15,7 @@ use skein_core::ssh::{ExecLimits, SshConnection, SshEngine, execute_channel};
 use skein_core::{
     HostRepository, OperationRepository, SettingsRepository,
     sftp::{
-        SftpTransferOptions, sftp_get, sftp_list, sftp_put, validate_remote_path,
+        SftpTransferOptions, sftp_get, sftp_list, sftp_mkdir, sftp_put, validate_remote_path,
         validate_transfer_paths,
     },
 };
@@ -24,9 +24,9 @@ use skein_types::{
     NetworkConnectParams, NetworkServer, NetworkServerDeployParams, NetworkServerDeployResult,
     NetworkServerId, NodeDeployParams, NodeDeployResult, Operation, OperationId, OperationList,
     OperationListQuery, OperationStatus, RequestId, SessionId, SessionKind, SessionStatus,
-    SftpGetParams, SftpListParams, SftpListPreview, SftpListResult, SftpProgress, SftpPutParams,
-    SftpTransferPreview, SftpTransferResult, SkeinError, SkeinResult, TransferDirection,
-    TransferVerifyMode,
+    SftpGetParams, SftpListParams, SftpListPreview, SftpListResult, SftpMkdirParams,
+    SftpMkdirResult, SftpProgress, SftpPutParams, SftpTransferPreview, SftpTransferResult,
+    SkeinError, SkeinResult, TransferDirection, TransferVerifyMode,
     events::topics,
     operations::kinds,
     version::{
@@ -500,6 +500,40 @@ impl OperationManager {
         result.host_id = host_id;
         result.session_id = session_id;
         Ok(result)
+    }
+
+    pub async fn mkdir_sftp(&self, params: SftpMkdirParams) -> SkeinResult<SftpMkdirResult> {
+        let runtime = self
+            .transfer
+            .as_ref()
+            .ok_or_else(|| SkeinError::internal("SFTP transfer runtime is not configured"))?;
+        validate_remote_path(&params.path)?;
+        let (target, _resource_id) =
+            resolve_transfer_target(runtime, params.host_id.as_ref(), params.session_id.as_ref())?;
+        let acquire = async {
+            match &target {
+                TransferTarget::Host(host) => {
+                    let connection = runtime.engine.connect(host).await?;
+                    let channel = connection.open_sftp_channel().await?;
+                    Ok::<_, SkeinError>((channel, Some(connection)))
+                }
+                TransferTarget::Session(id) => {
+                    let channel = runtime.sessions.open_sftp_channel(id).await?;
+                    Ok((channel, None))
+                }
+            }
+        };
+        let (channel, connection) = acquire.await?;
+        let path = sftp_mkdir(channel, &params.path).await;
+        if let Some(connection) = connection {
+            connection.disconnect().await;
+        }
+        let (host_id, session_id) = transfer_target_ids(&target);
+        Ok(SftpMkdirResult {
+            host_id,
+            session_id,
+            path: path?,
+        })
     }
 
     pub fn start_sftp_put(

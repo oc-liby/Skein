@@ -264,7 +264,16 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
         None,
     )
     .await;
-    let exec_value = exec.expect_ok();
+    assert_eq!(
+        exec.code,
+        Some(7),
+        "remote exit status must be mirrored by exec\nstdout: {}\nstderr: {}",
+        exec.stdout,
+        exec.stderr
+    );
+    let exec_json = exec.json.as_ref().expect("expected JSON output");
+    assert_eq!(exec_json["ok"], true);
+    let exec_value = exec_json;
     assert!(
         exec_value["operation_id"]
             .as_str()
@@ -286,6 +295,58 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
     assert!(result["duration_ms"].as_u64().is_some());
     assert!(!exec.stdout.contains(&server.password));
     assert!(!exec.stderr.contains(&server.password));
+
+    let quiet = run_cli(
+        &dir,
+        &[
+            "exec",
+            "--host",
+            &host_id,
+            "--command",
+            "printf quiet-out; printf quiet-err >&2; exit 4",
+            "--quiet",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(quiet.code, Some(4));
+    assert_eq!(quiet.stdout, "quiet-out");
+    assert_eq!(quiet.stderr, "quiet-err");
+
+    let raw = run_cli(
+        &dir,
+        &[
+            "exec",
+            "--host",
+            &host_id,
+            "--command",
+            "printf raw-output",
+            "--raw",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(raw.code, Some(0));
+    assert_eq!(raw.stdout, "raw-output");
+    assert!(raw.stderr.is_empty());
+
+    let escaped = run_cli(
+        &dir,
+        &[
+            "exec",
+            "--host",
+            &host_id,
+            "--shell-escape",
+            "--",
+            "printf",
+            "%s\\n",
+            "hello world",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(escaped.code, Some(0), "stderr: {}", escaped.stderr);
+    assert!(escaped.stdout.contains("hello world"), "{}", escaped.stdout);
 
     let idempotent_args = [
         "--json",
@@ -320,7 +381,7 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
             "exec",
             "--host",
             &host_id,
-            "--no-wait",
+            "--detach",
             "--command",
             "sleep 30",
         ],
@@ -347,15 +408,40 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
         still_running.json.as_ref().unwrap()["error"]["code"],
         "timeout"
     );
-    let cancelled = run_cli(
-        &dir,
-        &["--json", "operation", "cancel", &operation_id],
-        None,
-    )
-    .await;
+    let cancelled = run_cli(&dir, &["--json", "operation", "kill", &operation_id], None).await;
     assert_eq!(cancelled.result()["status"], "cancelled");
     let final_operation = wait_for_operation(&dir, &operation_id, "3000").await;
     assert_eq!(final_operation["status"], "cancelled");
+
+    let detached = run_cli(
+        &dir,
+        &[
+            "--json",
+            "exec",
+            "--host",
+            &host_id,
+            "--detach",
+            "--command",
+            "printf detached-output",
+        ],
+        None,
+    )
+    .await;
+    let detached_id = detached.expect_ok()["operation_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let detached_final = wait_for_operation(&dir, &detached_id, "3000").await;
+    assert_eq!(detached_final["status"], "succeeded");
+    let logs = run_cli(&dir, &["operation", "logs", &detached_id], None).await;
+    assert_eq!(logs.code, Some(0));
+    assert_eq!(logs.stdout, "detached-output");
+    assert!(logs.stderr.is_empty(), "stderr: {}", logs.stderr);
+    let logs_json = run_cli(&dir, &["--json", "operation", "logs", &detached_id], None).await;
+    assert_eq!(
+        logs_json.expect_ok()["result"]["result"]["stdout"],
+        "detached-output"
+    );
 
     let started = Instant::now();
     let timed_out = run_cli(
@@ -379,7 +465,14 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
         started.elapsed() < Duration::from_secs(5),
         "timed-out exec should terminate promptly"
     );
-    let timed_out_value = timed_out.expect_ok();
+    assert_eq!(
+        timed_out.code,
+        Some(7),
+        "timeout must use existing exit code 7"
+    );
+    let timed_out_json = timed_out.json.as_ref().expect("expected JSON output");
+    assert_eq!(timed_out_json["ok"], true);
+    let timed_out_value = timed_out_json;
     let timed_out_operation = &timed_out_value["result"];
     assert_eq!(timed_out_operation["status"], "failed");
     assert_eq!(timed_out_operation["error"]["code"], "timeout");
@@ -406,6 +499,79 @@ async fn password_exec_structured_output_async_cancel_timeout_and_truncation() {
     assert_eq!(truncated_result["truncated"], true);
     assert_eq!(truncated_result["stdout_bytes"], 4096);
     assert_eq!(truncated_result["stdout"].as_str().unwrap().len(), 1024);
+
+    let batch_tag = unique_name("batch");
+    let host_a = create_host(
+        &dir,
+        &server,
+        "Batch host A",
+        Some(&credential),
+        None,
+        "accept_new",
+        &["--tag", &batch_tag],
+    )
+    .await;
+    let host_b = create_host(
+        &dir,
+        &server,
+        "Batch host B",
+        Some(&credential),
+        None,
+        "accept_new",
+        &["--tag", &batch_tag],
+    )
+    .await;
+    let hosts_ref = format!("tag:{batch_tag}");
+    let multi = run_cli(
+        &dir,
+        &[
+            "--json",
+            "exec",
+            "--hosts",
+            &hosts_ref,
+            "--command",
+            "printf multi-ok",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(multi.code, Some(0), "stderr: {}", multi.stderr);
+    let multi_value = multi.expect_ok();
+    assert_eq!(multi_value["result"]["ok"], true);
+    let results = multi_value["result"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for result in results {
+        assert_eq!(result["ok"], true, "{result:#}");
+        assert_eq!(result["operation"]["result"]["stdout"], "multi-ok");
+    }
+    let human = run_cli(
+        &dir,
+        &[
+            "exec",
+            "--hosts",
+            &hosts_ref,
+            "--command",
+            "printf multi-human",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(human.code, Some(0), "stderr: {}", human.stderr);
+    assert!(
+        human
+            .stdout
+            .contains(&format!("Host: {hosts_ref} ({host_a})")),
+        "{}",
+        human.stdout
+    );
+    assert!(
+        human
+            .stdout
+            .contains(&format!("Host: {hosts_ref} ({host_b})")),
+        "{}",
+        human.stdout
+    );
+    assert_eq!(human.stdout.matches("multi-human").count(), 2);
 
     assert_secret_absent_in_tree(dir.path(), server.password.as_bytes());
 

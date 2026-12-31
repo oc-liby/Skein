@@ -1,9 +1,13 @@
 //! `skein` CLI: a thin, structured client of the running daemon's local IPC.
 
+mod ansi;
 mod cli;
+mod host_ref;
 mod render;
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Parser;
@@ -11,8 +15,12 @@ use serde_json::{Map, Value, json};
 use skein_ipc::{AppPaths, IpcClient};
 use skein_types::{
     AuditList, BatchResult, CredentialBundle, ErrorCode, EventEnvelope, EventReplayParams,
-    EventReplayResult, ForwardView, Group, Host, HostExportDocument, LoopbackServiceProxy, Request,
-    ServiceSpec, SkeinError, SkeinResult, rpc::methods, validate_service_proxies, version::VERSION,
+    EventReplayResult, ExecResult, ForwardView, Group, Host, HostExportDocument,
+    LoopbackServiceProxy, Operation, OperationStatus, Request, RequestId, Response, ResponseMeta,
+    ServiceSpec, SftpEntryType, SftpListResult, SftpTransferResult, SkeinError, SkeinResult,
+    rpc::methods,
+    validate_service_proxies,
+    version::{IPC_PROTOCOL_MAX, MAX_SFTP_LIST_LIMIT, VERSION},
 };
 use tokio::sync::broadcast;
 
@@ -25,7 +33,8 @@ use crate::cli::{
     SessionReadArgs, SessionResizeArgs, SessionSendArgs, SettingsCommand, SftpCommand, SftpGetArgs,
     SftpListArgs, SftpPutArgs, TransferVerifyArg, VipCommand,
 };
-use crate::render::{OutputShape, print_json, render_response};
+use crate::host_ref::HostResolver;
+use crate::render::{OutputShape, print_json, print_operation, render_response};
 
 const MAX_LOCAL_TIMEOUT_MS: u64 = 600_000;
 
@@ -40,6 +49,8 @@ enum Prepared {
         wait: bool,
         wait_timeout_ms: u64,
         immediate_shape: OutputShape,
+        exec_exit: bool,
+        quiet: bool,
     },
     OperationWait {
         request: Request,
@@ -53,11 +64,16 @@ enum Prepared {
         request: Request,
         output: Option<String>,
     },
+    SessionRead {
+        request: Request,
+        strip_ansi: bool,
+    },
 }
 
 #[tokio::main]
 async fn main() {
-    let cli = Cli::parse();
+    let args = cli::normalize_legacy_ipc_timeout_args(std::env::args_os().collect());
+    let cli = Cli::parse_from(args);
     let exit_code = run(cli).await;
     std::process::exit(exit_code);
 }
@@ -67,7 +83,7 @@ async fn run(cli: Cli) -> i32 {
         return emit_local_error(
             &cli,
             SkeinError::validation(format!(
-                "--timeout-ms must be between 1 and {MAX_LOCAL_TIMEOUT_MS}"
+                "--ipc-timeout-ms/--timeout-ms must be between 1 and {MAX_LOCAL_TIMEOUT_MS}"
             )),
         );
     }
@@ -75,14 +91,42 @@ async fn run(cli: Cli) -> i32 {
         Ok(paths) => paths,
         Err(error) => return emit_local_error(&cli, error),
     };
+    let endpoint = paths.endpoint.display();
     let client = match IpcClient::connect(&paths, format!("skein-cli/{VERSION}")).await {
         Ok(client) => client,
         Err(error) => return emit_local_error(&cli, error),
     };
 
     match &cli.command {
+        Command::Status => run_status(&cli, &client, &endpoint).await,
         Command::Events(args) => run_events(&cli, &client, args).await,
         Command::Batch(args) => run_batch(&cli, &client, args).await,
+        Command::Exec(args) if !args.hosts.is_empty() => run_multi_exec(&cli, &client, args).await,
+        Command::Operation(args) => match &args.command {
+            OperationCommand::Logs { id } => run_operation_logs(&cli, &client, id).await,
+            _ => {
+                let prepared = match prepare(&cli, &client).await {
+                    Ok(prepared) => prepared,
+                    Err(error) => return emit_local_error(&cli, error),
+                };
+                run_prepared(&cli, &client, &endpoint, Ok(prepared)).await
+            }
+        },
+        Command::Sftp(args) => match &args.command {
+            SftpCommand::Put(put) if put.recursive => {
+                run_recursive_sftp_put(&cli, &client, put).await
+            }
+            SftpCommand::Get(get) if get.recursive => {
+                run_recursive_sftp_get(&cli, &client, get).await
+            }
+            _ => {
+                let prepared = match prepare(&cli, &client).await {
+                    Ok(prepared) => prepared,
+                    Err(error) => return emit_local_error(&cli, error),
+                };
+                run_prepared(&cli, &client, &endpoint, Ok(prepared)).await
+            }
+        },
         Command::Audit(args) => match &args.command {
             AuditCommand::Export {
                 filter,
@@ -90,23 +134,28 @@ async fn run(cli: Cli) -> i32 {
                 limit,
             } => run_audit_export(&cli, &client, filter, output.as_deref(), *limit).await,
             AuditCommand::List { .. } => {
-                run_prepared(&cli, &client, prepare(&cli, &client).await).await
+                run_prepared(&cli, &client, &endpoint, prepare(&cli, &client).await).await
             }
         },
         Command::Host(host) if matches!(&host.command, HostCommand::Export(_)) => {
-            run_prepared(&cli, &client, prepare(&cli, &client).await).await
+            run_prepared(&cli, &client, &endpoint, prepare(&cli, &client).await).await
         }
         _ => {
             let prepared = match prepare(&cli, &client).await {
                 Ok(prepared) => prepared,
                 Err(error) => return emit_local_error(&cli, error),
             };
-            run_prepared(&cli, &client, Ok(prepared)).await
+            run_prepared(&cli, &client, &endpoint, Ok(prepared)).await
         }
     }
 }
 
-async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepared>) -> i32 {
+async fn run_prepared(
+    cli: &Cli,
+    client: &IpcClient,
+    endpoint: &str,
+    prepared: SkeinResult<Prepared>,
+) -> i32 {
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => return emit_local_error(cli, error),
@@ -119,7 +168,16 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepa
         } => {
             let timeout = Duration::from_millis(timeout_ms.unwrap_or(cli.timeout_ms));
             match client.call_raw(request, timeout).await {
-                Ok(response) => render_response(&response, shape, cli.json),
+                Ok(mut response) => {
+                    if response.ok
+                        && matches!(shape, OutputShape::Health)
+                        && let Some(object) =
+                            response.result.as_mut().and_then(Value::as_object_mut)
+                    {
+                        object.insert("endpoint".to_owned(), json!(endpoint));
+                    }
+                    render_response(&response, shape, cli.json)
+                }
                 Err(error) => emit_local_error(cli, error),
             }
         }
@@ -128,6 +186,8 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepa
             wait,
             wait_timeout_ms,
             immediate_shape,
+            exec_exit,
+            quiet,
         } => {
             let timeout = Duration::from_millis(cli.timeout_ms);
             let response = match client.call_raw(request, timeout).await {
@@ -163,7 +223,15 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepa
             {
                 Ok(mut wait_response) => {
                     wait_response.meta.idempotent_replay |= response.meta.idempotent_replay;
-                    render_response(&wait_response, OutputShape::Operation, cli.json)
+                    if quiet {
+                        return render_quiet_exec_response(cli, &wait_response);
+                    }
+                    let rendered =
+                        render_response(&wait_response, OutputShape::Operation, cli.json);
+                    if exec_exit {
+                        return exec_exit_code_for_response(&wait_response).unwrap_or(rendered);
+                    }
+                    rendered
                 }
                 Err(error) => emit_local_error(cli, error),
             }
@@ -178,6 +246,21 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepa
             Ok(response) => render_response(&response, OutputShape::Operation, cli.json),
             Err(error) => emit_local_error(cli, error),
         },
+        Prepared::SessionRead {
+            request,
+            strip_ansi,
+        } => {
+            let timeout = Duration::from_millis(cli.timeout_ms);
+            match client.call_raw(request, timeout).await {
+                Ok(mut response) => {
+                    if strip_ansi {
+                        strip_session_read_ansi(&mut response);
+                    }
+                    render_response(&response, OutputShape::SessionRead, cli.json)
+                }
+                Err(error) => emit_local_error(cli, error),
+            }
+        }
         Prepared::HostExport { request, output } => {
             let timeout = Duration::from_millis(cli.timeout_ms);
             let response = match client.call_raw(request, timeout).await {
@@ -263,6 +346,1193 @@ async fn run_prepared(cli: &Cli, client: &IpcClient, prepared: SkeinResult<Prepa
     }
 }
 
+fn exec_exit_code_for_response(response: &Response) -> Option<i32> {
+    if !response.ok {
+        return None;
+    }
+    let operation: Operation = serde_json::from_value(response.result.clone()?).ok()?;
+    Some(exec_exit_code_for_operation(&operation))
+}
+
+fn exec_exit_code_for_operation(operation: &Operation) -> i32 {
+    match operation.status {
+        OperationStatus::Succeeded => {
+            let Some(result) = operation.result.as_ref() else {
+                return 0;
+            };
+            let Ok(exec) = serde_json::from_value::<ExecResult>(result.clone()) else {
+                return 0;
+            };
+            match exec.exit_status {
+                Some(0) => 0,
+                Some(status) if status <= 255 => status as i32,
+                Some(_) => 1,
+                None if exec.signal.is_some() => 1,
+                None => 0,
+            }
+        }
+        OperationStatus::Failed => operation
+            .error
+            .as_ref()
+            .map(|error| error.code.exit_code())
+            .unwrap_or(1),
+        OperationStatus::Cancelled => ErrorCode::Cancelled.exit_code(),
+        OperationStatus::Interrupted => ErrorCode::Unavailable.exit_code(),
+        OperationStatus::Queued | OperationStatus::Running => 0,
+    }
+}
+
+fn render_quiet_exec_response(cli: &Cli, response: &Response) -> i32 {
+    if !response.ok {
+        return emit_local_error(
+            cli,
+            response.error.clone().unwrap_or_else(|| {
+                SkeinError::internal("daemon returned an empty failure response")
+            }),
+        );
+    }
+    let Some(result) = response.result.clone() else {
+        return emit_local_error(
+            cli,
+            SkeinError::internal("exec operation returned no result"),
+        );
+    };
+    let operation: Operation = match serde_json::from_value(result) {
+        Ok(operation) => operation,
+        Err(error) => {
+            return emit_local_error(
+                cli,
+                SkeinError::internal(format!("invalid exec operation result: {error}")),
+            );
+        }
+    };
+    if let Some(error) = &operation.error {
+        eprintln!("error[{}]: {}", error.code, error.message);
+        return operation
+            .error
+            .as_ref()
+            .map(|error| error.code.exit_code())
+            .unwrap_or(1);
+    }
+    if operation.status == OperationStatus::Cancelled {
+        eprintln!(
+            "operation {} was cancelled before producing output",
+            operation.id
+        );
+        return ErrorCode::Cancelled.exit_code();
+    }
+    if operation.status == OperationStatus::Interrupted {
+        eprintln!(
+            "operation {} was interrupted before producing output",
+            operation.id
+        );
+        return ErrorCode::Unavailable.exit_code();
+    }
+    let Some(exec_value) = operation.result.as_ref() else {
+        return emit_local_error(
+            cli,
+            SkeinError::internal("exec operation finished without output"),
+        );
+    };
+    let exec: ExecResult = match serde_json::from_value(exec_value.clone()) {
+        Ok(exec) => exec,
+        Err(error) => {
+            return emit_local_error(
+                cli,
+                SkeinError::internal(format!("invalid exec result: {error}")),
+            );
+        }
+    };
+    let mut stdout = std::io::stdout().lock();
+    if let Err(error) = stdout
+        .write_all(exec.stdout.as_bytes())
+        .and_then(|_| stdout.flush())
+    {
+        return emit_local_error(
+            cli,
+            SkeinError::unavailable(format!("cannot write stdout: {error}")),
+        );
+    }
+    drop(stdout);
+    let mut stderr = std::io::stderr().lock();
+    if let Err(error) = stderr
+        .write_all(exec.stderr.as_bytes())
+        .and_then(|_| stderr.flush())
+    {
+        return emit_local_error(
+            cli,
+            SkeinError::unavailable(format!("cannot write stderr: {error}")),
+        );
+    }
+    exec_exit_code_for_operation(&operation)
+}
+
+fn strip_session_read_ansi(response: &mut Response) {
+    if !response.ok {
+        return;
+    }
+    let Some(Value::Object(object)) = response.result.as_mut() else {
+        return;
+    };
+    let Some(data) = object.get("data").and_then(Value::as_str) else {
+        return;
+    };
+    let stripped = ansi::strip_ansi(data);
+    let bytes = stripped.len();
+    object.insert("data".to_owned(), Value::String(stripped));
+    object.insert("bytes".to_owned(), json!(bytes));
+}
+
+async fn run_status(cli: &Cli, client: &IpcClient, endpoint: &str) -> i32 {
+    let timeout = Duration::from_millis(cli.timeout_ms);
+    let mut health = match client
+        .call_raw(Request::new(methods::SYSTEM_HEALTH, json!({})), timeout)
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    if !health.ok {
+        return emit_local_error(
+            cli,
+            health
+                .error
+                .take()
+                .unwrap_or_else(|| SkeinError::internal("system.health failed")),
+        );
+    }
+    if let Some(object) = health.result.as_mut().and_then(Value::as_object_mut) {
+        object.insert("endpoint".to_owned(), json!(endpoint));
+    }
+    let hosts = match client
+        .call_raw(
+            Request::new(methods::HOST_LIST, json!({ "limit": 1, "offset": 0 })),
+            timeout,
+        )
+        .await
+    {
+        Ok(response) if response.ok => response,
+        Ok(response) => {
+            return emit_local_error(
+                cli,
+                response
+                    .error
+                    .unwrap_or_else(|| SkeinError::internal("host.list failed")),
+            );
+        }
+        Err(error) => return emit_local_error(cli, error),
+    };
+    let hosts_total = hosts
+        .result
+        .as_ref()
+        .and_then(|value| value.get("total"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let sessions = match client
+        .call_raw(Request::new(methods::SESSION_LIST, json!({})), timeout)
+        .await
+    {
+        Ok(response) if response.ok => response,
+        Ok(response) => {
+            return emit_local_error(
+                cli,
+                response
+                    .error
+                    .unwrap_or_else(|| SkeinError::internal("session.list failed")),
+            );
+        }
+        Err(error) => return emit_local_error(cli, error),
+    };
+    let session_items = sessions
+        .result
+        .as_ref()
+        .and_then(|value| value.get("items"))
+        .and_then(Value::as_array);
+    let sessions_total = session_items.map_or(0, Vec::len);
+    let sessions_connected = session_items.map_or(0, |items| {
+        items
+            .iter()
+            .filter(|item| item.get("status").and_then(Value::as_str) == Some("connected"))
+            .count()
+    });
+    if cli.json {
+        if let Some(object) = health.result.as_mut().and_then(Value::as_object_mut) {
+            object.insert("hosts_total".to_owned(), json!(hosts_total));
+            object.insert("sessions_total".to_owned(), json!(sessions_total));
+            object.insert("sessions_connected".to_owned(), json!(sessions_connected));
+        }
+        print_json(&health);
+        return 0;
+    }
+    let _ = render_response(&health, OutputShape::Health, false);
+    println!("Hosts: {hosts_total}");
+    println!("Sessions: {sessions_total} (connected: {sessions_connected})");
+    0
+}
+
+async fn run_operation_logs(cli: &Cli, client: &IpcClient, id: &str) -> i32 {
+    let timeout = Duration::from_millis(cli.timeout_ms);
+    let response = match client
+        .call_raw(
+            Request::new(methods::OPERATION_GET, json!({ "id": id })),
+            timeout,
+        )
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    if !response.ok {
+        return emit_local_error(
+            cli,
+            response
+                .error
+                .clone()
+                .unwrap_or_else(|| SkeinError::internal("operation.get failed")),
+        );
+    }
+    let operation: Operation = match response
+        .result
+        .clone()
+        .ok_or_else(|| SkeinError::internal("operation.get returned no result"))
+        .and_then(|value| {
+            serde_json::from_value(value)
+                .map_err(|error| SkeinError::internal(format!("invalid operation result: {error}")))
+        }) {
+        Ok(operation) => operation,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    if operation.kind != "exec" {
+        return emit_local_error(
+            cli,
+            SkeinError::validation(format!(
+                "operation {} has kind `{}`; logs are only available for exec operations",
+                operation.id, operation.kind
+            )),
+        );
+    }
+    if cli.json {
+        return render_response(&response, OutputShape::Operation, true);
+    }
+    if let Some(result) = &operation.result {
+        let exec: ExecResult = match serde_json::from_value(result.clone()) {
+            Ok(exec) => exec,
+            Err(error) => {
+                return emit_local_error(
+                    cli,
+                    SkeinError::internal(format!("invalid exec result: {error}")),
+                );
+            }
+        };
+        let mut stdout = std::io::stdout().lock();
+        if let Err(error) = stdout
+            .write_all(exec.stdout.as_bytes())
+            .and_then(|_| stdout.flush())
+        {
+            return emit_local_error(
+                cli,
+                SkeinError::unavailable(format!("cannot write stdout: {error}")),
+            );
+        }
+        drop(stdout);
+        let mut stderr = std::io::stderr().lock();
+        if let Err(error) = stderr
+            .write_all(exec.stderr.as_bytes())
+            .and_then(|_| stderr.flush())
+        {
+            return emit_local_error(
+                cli,
+                SkeinError::unavailable(format!("cannot write stderr: {error}")),
+            );
+        }
+        return 0;
+    }
+    if !operation.status.is_terminal() {
+        eprintln!(
+            "operation {} is {}; exec output is captured only after completion",
+            operation.id,
+            operation.status.as_str()
+        );
+        return 0;
+    }
+    if let Some(error) = &operation.error {
+        eprintln!("error[{}]: {}", error.code, error.message);
+        return error.code.exit_code();
+    }
+    match operation.status {
+        OperationStatus::Cancelled => {
+            eprintln!(
+                "operation {} was cancelled before producing output",
+                operation.id
+            );
+            ErrorCode::Cancelled.exit_code()
+        }
+        OperationStatus::Interrupted => {
+            eprintln!(
+                "operation {} was interrupted before producing output",
+                operation.id
+            );
+            ErrorCode::Unavailable.exit_code()
+        }
+        _ => {
+            eprintln!("operation {} has no captured output", operation.id);
+            0
+        }
+    }
+}
+
+struct MultiExecEntry {
+    reference: String,
+    host_id: String,
+    operation_id: Option<String>,
+    ok: bool,
+    exit_code: Option<i32>,
+    operation: Option<Value>,
+    preview: Option<Value>,
+    error: Option<SkeinError>,
+}
+
+impl MultiExecEntry {
+    fn to_json(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("host_ref".to_owned(), json!(self.reference));
+        object.insert("host_id".to_owned(), json!(self.host_id));
+        object.insert("ok".to_owned(), json!(self.ok));
+        if let Some(operation_id) = &self.operation_id {
+            object.insert("operation_id".to_owned(), json!(operation_id));
+        }
+        if let Some(exit_code) = self.exit_code {
+            object.insert("exit_code".to_owned(), json!(exit_code));
+        }
+        if let Some(operation) = &self.operation {
+            object.insert("operation".to_owned(), operation.clone());
+        }
+        if let Some(preview) = &self.preview {
+            object.insert("preview".to_owned(), preview.clone());
+        }
+        if let Some(error) = &self.error {
+            object.insert("error".to_owned(), json!(error));
+        }
+        Value::Object(object)
+    }
+}
+
+async fn run_multi_exec(cli: &Cli, client: &IpcClient, args: &ExecArgs) -> i32 {
+    let started_at = std::time::Instant::now();
+    if args.quiet {
+        return emit_local_error(
+            cli,
+            SkeinError::validation(
+                "--quiet/--raw cannot be combined with --hosts; use one host per quiet exec",
+            ),
+        );
+    }
+    if cli.idempotency_key.is_some() {
+        return emit_local_error(
+            cli,
+            SkeinError::validation(
+                "--idempotency-key is not supported with --hosts; run one host per idempotent exec",
+            ),
+        );
+    }
+    if let Err(error) = validate_wait_timeout(args.wait_timeout_ms) {
+        return emit_local_error(cli, error);
+    }
+    let command = match build_exec_command(args) {
+        Ok(command) => command,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    let timeout = Duration::from_millis(cli.timeout_ms);
+    let mut resolver = HostResolver::new(client, timeout);
+    let mut targets: Vec<(String, String)> = Vec::new();
+    for reference in &args.hosts {
+        let resolved = match resolver.resolve_all(reference).await {
+            Ok(resolved) => resolved,
+            Err(error) => return emit_local_error(cli, error),
+        };
+        for host_id in resolved {
+            if !targets.iter().any(|(_, existing)| existing == &host_id) {
+                targets.push((reference.clone(), host_id));
+            }
+        }
+    }
+    if targets.is_empty() {
+        return emit_local_error(
+            cli,
+            SkeinError::validation("--hosts did not resolve to any hosts"),
+        );
+    }
+    let mut entries: Vec<MultiExecEntry> = targets
+        .into_iter()
+        .map(|(reference, host_id)| MultiExecEntry {
+            reference,
+            host_id,
+            operation_id: None,
+            ok: false,
+            exit_code: None,
+            operation: None,
+            preview: None,
+            error: None,
+        })
+        .collect();
+    let mut pending_wait: Vec<(usize, String)> = Vec::new();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let mut params = Map::new();
+        params.insert("host_id".to_owned(), json!(entry.host_id));
+        insert_exec_options(&mut params, args, &command);
+        let request = request_with_flags(cli, methods::EXEC_START, Value::Object(params));
+        let response = match client.call_raw(request, timeout).await {
+            Ok(response) => response,
+            Err(error) => {
+                entry.ok = false;
+                entry.exit_code = Some(error.code.exit_code());
+                entry.error = Some(error);
+                continue;
+            }
+        };
+        if !response.ok {
+            let error = response
+                .error
+                .unwrap_or_else(|| SkeinError::internal("exec.start failed"));
+            entry.ok = false;
+            entry.exit_code = Some(error.code.exit_code());
+            entry.error = Some(error);
+            continue;
+        }
+        let operation_id = response
+            .operation_id
+            .as_ref()
+            .map(ToString::to_string)
+            .or_else(|| {
+                response
+                    .result
+                    .as_ref()
+                    .and_then(|value| value.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        entry.operation_id = operation_id.clone();
+        if cli.dry_run {
+            entry.ok = true;
+            entry.preview = response.result;
+            continue;
+        }
+        entry.operation = response.result;
+        if args.detach {
+            entry.ok = true;
+        } else if let Some(operation_id) = operation_id {
+            pending_wait.push((index, operation_id));
+        } else {
+            entry.ok = false;
+            entry.exit_code = Some(1);
+            entry.error = Some(SkeinError::internal(
+                "daemon did not return an operation_id",
+            ));
+        }
+    }
+    for (index, operation_id) in pending_wait {
+        let wait_request = Request::new(
+            methods::OPERATION_WAIT,
+            json!({ "id": operation_id, "timeout_ms": args.wait_timeout_ms }),
+        );
+        let entry = &mut entries[index];
+        let wait_response = match client
+            .call_raw(wait_request, wait_ipc_timeout(cli, args.wait_timeout_ms))
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                entry.ok = false;
+                entry.exit_code = Some(error.code.exit_code());
+                entry.error = Some(error);
+                continue;
+            }
+        };
+        if !wait_response.ok {
+            let error = wait_response
+                .error
+                .unwrap_or_else(|| SkeinError::internal("operation.wait failed"));
+            entry.ok = false;
+            entry.exit_code = Some(error.code.exit_code());
+            entry.error = Some(error);
+            continue;
+        }
+        entry.operation = wait_response.result;
+        let Some(operation_value) = entry.operation.clone() else {
+            entry.ok = false;
+            entry.exit_code = Some(1);
+            entry.error = Some(SkeinError::internal("operation.wait returned no result"));
+            continue;
+        };
+        let operation: Operation = match serde_json::from_value(operation_value) {
+            Ok(operation) => operation,
+            Err(error) => {
+                entry.ok = false;
+                entry.exit_code = Some(1);
+                entry.error = Some(SkeinError::internal(format!(
+                    "invalid operation result: {error}"
+                )));
+                continue;
+            }
+        };
+        let exit_code = exec_exit_code_for_operation(&operation);
+        entry.exit_code = Some(exit_code);
+        entry.ok = operation.status == OperationStatus::Succeeded && exit_code == 0;
+        entry.error = operation.error.clone();
+    }
+    let overall_ok = entries.iter().all(|entry| entry.ok);
+    let exit_code = entries
+        .iter()
+        .filter_map(|entry| entry.exit_code)
+        .find(|code| *code != 0)
+        .unwrap_or(0);
+    if cli.json {
+        let results: Vec<Value> = entries.iter().map(MultiExecEntry::to_json).collect();
+        let response = Response::success(
+            RequestId::new(),
+            json!({ "ok": overall_ok, "results": results }),
+            None,
+            ResponseMeta {
+                server_version: VERSION.to_owned(),
+                protocol_version: IPC_PROTOCOL_MAX,
+                duration_ms: started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                dry_run: cli.dry_run,
+                idempotent_replay: false,
+            },
+        );
+        print_json(&response);
+        return exit_code;
+    }
+    for entry in &entries {
+        println!("Host: {} ({})", entry.reference, entry.host_id);
+        if let Some(operation_value) = &entry.operation {
+            match serde_json::from_value::<Operation>(operation_value.clone()) {
+                Ok(operation) => print_operation(&operation),
+                Err(_) => println!(
+                    "{}",
+                    serde_json::to_string_pretty(operation_value)
+                        .unwrap_or_else(|_| operation_value.to_string())
+                ),
+            }
+        } else if let Some(preview) = &entry.preview {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(preview).unwrap_or_else(|_| preview.to_string())
+            );
+        } else if let Some(error) = &entry.error {
+            println!("Error: [{}] {}", error.code, error.message);
+        }
+        println!();
+    }
+    exit_code
+}
+
+fn validate_recursive_sftp(cli: &Cli, no_wait: bool, wait_timeout_ms: u64) -> SkeinResult<()> {
+    if cli.dry_run {
+        return Err(SkeinError::validation(
+            "recursive SFTP does not support --dry-run; run without it to inspect the directory tree",
+        ));
+    }
+    if no_wait {
+        return Err(SkeinError::validation(
+            "recursive SFTP does not support --no-wait; use a single-file transfer for detached operations",
+        ));
+    }
+    if cli.idempotency_key.is_some() {
+        return Err(SkeinError::validation(
+            "recursive SFTP does not support --idempotency-key because it starts one operation per file",
+        ));
+    }
+    validate_wait_timeout(wait_timeout_ms)
+}
+
+async fn resolve_sftp_target(
+    cli: &Cli,
+    client: &IpcClient,
+    host: Option<&str>,
+    session: Option<&str>,
+    context: &str,
+) -> SkeinResult<(Option<String>, Option<String>)> {
+    match (host, session) {
+        (Some(host), None) => {
+            let mut resolver = HostResolver::new(client, Duration::from_millis(cli.timeout_ms));
+            Ok((Some(resolver.resolve(host).await?), None))
+        }
+        (None, Some(session)) => Ok((None, Some(session.to_owned()))),
+        _ => Err(SkeinError::validation(format!(
+            "{context} requires exactly one of --host or --session"
+        ))),
+    }
+}
+
+fn insert_sftp_target(
+    params: &mut Map<String, Value>,
+    host_id: Option<&str>,
+    session_id: Option<&str>,
+) {
+    if let Some(host_id) = host_id {
+        params.insert("host_id".to_owned(), json!(host_id));
+    } else if let Some(session_id) = session_id {
+        params.insert("session_id".to_owned(), json!(session_id));
+    }
+}
+
+async fn call_sftp_mkdir(
+    cli: &Cli,
+    client: &IpcClient,
+    host_id: Option<&str>,
+    session_id: Option<&str>,
+    path: &str,
+) -> SkeinResult<()> {
+    let mut params = Map::new();
+    insert_sftp_target(&mut params, host_id, session_id);
+    params.insert("path".to_owned(), json!(path));
+    let request = request_with_flags(cli, methods::SFTP_MKDIR, Value::Object(params));
+    let response = client
+        .call_raw(request, Duration::from_millis(cli.timeout_ms))
+        .await?;
+    if response.ok {
+        Ok(())
+    } else {
+        Err(response
+            .error
+            .unwrap_or_else(|| SkeinError::internal("sftp.mkdir failed")))
+    }
+}
+
+async fn start_and_wait_operation(
+    cli: &Cli,
+    client: &IpcClient,
+    method: &str,
+    params: Value,
+    wait_timeout_ms: u64,
+) -> SkeinResult<Operation> {
+    let started = client
+        .call_raw(
+            request_with_flags(cli, method, params),
+            Duration::from_millis(cli.timeout_ms),
+        )
+        .await?;
+    if !started.ok {
+        return Err(started
+            .error
+            .unwrap_or_else(|| SkeinError::internal(format!("{method} failed"))));
+    }
+    let operation_id = started
+        .operation_id
+        .as_ref()
+        .map(ToString::to_string)
+        .or_else(|| {
+            started
+                .result
+                .as_ref()
+                .and_then(|value| value.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| SkeinError::internal("daemon did not return an operation_id"))?;
+    let wait = client
+        .call_raw(
+            Request::new(
+                methods::OPERATION_WAIT,
+                json!({ "id": operation_id, "timeout_ms": wait_timeout_ms }),
+            ),
+            wait_ipc_timeout(cli, wait_timeout_ms),
+        )
+        .await?;
+    if !wait.ok {
+        return Err(wait
+            .error
+            .unwrap_or_else(|| SkeinError::internal("operation.wait failed")));
+    }
+    let operation: Operation = serde_json::from_value(
+        wait.result
+            .ok_or_else(|| SkeinError::internal("operation.wait returned no result"))?,
+    )
+    .map_err(|error| SkeinError::internal(format!("invalid operation result: {error}")))?;
+    if operation.status != OperationStatus::Succeeded {
+        if let Some(error) = operation.error.clone() {
+            return Err(error);
+        }
+        return Err(match operation.status {
+            OperationStatus::Cancelled => SkeinError::new(
+                ErrorCode::Cancelled,
+                format!("operation {operation_id} cancelled"),
+            ),
+            OperationStatus::Interrupted => {
+                SkeinError::unavailable(format!("operation {operation_id} interrupted"))
+            }
+            _ => SkeinError::internal(format!(
+                "operation {operation_id} ended with status {}",
+                operation.status.as_str()
+            )),
+        });
+    }
+    Ok(operation)
+}
+
+fn relative_remote_path(path: &Path) -> String {
+    path.components()
+        .filter(|component| component.as_os_str() != ".")
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn join_remote_path(root: &str, relative: &str) -> String {
+    if relative.is_empty() {
+        return root.to_owned();
+    }
+    let base = root.trim_end_matches('/');
+    if base.is_empty() {
+        format!("/{relative}")
+    } else {
+        format!("{base}/{relative}")
+    }
+}
+
+struct LocalTree {
+    directories: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+fn collect_local_tree(root: &Path) -> SkeinResult<LocalTree> {
+    let metadata = std::fs::symlink_metadata(root).map_err(|error| {
+        SkeinError::validation(format!(
+            "cannot read local directory {}: {error}",
+            root.display()
+        ))
+    })?;
+    if !metadata.file_type().is_dir() {
+        return Err(SkeinError::validation(format!(
+            "local source {} is not a directory (drop --recursive for single-file upload)",
+            root.display()
+        )));
+    }
+    let mut tree = LocalTree {
+        directories: vec![PathBuf::new()],
+        files: Vec::new(),
+    };
+    collect_local_tree_inner(root, Path::new(""), &mut tree)?;
+    Ok(tree)
+}
+
+fn collect_local_tree_inner(root: &Path, relative: &Path, tree: &mut LocalTree) -> SkeinResult<()> {
+    let directory = root.join(relative);
+    let mut entries = std::fs::read_dir(&directory)
+        .map_err(|error| {
+            SkeinError::validation(format!(
+                "cannot read local directory {}: {error}",
+                directory.display()
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            SkeinError::validation(format!(
+                "cannot read local directory {}: {error}",
+                directory.display()
+            ))
+        })?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let child_relative = relative.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|error| {
+            SkeinError::validation(format!(
+                "cannot inspect local path {}: {error}",
+                entry.path().display()
+            ))
+        })?;
+        if file_type.is_dir() {
+            tree.directories.push(child_relative.clone());
+            collect_local_tree_inner(root, &child_relative, tree)?;
+        } else if file_type.is_file() {
+            tree.files.push(child_relative);
+        } else {
+            return Err(SkeinError::validation(format!(
+                "recursive put does not follow symlinks or special files: {}",
+                entry.path().display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn build_recursive_put_params(
+    args: &SftpPutArgs,
+    host_id: Option<&str>,
+    session_id: Option<&str>,
+    local_path: &str,
+    remote_path: &str,
+) -> Value {
+    let mut params = Map::new();
+    insert_sftp_target(&mut params, host_id, session_id);
+    params.insert("local_path".to_owned(), json!(local_path));
+    params.insert("remote_path".to_owned(), json!(remote_path));
+    insert_sftp_common(
+        &mut params,
+        args.max_bytes,
+        args.chunk_size_bytes,
+        args.verify,
+        args.resume,
+        args.no_overwrite,
+        args.rate_limit_bps,
+    );
+    Value::Object(params)
+}
+
+fn build_recursive_get_params(
+    args: &SftpGetArgs,
+    host_id: Option<&str>,
+    session_id: Option<&str>,
+    remote_path: &str,
+    local_path: &str,
+) -> Value {
+    let mut params = Map::new();
+    insert_sftp_target(&mut params, host_id, session_id);
+    params.insert("remote_path".to_owned(), json!(remote_path));
+    params.insert("local_path".to_owned(), json!(local_path));
+    insert_sftp_common(
+        &mut params,
+        args.max_bytes,
+        args.chunk_size_bytes,
+        args.verify,
+        args.resume,
+        args.no_overwrite,
+        args.rate_limit_bps,
+    );
+    Value::Object(params)
+}
+
+fn render_recursive_sftp_summary(
+    cli: &Cli,
+    direction: &str,
+    local_root: &str,
+    remote_root: &str,
+    directories: usize,
+    operations: &[Operation],
+) -> i32 {
+    let started_at = std::time::Instant::now();
+    let mut transferred_bytes = 0_u64;
+    let mut transfers = Vec::new();
+    for operation in operations {
+        let Some(result) = &operation.result else {
+            continue;
+        };
+        let Ok(transfer) = serde_json::from_value::<SftpTransferResult>(result.clone()) else {
+            continue;
+        };
+        transferred_bytes = transferred_bytes.saturating_add(transfer.transferred_bytes);
+        transfers.push(transfer);
+    }
+    if cli.json {
+        let results: Vec<Value> = operations
+            .iter()
+            .map(|operation| {
+                json!({
+                    "operation_id": operation.id,
+                    "operation": operation,
+                })
+            })
+            .collect();
+        let response = Response::success(
+            RequestId::new(),
+            json!({
+                "ok": true,
+                "direction": direction,
+                "local_root": local_root,
+                "remote_root": remote_root,
+                "files": operations.len(),
+                "directories": directories,
+                "transferred_bytes": transferred_bytes,
+                "results": results,
+            }),
+            None,
+            ResponseMeta {
+                server_version: VERSION.to_owned(),
+                protocol_version: IPC_PROTOCOL_MAX,
+                duration_ms: started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                dry_run: false,
+                idempotent_replay: false,
+            },
+        );
+        print_json(&response);
+        return 0;
+    }
+    println!("Recursive {direction}: {local_root} -> {remote_root}");
+    for transfer in &transfers {
+        println!(
+            "  {direction} {} -> {} ({} bytes)",
+            transfer.local_path, transfer.remote_path, transfer.file_bytes
+        );
+    }
+    println!(
+        "Summary: {} files, {} directories, {} bytes",
+        operations.len(),
+        directories,
+        transferred_bytes
+    );
+    0
+}
+
+async fn run_recursive_sftp_put(cli: &Cli, client: &IpcClient, args: &SftpPutArgs) -> i32 {
+    if let Err(error) = validate_recursive_sftp(cli, args.no_wait, args.wait_timeout_ms) {
+        return emit_local_error(cli, error);
+    }
+    let (host_id, session_id) = match resolve_sftp_target(
+        cli,
+        client,
+        args.host.as_deref(),
+        args.session.as_deref(),
+        "sftp put",
+    )
+    .await
+    {
+        Ok(target) => target,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    let tree = match collect_local_tree(Path::new(&args.local_path)) {
+        Ok(tree) => tree,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    for relative in &tree.directories {
+        let remote_path = join_remote_path(&args.remote_path, &relative_remote_path(relative));
+        if let Err(error) = call_sftp_mkdir(
+            cli,
+            client,
+            host_id.as_deref(),
+            session_id.as_deref(),
+            &remote_path,
+        )
+        .await
+        {
+            return emit_local_error(cli, error);
+        }
+    }
+    let mut operations = Vec::with_capacity(tree.files.len());
+    for relative in &tree.files {
+        let local_path = Path::new(&args.local_path).join(relative);
+        let remote_path = join_remote_path(&args.remote_path, &relative_remote_path(relative));
+        let params = build_recursive_put_params(
+            args,
+            host_id.as_deref(),
+            session_id.as_deref(),
+            &local_path.to_string_lossy(),
+            &remote_path,
+        );
+        match start_and_wait_operation(cli, client, methods::SFTP_PUT, params, args.wait_timeout_ms)
+            .await
+        {
+            Ok(operation) => operations.push(operation),
+            Err(error) => return emit_local_error(cli, error),
+        }
+    }
+    render_recursive_sftp_summary(
+        cli,
+        "put",
+        &args.local_path,
+        &args.remote_path,
+        tree.directories.len(),
+        &operations,
+    )
+}
+
+async fn call_sftp_list_recursive(
+    cli: &Cli,
+    client: &IpcClient,
+    host_id: Option<&str>,
+    session_id: Option<&str>,
+    path: &str,
+) -> SkeinResult<SftpListResult> {
+    let mut params = Map::new();
+    insert_sftp_target(&mut params, host_id, session_id);
+    params.insert("path".to_owned(), json!(path));
+    params.insert("max_entries".to_owned(), json!(MAX_SFTP_LIST_LIMIT));
+    let response = client
+        .call_raw(
+            request_with_flags(cli, methods::SFTP_LIST, Value::Object(params)),
+            Duration::from_millis(cli.timeout_ms),
+        )
+        .await?;
+    if !response.ok {
+        return Err(response
+            .error
+            .unwrap_or_else(|| SkeinError::internal("sftp.list failed")));
+    }
+    serde_json::from_value(
+        response
+            .result
+            .ok_or_else(|| SkeinError::internal("sftp.list returned no result"))?,
+    )
+    .map_err(|error| SkeinError::internal(format!("invalid sftp.list result: {error}")))
+}
+
+fn is_safe_recursive_entry_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0', ':']) {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
+fn recursive_local_child(local_root: &Path, local_dir: &Path, name: &str) -> SkeinResult<PathBuf> {
+    if !is_safe_recursive_entry_name(name) {
+        return Err(SkeinError::validation(format!(
+            "recursive get rejected unsafe remote entry name {name:?}"
+        )));
+    }
+    if !local_dir.starts_with(local_root) {
+        return Err(SkeinError::validation(format!(
+            "recursive get local directory {} is outside destination root {}",
+            local_dir.display(),
+            local_root.display()
+        )));
+    }
+    let child = local_dir.join(name);
+    if !child.starts_with(local_root) {
+        return Err(SkeinError::validation(format!(
+            "recursive get rejected local path {} outside destination root {}",
+            child.display(),
+            local_root.display()
+        )));
+    }
+    Ok(child)
+}
+
+async fn run_recursive_sftp_get(cli: &Cli, client: &IpcClient, args: &SftpGetArgs) -> i32 {
+    if let Err(error) = validate_recursive_sftp(cli, args.no_wait, args.wait_timeout_ms) {
+        return emit_local_error(cli, error);
+    }
+    let (host_id, session_id) = match resolve_sftp_target(
+        cli,
+        client,
+        args.host.as_deref(),
+        args.session.as_deref(),
+        "sftp get",
+    )
+    .await
+    {
+        Ok(target) => target,
+        Err(error) => return emit_local_error(cli, error),
+    };
+    let local_root = PathBuf::from(&args.local_path);
+    if local_root.exists() && !local_root.is_dir() {
+        return emit_local_error(
+            cli,
+            SkeinError::validation(format!(
+                "local destination {} is not a directory",
+                local_root.display()
+            )),
+        );
+    }
+    if let Err(error) = std::fs::create_dir_all(&local_root) {
+        return emit_local_error(
+            cli,
+            SkeinError::validation(format!(
+                "cannot create local destination {}: {error}",
+                local_root.display()
+            )),
+        );
+    }
+    let mut pending = VecDeque::new();
+    pending.push_back((args.remote_path.clone(), local_root.clone()));
+    let mut directories = 0_usize;
+    let mut operations = Vec::new();
+    while let Some((remote_dir, local_dir)) = pending.pop_front() {
+        directories += 1;
+        let listing = match call_sftp_list_recursive(
+            cli,
+            client,
+            host_id.as_deref(),
+            session_id.as_deref(),
+            &remote_dir,
+        )
+        .await
+        {
+            Ok(listing) => listing,
+            Err(error) => return emit_local_error(cli, error),
+        };
+        if listing.truncated {
+            return emit_local_error(
+                cli,
+                SkeinError::validation(format!(
+                    "remote directory {} has more than {MAX_SFTP_LIST_LIMIT} entries and cannot be listed completely",
+                    listing.path
+                )),
+            );
+        }
+        for entry in listing.entries {
+            let child = match recursive_local_child(&local_root, &local_dir, &entry.name) {
+                Ok(child) => child,
+                Err(error) => return emit_local_error(cli, error),
+            };
+            match entry.kind {
+                SftpEntryType::Directory => {
+                    if let Err(error) = std::fs::create_dir_all(&child) {
+                        return emit_local_error(
+                            cli,
+                            SkeinError::validation(format!(
+                                "cannot create local directory {}: {error}",
+                                child.display()
+                            )),
+                        );
+                    }
+                    pending.push_back((entry.path, child));
+                }
+                SftpEntryType::File => {
+                    if let Some(parent) = child.parent()
+                        && let Err(error) = std::fs::create_dir_all(parent)
+                    {
+                        return emit_local_error(
+                            cli,
+                            SkeinError::validation(format!(
+                                "cannot create local directory {}: {error}",
+                                parent.display()
+                            )),
+                        );
+                    }
+                    let params = build_recursive_get_params(
+                        args,
+                        host_id.as_deref(),
+                        session_id.as_deref(),
+                        &entry.path,
+                        &child.to_string_lossy(),
+                    );
+                    match start_and_wait_operation(
+                        cli,
+                        client,
+                        methods::SFTP_GET,
+                        params,
+                        args.wait_timeout_ms,
+                    )
+                    .await
+                    {
+                        Ok(operation) => operations.push(operation),
+                        Err(error) => return emit_local_error(cli, error),
+                    }
+                }
+                SftpEntryType::Symlink | SftpEntryType::Other => {
+                    return emit_local_error(
+                        cli,
+                        SkeinError::validation(format!(
+                            "recursive get does not follow remote symlink or special entry: {}",
+                            entry.path
+                        )),
+                    );
+                }
+            }
+        }
+    }
+    render_recursive_sftp_summary(
+        cli,
+        "get",
+        &args.local_path,
+        &args.remote_path,
+        directories,
+        &operations,
+    )
+}
+
 fn wait_ipc_timeout(cli: &Cli, wait_timeout_ms: u64) -> Duration {
     Duration::from_millis(
         cli.timeout_ms
@@ -272,12 +1542,68 @@ fn wait_ipc_timeout(cli: &Cli, wait_timeout_ms: u64) -> Duration {
 }
 
 async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
+    let mut prepared = prepare_unresolved(cli, client).await?;
+    resolve_prepared_host_refs(client, Duration::from_millis(cli.timeout_ms), &mut prepared)
+        .await?;
+    Ok(prepared)
+}
+
+async fn resolve_prepared_host_refs(
+    client: &IpcClient,
+    timeout: Duration,
+    prepared: &mut Prepared,
+) -> SkeinResult<()> {
+    let request = match prepared {
+        Prepared::Single { request, .. }
+        | Prepared::OperationStart { request, .. }
+        | Prepared::OperationWait { request, .. }
+        | Prepared::HostExport { request, .. }
+        | Prepared::CredentialExport { request, .. }
+        | Prepared::SessionRead { request, .. } => request,
+    };
+    let mut resolver = HostResolver::new(client, timeout);
+    let host_ref = request
+        .params
+        .get("host_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let Some(reference) = host_ref {
+        let resolved = resolver.resolve(&reference).await?;
+        if let Some(object) = request.params.as_object_mut() {
+            object.insert("host_id".to_owned(), json!(resolved));
+        }
+    }
+    let host_refs = request
+        .params
+        .get("host_ids")
+        .and_then(Value::as_array)
+        .and_then(|references| {
+            references
+                .iter()
+                .map(Value::as_str)
+                .map(|value| value.map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        });
+    if let Some(references) = host_refs {
+        let mut resolved = Vec::with_capacity(references.len());
+        for reference in &references {
+            resolved.push(resolver.resolve(reference).await?);
+        }
+        if let Some(object) = request.params.as_object_mut() {
+            object.insert("host_ids".to_owned(), json!(resolved));
+        }
+    }
+    Ok(())
+}
+
+async fn prepare_unresolved(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
     let timeout = Duration::from_millis(cli.timeout_ms);
     match &cli.command {
         Command::Health => Ok(single(
             request_with_flags(cli, methods::SYSTEM_HEALTH, json!({})),
             OutputShape::Health,
         )),
+        Command::Status => Err(SkeinError::internal("status is handled separately")),
         Command::Version => Ok(single(
             request_with_flags(cli, methods::SYSTEM_VERSION, json!({})),
             OutputShape::Version,
@@ -338,6 +1664,8 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     wait: args.wait,
                     wait_timeout_ms: args.wait_timeout_ms,
                     immediate_shape: OutputShape::Operation,
+                    exec_exit: false,
+                    quiet: false,
                 })
             }
             HostCommand::Export(args) => {
@@ -488,6 +1816,9 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                 request_with_flags(cli, methods::OPERATION_CANCEL, json!({ "id": id })),
                 OutputShape::Operation,
             )),
+            OperationCommand::Logs { .. } => {
+                Err(SkeinError::internal("operation logs is handled separately"))
+            }
         },
         Command::Events(_) | Command::Batch(_) => Err(SkeinError::internal(
             "streaming and batch commands are handled separately",
@@ -612,10 +1943,10 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                 request_with_flags(cli, methods::SESSION_GET, json!({ "id": id })),
                 OutputShape::Session,
             )),
-            SessionCommand::Read(args) => Ok(single(
-                request_with_flags(cli, methods::SESSION_READ, build_session_read(args)),
-                OutputShape::SessionRead,
-            )),
+            SessionCommand::Read(args) => Ok(Prepared::SessionRead {
+                request: request_with_flags(cli, methods::SESSION_READ, build_session_read(args)),
+                strip_ansi: args.strip_ansi,
+            }),
             SessionCommand::Send(args) => Ok(single(
                 request_with_flags(cli, methods::SESSION_SEND, build_session_send(args)?),
                 OutputShape::SessionSend,
@@ -631,16 +1962,33 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
         },
         Command::Exec(args) => {
             validate_wait_timeout(args.wait_timeout_ms)?;
+            if args.quiet && cli.json {
+                return Err(SkeinError::validation(
+                    "--quiet/--raw cannot be combined with --json; use default metadata output or JSON",
+                ));
+            }
+            if args.quiet && args.detach {
+                return Err(SkeinError::validation(
+                    "--quiet/--raw requires waiting for completion and cannot be combined with --detach/--no-wait",
+                ));
+            }
+            if args.quiet && cli.dry_run {
+                return Err(SkeinError::validation(
+                    "--quiet/--raw has no remote output with --dry-run",
+                ));
+            }
             let params = build_exec_params(args)?;
             Ok(Prepared::OperationStart {
                 request: request_with_flags(cli, methods::EXEC_START, params),
-                wait: !args.no_wait,
+                wait: !args.detach,
                 wait_timeout_ms: args.wait_timeout_ms,
                 immediate_shape: if cli.dry_run {
                     OutputShape::ExecPreview
                 } else {
                     OutputShape::Operation
                 },
+                exec_exit: true,
+                quiet: args.quiet,
             })
         }
         Command::Sftp(args) => match &args.command {
@@ -665,6 +2013,8 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     } else {
                         OutputShape::Operation
                     },
+                    exec_exit: false,
+                    quiet: false,
                 })
             }
             SftpCommand::Get(args) => {
@@ -682,6 +2032,8 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     } else {
                         OutputShape::Operation
                     },
+                    exec_exit: false,
+                    quiet: false,
                 })
             }
         },
@@ -742,7 +2094,7 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
         Command::Network(args) => match &args.command {
             NetworkCommand::Status => Ok(single(
                 request_with_flags(cli, methods::NETWORK_STATUS, json!({})),
-                OutputShape::Pretty,
+                OutputShape::NetworkStatus,
             )),
             NetworkCommand::Test(test) => Ok(single(
                 request_with_flags(
@@ -864,6 +2216,8 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     wait: !connect.no_wait,
                     wait_timeout_ms: connect.wait_timeout_ms,
                     immediate_shape: OutputShape::Pretty,
+                    exec_exit: false,
+                    quiet: false,
                 })
             }
             NetworkCommand::Token(args) => match &args.command {
@@ -1055,6 +2409,8 @@ async fn prepare(cli: &Cli, client: &IpcClient) -> SkeinResult<Prepared> {
                     wait: !deploy.no_wait,
                     wait_timeout_ms: deploy.wait_timeout_ms,
                     immediate_shape: OutputShape::Pretty,
+                    exec_exit: false,
+                    quiet: false,
                 })
             }
             NodeCommand::InstallCommand(install) => {
@@ -1562,9 +2918,20 @@ fn build_session_resize(args: &SessionResizeArgs) -> Value {
     })
 }
 
-fn build_exec_params(args: &ExecArgs) -> SkeinResult<Value> {
+fn build_exec_command(args: &ExecArgs) -> SkeinResult<String> {
     let command = match (&args.command, args.args.is_empty()) {
+        (Some(_), true) if args.shell_escape => {
+            return Err(SkeinError::validation(
+                "--shell-escape only applies to trailing `-- <args...>`; use --command for a complete shell command",
+            ));
+        }
         (Some(command), true) => command.clone(),
+        (None, false) if args.shell_escape => args
+            .args
+            .iter()
+            .map(|arg| posix_shell_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" "),
         (None, false) => args.args.join(" "),
         _ => {
             return Err(SkeinError::validation(
@@ -1575,6 +2942,35 @@ fn build_exec_params(args: &ExecArgs) -> SkeinResult<Value> {
     if command.trim().is_empty() {
         return Err(SkeinError::validation("exec command must not be empty"));
     }
+    Ok(command)
+}
+
+fn posix_shell_quote(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "_@%+=:,./-".contains(ch))
+    {
+        return arg.to_owned();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+fn insert_exec_options(params: &mut Map<String, Value>, args: &ExecArgs, command: &str) {
+    params.insert("command".to_owned(), json!(command));
+    if let Some(timeout_ms) = args.exec_timeout_ms {
+        params.insert("timeout_ms".to_owned(), json!(timeout_ms));
+    }
+    if let Some(max_output_bytes) = args.max_output_bytes {
+        params.insert("max_output_bytes".to_owned(), json!(max_output_bytes));
+    }
+    if let Some(encoding) = &args.encoding {
+        params.insert("encoding".to_owned(), json!(encoding));
+    }
+}
+
+fn build_exec_params(args: &ExecArgs) -> SkeinResult<Value> {
+    let command = build_exec_command(args)?;
     let mut params = Map::new();
     match (&args.host, &args.session) {
         (Some(host), None) => {
@@ -1589,16 +2985,7 @@ fn build_exec_params(args: &ExecArgs) -> SkeinResult<Value> {
             ));
         }
     }
-    params.insert("command".to_owned(), json!(command));
-    if let Some(timeout_ms) = args.exec_timeout_ms {
-        params.insert("timeout_ms".to_owned(), json!(timeout_ms));
-    }
-    if let Some(max_output_bytes) = args.max_output_bytes {
-        params.insert("max_output_bytes".to_owned(), json!(max_output_bytes));
-    }
-    if let Some(encoding) = &args.encoding {
-        params.insert("encoding".to_owned(), json!(encoding));
-    }
+    insert_exec_options(&mut params, args, &command);
     Ok(Value::Object(params))
 }
 
@@ -2657,4 +4044,150 @@ fn emit_local_error(cli: &Cli, error: SkeinError) -> i32 {
         }
     }
     exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn posix_shell_quote_preserves_safe_words_and_quotes_specials() {
+        assert_eq!(posix_shell_quote("simple/path-1"), "simple/path-1");
+        assert_eq!(posix_shell_quote("hello world"), "'hello world'");
+        assert_eq!(posix_shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(posix_shell_quote(""), "''");
+    }
+
+    #[test]
+    fn exec_exit_code_passes_remote_status_and_maps_operation_errors() {
+        let operation: Operation = serde_json::from_value(json!({
+            "id": "op_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+            "kind": "exec",
+            "status": "succeeded",
+            "created_at": "2026-01-01T00:00:00Z",
+            "result": {
+                "exit_status": 3,
+                "stdout": "",
+                "stderr": "",
+                "stdout_bytes": 0,
+                "stderr_bytes": 0,
+                "stdout_truncated": false,
+                "stderr_truncated": false,
+                "truncated": false,
+                "duration_ms": 1,
+                "encoding": "utf-8"
+            }
+        }))
+        .unwrap();
+        assert_eq!(exec_exit_code_for_operation(&operation), 3);
+
+        let failed: Operation = serde_json::from_value(json!({
+            "id": "op_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+            "kind": "exec",
+            "status": "failed",
+            "created_at": "2026-01-01T00:00:00Z",
+            "error": {
+                "code": "timeout",
+                "message": "exec timed out",
+                "retryable": false
+            }
+        }))
+        .unwrap();
+        assert_eq!(exec_exit_code_for_operation(&failed), 7);
+
+        let cancelled: Operation = serde_json::from_value(json!({
+            "id": "op_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+            "kind": "exec",
+            "status": "cancelled",
+            "created_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(exec_exit_code_for_operation(&cancelled), 8);
+    }
+
+    #[test]
+    fn recursive_local_tree_is_sorted_and_includes_empty_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("b/nested")).unwrap();
+        fs::create_dir_all(directory.path().join("a-empty")).unwrap();
+        fs::write(directory.path().join("z.txt"), b"z").unwrap();
+        fs::write(directory.path().join("a.txt"), b"a").unwrap();
+        fs::write(directory.path().join("b/nested/file.txt"), b"n").unwrap();
+        let tree = collect_local_tree(directory.path()).unwrap();
+        assert_eq!(
+            tree.files,
+            vec![
+                PathBuf::from("a.txt"),
+                PathBuf::from("b/nested/file.txt"),
+                PathBuf::from("z.txt")
+            ]
+        );
+        assert!(tree.directories.contains(&PathBuf::from("a-empty")));
+        assert!(tree.directories.contains(&PathBuf::from("b/nested")));
+    }
+
+    #[test]
+    fn remote_path_joining_handles_roots_and_relative_children() {
+        assert_eq!(join_remote_path("/srv/app/", "bin/run"), "/srv/app/bin/run");
+        assert_eq!(join_remote_path("/", "srv/app"), "/srv/app");
+        assert_eq!(join_remote_path("relative", "child"), "relative/child");
+        assert_eq!(join_remote_path("/srv", ""), "/srv");
+    }
+
+    #[test]
+    fn strip_session_read_ansi_updates_data_bytes_but_not_offsets() {
+        let mut response: Response = serde_json::from_value(json!({
+            "id": "req_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+            "ok": true,
+            "result": {
+                "session_id": "ses_0193c5e0d4b27f3a8b1c5e9f6a2d4b70",
+                "offset": 4,
+                "next_offset": 21,
+                "oldest_offset": 0,
+                "latest_offset": 21,
+                "data": "\u{1b}[?1034hhello",
+                "bytes": 13,
+                "encoding": "utf-8",
+                "truncated": false
+            },
+            "meta": {
+                "server_version": "0.1.1",
+                "protocol_version": 1,
+                "duration_ms": 0,
+                "dry_run": false,
+                "idempotent_replay": false
+            }
+        }))
+        .unwrap();
+        strip_session_read_ansi(&mut response);
+        let result = response.result.unwrap();
+        assert_eq!(result["data"], "hello");
+        assert_eq!(result["bytes"], 5);
+        assert_eq!(result["next_offset"], 21);
+    }
+
+    #[test]
+    fn recursive_get_rejects_unsafe_remote_entry_names() {
+        let root = Path::new("dest");
+        for name in [
+            "", ".", "..", "..\\x", "\\x", "C:x", "C:\\x", "a\\b", "../x", "a/b", "a:b", "a\0b",
+        ] {
+            assert!(
+                !is_safe_recursive_entry_name(name),
+                "name should be rejected: {name:?}"
+            );
+            let error = recursive_local_child(root, root, name).unwrap_err();
+            assert_eq!(error.code, ErrorCode::ValidationFailed);
+        }
+        assert!(is_safe_recursive_entry_name("ok.txt"));
+        assert_eq!(
+            recursive_local_child(root, root, "ok.txt").unwrap(),
+            root.join("ok.txt")
+        );
+        assert!(
+            recursive_local_child(root, Path::new("other"), "ok.txt").is_err(),
+            "local directory outside root must be rejected"
+        );
+    }
 }

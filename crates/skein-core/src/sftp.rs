@@ -174,6 +174,63 @@ pub async fn sftp_list(
     })
 }
 
+pub async fn sftp_mkdir(channel: Channel<Msg>, path: &str) -> SkeinResult<String> {
+    validate_remote_path(path)?;
+    let sftp = open_session(channel).await?;
+    let result = async {
+        ensure_remote_dir(&sftp, path).await?;
+        sftp.canonicalize(path)
+            .await
+            .map_err(|error| map_sftp_error(error, "resolve remote directory path"))
+    }
+    .await;
+    let _ = sftp.close().await;
+    result
+}
+
+async fn ensure_remote_dir(sftp: &SftpSession, path: &str) -> SkeinResult<()> {
+    for prefix in remote_path_prefixes(path) {
+        match sftp.metadata(&prefix).await {
+            Ok(metadata) if metadata.file_type().is_dir() => continue,
+            Ok(_) => {
+                return Err(SkeinError::conflict(format!(
+                    "remote path {prefix} already exists and is not a directory"
+                )));
+            }
+            Err(SftpClientError::Status(status))
+                if status.status_code == StatusCode::NoSuchFile =>
+            {
+                sftp.create_dir(&prefix)
+                    .await
+                    .map_err(|error| map_sftp_error(error, "create remote directory"))?;
+            }
+            Err(error) => return Err(map_sftp_error(error, "stat remote directory")),
+        }
+    }
+    Ok(())
+}
+
+fn remote_path_prefixes(path: &str) -> Vec<String> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return vec!["/".to_owned()];
+    }
+    if trimmed == "." {
+        return Vec::new();
+    }
+    let absolute = trimmed.starts_with('/');
+    let mut prefixes = Vec::new();
+    let mut current = String::new();
+    for component in trimmed.split('/').filter(|component| !component.is_empty()) {
+        if (absolute && current.is_empty()) || (!current.is_empty() && !current.ends_with('/')) {
+            current.push('/');
+        }
+        current.push_str(component);
+        prefixes.push(current.clone());
+    }
+    prefixes
+}
+
 pub async fn sftp_put(
     channel: Channel<Msg>,
     local_path: &str,
@@ -1562,5 +1619,24 @@ mod transfer_tests {
             guard.read_requests > 0,
             "sha256 verification keeps reading back the remote file"
         );
+    }
+
+    #[test]
+    fn remote_path_prefixes_cover_absolute_and_relative_trees() {
+        assert_eq!(
+            remote_path_prefixes("/home/deploy/releases/app"),
+            vec![
+                "/home",
+                "/home/deploy",
+                "/home/deploy/releases",
+                "/home/deploy/releases/app"
+            ]
+        );
+        assert_eq!(
+            remote_path_prefixes("uploads/2026/a"),
+            vec!["uploads", "uploads/2026", "uploads/2026/a"]
+        );
+        assert!(remote_path_prefixes(".").is_empty());
+        assert_eq!(remote_path_prefixes("/"), vec!["/"]);
     }
 }

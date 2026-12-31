@@ -5,9 +5,9 @@ use serde_json::Value;
 use skein_types::{
     AuditList, BatchResult, CredentialList, CredentialMetadata, CredentialStatus, DeleteResult,
     Diagnosis, ExecResult, ForwardList, ForwardStatusSnapshot, ForwardTrafficHistory, ForwardView,
-    Group, GroupList, Health, Host, Operation, OperationList, Page, Response, ServiceList,
-    ServiceSpec, ServiceTargetBinding, Session, SessionKind, SessionList, SessionReadResult,
-    SessionSendResult, SettingItem, SettingsList, SftpEntryType, SftpListResult,
+    Group, GroupList, Health, Host, NetworkStatus, Operation, OperationList, Page, Response,
+    ServiceList, ServiceSpec, ServiceTargetBinding, Session, SessionKind, SessionList,
+    SessionReadResult, SessionSendResult, SettingItem, SettingsList, SftpEntryType, SftpListResult,
     SftpTransferResult, VersionInfo,
 };
 
@@ -21,6 +21,7 @@ pub enum OutputShape {
     GroupList,
     Operation,
     OperationList,
+    NetworkStatus,
     Delete,
     Batch,
     Credential,
@@ -87,6 +88,9 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
     match shape {
         OutputShape::Health => match parse::<Health>(Some(value)) {
             Some(health) => {
+                if let Some(endpoint) = value.get("endpoint").and_then(Value::as_str) {
+                    println!("Endpoint: {endpoint}");
+                }
                 println!(
                     "Skein daemon: {} (version {}, API {}, protocol v{})",
                     health.status, health.version, health.api_version, health.protocol_version
@@ -224,6 +228,10 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                     list.offset
                 );
             }
+            None => print_pretty_value(value),
+        },
+        OutputShape::NetworkStatus => match parse::<NetworkStatus>(Some(value)) {
+            Some(status) => print_network_status(&status),
             None => print_pretty_value(value),
         },
         OutputShape::Delete => match parse::<DeleteResult>(Some(value)) {
@@ -388,6 +396,7 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                 if !read.data.is_empty() {
                     print!("{}", read.data);
                 }
+                eprintln!("next_offset: {}", read.next_offset);
             }
             None => print_pretty_value(value),
         },
@@ -448,8 +457,15 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                     println!("No audit entries.");
                     return;
                 }
+                let timestamp_width = list
+                    .items
+                    .iter()
+                    .map(|item| item.ts.to_rfc3339().len())
+                    .max()
+                    .unwrap_or(24)
+                    .max(24);
                 println!(
-                    "{:<38} {:<24} {:<10} {:<28} RESOURCE",
+                    "{:<38} {:<timestamp_width$} {:<10} {:<28} RESOURCE",
                     "AUDIT ID", "TIMESTAMP", "OUTCOME", "METHOD"
                 );
                 for item in &list.items {
@@ -459,9 +475,9 @@ fn render_human(result: Option<&Value>, shape: OutputShape) {
                         _ => "-".to_owned(),
                     };
                     println!(
-                        "{:<38} {:<24} {:<10} {:<28} {}",
+                        "{:<38} {:<timestamp_width$} {:<10} {:<28} {}",
                         item.id,
-                        truncate(&item.ts.to_rfc3339(), 24),
+                        item.ts.to_rfc3339(),
                         item.outcome.as_str(),
                         truncate(&item.method, 28),
                         resource
@@ -840,7 +856,77 @@ fn format_target_binding(binding: &ServiceTargetBinding) -> String {
     }
 }
 
-fn print_operation(operation: &Operation) {
+fn print_network_status(status: &NetworkStatus) {
+    let network = match (&status.network_name, &status.network_id) {
+        (Some(name), Some(id)) => format!("{name} ({id})"),
+        (Some(name), None) => name.clone(),
+        (None, Some(id)) => id.to_string(),
+        (None, None) => "-".to_owned(),
+    };
+    println!(
+        "Network: {}  runtime: {}  seq: {}  cidr: {}  direct mode: {}",
+        network,
+        status.runtime.as_str(),
+        status.seq,
+        status.virtual_cidr.as_deref().unwrap_or("-"),
+        status.direct_mode.map(|mode| mode.as_str()).unwrap_or("-")
+    );
+    match &status.local_node {
+        Some(node) => println!(
+            "Local node: {} ({})  virtual IP: {}  online: {}",
+            node.node_name,
+            node.node_id,
+            node.virtual_ip.as_deref().unwrap_or("-"),
+            yes_no(node.online)
+        ),
+        None => println!("Local node: -"),
+    }
+    let interface = &status.virtual_interface;
+    println!(
+        "Virtual interface: {}  up: {}  name: {}  local IP: {}  routes: {}",
+        if interface.present {
+            "present"
+        } else {
+            "absent"
+        },
+        yes_no(interface.up),
+        interface.interface_name.as_deref().unwrap_or("-"),
+        interface.local_virtual_ip.as_deref().unwrap_or("-"),
+        if interface.routes_installed {
+            "installed"
+        } else {
+            "not installed"
+        }
+    );
+    println!(
+        "Summary: nodes {}/{} online  peers direct {}  relayed {}  connecting {}  unreachable {}",
+        status.summary.online_nodes,
+        status.summary.total_nodes,
+        status.summary.direct_peers,
+        status.summary.relayed_peers,
+        status.summary.connecting_peers,
+        status.summary.unreachable_peers
+    );
+    for peer in &status.peers {
+        println!(
+            "Peer: {}  virtual IP: {}  online: {}  path: {}",
+            peer.node_id,
+            peer.virtual_ip.as_deref().unwrap_or("-"),
+            yes_no(peer.online),
+            peer.path.as_str()
+        );
+    }
+    if let Some(error) = &status.last_error {
+        println!("Last error: [{}] {}", error.code, error.message);
+    }
+    println!("Updated: {}", status.updated_at.to_rfc3339());
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+pub(crate) fn print_operation(operation: &Operation) {
     println!("Operation: {}", operation.id);
     println!("Kind: {}", operation.kind);
     println!("Status: {}", operation.status.as_str());

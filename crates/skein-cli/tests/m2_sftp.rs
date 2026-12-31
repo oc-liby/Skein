@@ -664,3 +664,116 @@ async fn sftp_progress_cancel_and_resume() {
 
     server.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sftp_recursive_put_get_preserves_empty_directories_and_uses_host_name() {
+    let server = TestSshServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let _daemon = start_daemon(&dir, None).await;
+    let credential = import_password(&dir, "Recursive SFTP password", &server.password).await;
+    let host_name = "Recursive SFTP host";
+    let host_id = create_host(&dir, &server, host_name, &credential).await;
+
+    let local_root = dir.path().join("recursive-source");
+    std::fs::create_dir_all(local_root.join("empty")).unwrap();
+    std::fs::create_dir_all(local_root.join("sub/deep")).unwrap();
+    std::fs::write(local_root.join("root.txt"), b"root").unwrap();
+    std::fs::write(local_root.join("sub/deep/nested.txt"), b"nested").unwrap();
+    std::fs::write(local_root.join("sub/second.txt"), b"second").unwrap();
+    let remote_root = server
+        .root
+        .join("home")
+        .join(unique_name("recursive-upload"));
+    let put = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "put".to_owned(),
+            "--host".to_owned(),
+            host_id.clone(),
+            "--recursive".to_owned(),
+            local_root.display().to_string(),
+            remote_root.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    let put_value = put.expect_ok()["result"].clone();
+    assert_eq!(put_value["ok"], true);
+    assert_eq!(put_value["direction"], "put");
+    assert_eq!(put_value["files"], 3);
+    assert_eq!(put_value["directories"], 4);
+    assert_eq!(
+        std::fs::read(remote_root.join("root.txt")).unwrap(),
+        b"root"
+    );
+    assert_eq!(
+        std::fs::read(remote_root.join("sub/deep/nested.txt")).unwrap(),
+        b"nested"
+    );
+    assert!(remote_root.join("empty").is_dir());
+
+    let local_download = dir.path().join("recursive-download");
+    let get = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "get".to_owned(),
+            "--host".to_owned(),
+            host_name.to_owned(),
+            "--recursive".to_owned(),
+            remote_root.display().to_string(),
+            local_download.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    let get_value = get.expect_ok()["result"].clone();
+    assert_eq!(get_value["ok"], true);
+    assert_eq!(get_value["direction"], "get");
+    assert_eq!(get_value["files"], 3);
+    assert_eq!(get_value["directories"], 4);
+    assert_eq!(
+        std::fs::read(local_download.join("root.txt")).unwrap(),
+        b"root"
+    );
+    assert_eq!(
+        std::fs::read(local_download.join("sub/deep/nested.txt")).unwrap(),
+        b"nested"
+    );
+    assert_eq!(
+        std::fs::read(local_download.join("sub/second.txt")).unwrap(),
+        b"second"
+    );
+    assert!(local_download.join("empty").is_dir());
+
+    let malicious_name = "..\\escape.txt";
+    std::fs::write(remote_root.join(malicious_name), b"escape").unwrap();
+    let unsafe_download = dir.path().join("recursive-unsafe");
+    let unsafe_get = run_cli_strings(
+        &dir,
+        &[
+            "--json".to_owned(),
+            "sftp".to_owned(),
+            "get".to_owned(),
+            "--host".to_owned(),
+            host_name.to_owned(),
+            "--recursive".to_owned(),
+            remote_root.display().to_string(),
+            unsafe_download.display().to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(unsafe_get.code, Some(2));
+    assert_eq!(
+        unsafe_get.json.as_ref().unwrap()["error"]["code"],
+        "validation_failed"
+    );
+    assert!(!dir.path().join("escape.txt").exists());
+    assert!(!unsafe_download.join(malicious_name).exists());
+
+    server.cleanup().await;
+}

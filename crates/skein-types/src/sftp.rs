@@ -130,6 +130,25 @@ pub struct SftpTransferResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SftpMkdirParams {
+    #[serde(default)]
+    pub host_id: Option<HostId>,
+    #[serde(default)]
+    pub session_id: Option<SessionId>,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SftpMkdirResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<HostId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SftpProgress {
     pub operation_id: OperationId,
     pub direction: TransferDirection,
