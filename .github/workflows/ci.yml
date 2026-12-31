@@ -21,6 +21,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           PUSH_AFTER_SHA: ${{ github.event.after }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -33,8 +34,10 @@ jobs:
           # .github/ISSUE_TEMPLATE/*.
           # THIRD_PARTY_LICENSES.md is intentionally excluded because it is
           # generated and checked by supply-chain CI. Mixed changes, other
-          # paths, tags, manual/unknown events, and pushes without a usable
-          # before/after range run full CI.
+          # paths, tags, manual/unknown events, and pushes where no usable
+          # diff range can be determined run full CI. A new branch pushed for
+          # the first time has a zero before SHA, so compare against its
+          # merge-base with the default branch instead.
           docs_only=false
           diff_spec=""
 
@@ -47,6 +50,13 @@ jobs:
             if [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "${zero_sha}" ] &&
                [ -n "${PUSH_AFTER_SHA}" ] && [ "${PUSH_AFTER_SHA}" != "${zero_sha}" ]; then
               diff_spec="${PUSH_BEFORE_SHA}..${PUSH_AFTER_SHA}"
+            elif [ -n "${DEFAULT_BRANCH}" ] &&
+                 [ -n "${PUSH_AFTER_SHA}" ] && [ "${PUSH_AFTER_SHA}" != "${zero_sha}" ]; then
+              default_ref="refs/remotes/origin/${DEFAULT_BRANCH}"
+              merge_base="$(git merge-base "${default_ref}" "${PUSH_AFTER_SHA}" 2>/dev/null || true)"
+              if [ -n "${merge_base}" ]; then
+                diff_spec="${merge_base}..${PUSH_AFTER_SHA}"
+              fi
             fi
           fi
 
