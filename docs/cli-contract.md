@@ -64,7 +64,7 @@ skein host create (--name ... --hostname ... --username ... | --file PATH|-)
 skein host update <HOST_ID> [PATCH FLAGS | --file PATH|-] [--revision N]
 skein host delete <HOST_ID> [--revision N]
 skein host test <HOST_ID> [--wait] [--wait-timeout-ms MS]
-skein host export [--output PATH|-] [--host HOST_ID]... [--group GROUP_ID] [--tag TAG]...
+skein host export [--output PATH|-] [--host HOST_REF]... [--group GROUP_ID] [--tag TAG]...
 skein host import <PATH|-> [--conflict-policy fail|skip|overwrite|rename] \
                  [--allow-missing-credentials]
 ```
@@ -334,20 +334,20 @@ skein exec (--host <HOST_REF> | --session <SESSION_ID> | --hosts <HOST_REF>...) 
 ### 2.11 SFTP 文件传输
 
 ```bash
-skein sftp ls (--host <HOST_ID> | --session <SESSION_ID>) [REMOTE_PATH] \
+skein sftp ls (--host <HOST_REF> | --session <SESSION_ID>) [REMOTE_PATH] \
              [--max-entries N] [--list-timeout-ms MS]
-skein sftp put (--host <HOST_ID> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
+skein sftp put (--host <HOST_REF> | --session <SESSION_ID>) <LOCAL_PATH> <REMOTE_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
               [--no-overwrite] [--rate-limit-bps N] [--recursive] \
               [--no-wait] [--wait-timeout-ms MS]
-skein sftp get (--host <HOST_ID> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_PATH> \
+skein sftp get (--host <HOST_REF> | --session <SESSION_ID>) <REMOTE_PATH> <LOCAL_PATH> \
               [--max-bytes N] [--chunk-bytes N] [--verify size|sha256] [--resume] \
               [--no-overwrite] [--rate-limit-bps N] [--recursive] \
               [--no-wait] [--wait-timeout-ms MS]
 ```
 
 - `sftp ls`（别名 `list`/`readdir`）是同步只读 RPC `sftp.list`：默认路径为登录主目录（`.`），返回服务端 `realpath` 规范化后的绝对 `path`、结构化 `entries`（`name`、`type=file|directory|symlink|other`、`path`、`size?`、`permissions?`、`permissions_text?`、`mtime?`、`uid?`、`gid?`）、`total_entries`、`returned_entries`、`max_entries` 与 `truncated`。条目按“目录优先、名称大小写不敏感升序”稳定排序，并过滤 `.`/`..`。
-- `sftp ls` 目标规则与 put/get 相同（`--host` 或 `--session` 之一；本机 shell 会话返回 `invalid_request`）；默认上限 500、最大 5000；`--list-timeout-ms` 控制本次列目录总超时（100–300000 ms，默认 15000 ms；与全局 IPC `--timeout-ms` 分开，显式设置时 CLI 自动为本地 IPC 调用额外留 5 秒宽限）。超限返回 `truncated=true` 且保留精确 `total_entries`；目录不存在映射 `not_found`、非目录/权限/协议错误分别映射既有错误码，超时映射 `timeout`。成功、dry-run 与失败均写入 `sftp.list` 审计（`resource_id` 为目标主机/会话，details 含路径、返回条数、是否截断与上限，不含文件内容）。
+- `sftp ls` 目标规则与 put/get 相同（`--host` 或 `--session` 之一；本机 shell 会话返回 `invalid_request`）；默认上限 500、最大 5000；`--list-timeout-ms` 控制本次列目录总超时（100–300000 ms，默认 15000 ms；与全局 IPC `--ipc-timeout-ms` 分开，显式设置时 CLI 自动为本地 IPC 调用额外留 5 秒宽限）。超限返回 `truncated=true` 且保留精确 `total_entries`；目录不存在映射 `not_found`、非目录/权限/协议错误分别映射既有错误码，超时映射 `timeout`。成功、dry-run 与失败均写入 `sftp.list` 审计（`resource_id` 为目标主机/会话，details 含路径、返回条数、是否截断与上限，不含文件内容）。
 - `sftp ls --dry-run` 只校验目标、路径、上限与超时并返回 `SftpListPreview`（含 `dry_run=true`），不连接远端；`--json` 直接输出结构化响应。
 - 目标必须是 `--host` 或 `--session` 之一；`--host` 新建独立 SSH 连接并打开 SFTP 子系统；`--session` 复用已有 SSH 会话连接，不影响 PTY shell。目标会话必须处于 `connected`；本机 shell 会话（`kind=local`）返回 `invalid_request`。
 - 传输是流式分块的，不使用单个 IPC 大帧：`--chunk-bytes` 4096–4194304（默认读取设置 `transfer.chunk_size_bytes`，初始 32768）；`--max-bytes` 1–68719476736（默认读取 `transfer.max_file_bytes`，初始 536870912）；`--rate-limit-bps` 1024–10737418240。

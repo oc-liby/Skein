@@ -4,7 +4,7 @@
 
 ## 1. 传输与端点
 
-IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配置 `tcp://127.0.0.1:<port>` **仅回环**端点，不监听任何非回环网络接口，认证与帧协议不变。
+IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配置 `tcp://127.0.0.1:<port>` **仅回环**端点，不监听任何非回环网络接口，认证与帧协议不变。TCP 模式 daemon 启动后把端点原子写入 `<data_dir>/run/wsl-ipc.endpoint` 并在退出时删除；客户端未显式指定端点时会读取该文件自动发现（见 1.4）。
 
 ### 1.1 Unix（Linux）
 
@@ -34,7 +34,7 @@ IPC 默认只允许本地端点；WSL 远程 daemon 模式额外允许显式配�
 解析优先级：
 
 1. 数据目录：`--data-dir` > 环境变量 `SKEIN_DATA_DIR` > 系统 `ProjectDirs`（qualifier=`dev`, organization=`Skein`, application=`Skein`）。
-2. IPC 端点：`--ipc` > 环境变量 `SKEIN_IPC_ENDPOINT` > 默认端点。
+2. IPC 端点：`--ipc` > 环境变量 `SKEIN_IPC_ENDPOINT` > 发现文件 `<data_dir>/run/wsl-ipc.endpoint`（仅客户端解析且文件有效时）> 默认端点。daemon 自身不使用发现文件作为监听目标；TCP 模式 daemon 绑定后原子写入、退出时删除，非 TCP 启动会清理陈旧文件。
 
 > 兼容：旧 `VELA_DATA_DIR`/`VELA_IPC_ENDPOINT` 仍作为 deprecated 回退。首次以默认目录启动且新目录无 `skein.db` 时，会从旧版本默认目录复制迁移 `vela.db`（含 WAL/SHM）→ `skein.db`、`vault/`、`gui-window-state.json`，不迁移 `daemon.lock` 与 `run/ipc.token`，旧目录保留。显式指定数据目录不跨目录迁移，但若该目录内只有 `vela.db` 而无 `skein.db`，会在同目录就地迁移 `vela.db`（含 WAL/SHM）→ `skein.db`（保留旧文件、不覆盖已有 `skein.db`、锁保护、幂等）。
 
