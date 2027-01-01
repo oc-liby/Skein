@@ -259,7 +259,7 @@ CREATE INDEX idx_audit_log_resource ON audit_log(resource_type, resource_id);
 ```
 
 - `outcome`：`success`、`failure`、`replayed`、`dry_run`。
-- `actor`：握手协商的客户端名称（如 `skein-cli/0.1.1`、`skein-gui/0.1.1`）；daemon 日志同时记录连接 ID 与对端标识。
+- `actor`：握手协商的客户端名称（如 `skein-cli/0.1.2`、`skein-gui/0.1.2`）；daemon 日志同时记录连接 ID 与对端标识。
 - 不记录请求 `params`、秘密、令牌或完整错误消息；失败详情仅含 `retryable`，避免敏感数据进入审计。
 - `audit.list`/`audit.export` 返回前在存储层对 `details_json` 做递归脱敏：敏感字段名替换为 `[REDACTED]`，并清洗 PEM 私钥、URI 密码与敏感 `key=value` 片段。
 - 写入时机：

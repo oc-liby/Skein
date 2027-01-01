@@ -200,7 +200,7 @@ selected_protocol_version_be16
   "result": { "id": "host_0193...", "name": "Prod Web", "revision": 1 },
   "operation_id": null,
   "meta": {
-    "server_version": "0.1.1",
+    "server_version": "0.1.2",
     "protocol_version": 1,
     "duration_ms": 2,
     "dry_run": false,
@@ -222,7 +222,7 @@ selected_protocol_version_be16
     "request_id": "req_..."
   },
   "meta": {
-    "server_version": "0.1.1",
+    "server_version": "0.1.2",
     "protocol_version": 1,
     "duration_ms": 1,
     "dry_run": false,

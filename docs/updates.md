@@ -21,7 +21,7 @@
 ```json
 {
   "schema": "skein.update.v1",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "min_version": "0.0.9",
   "channel": "stable",
   "published_at": "2026-12-24T00:00:00Z",
@@ -29,13 +29,13 @@
   "notes_url": "",
   "assets": [
     {
-      "name": "Skein_0.1.1_windows-x86_64_zh-CN.msi",
+      "name": "Skein_0.1.2_windows-x86_64_zh-CN.msi",
       "platform": "windows",
       "arch": "x86_64",
       "kind": "msi",
       "size": 12345678,
       "sha256": "…64 hex…",
-      "url": "Skein_0.1.1_windows-x86_64_zh-CN.msi"
+      "url": "Skein_0.1.2_windows-x86_64_zh-CN.msi"
     }
   ],
   "rollback": {
@@ -66,9 +66,9 @@ openssl pkey -in update-signing-key.pem -pubout -out update-public-key.pem
 
 # 自建更新渠道时手动生成清单并签名原始字节
 mkdir -p dist/update-assets
-cp -f dist/release/Skein_0.1.1_windows-x86_64_zh-CN.msi dist/update-assets/
+cp -f dist/release/Skein_0.1.2_windows-x86_64_zh-CN.msi dist/update-assets/
 python3 scripts/build-update-manifest.py \
-  --version 0.1.1 \
+  --version 0.1.2 \
   --release-dir dist/update-assets \
   --output dist/update-assets/update-manifest.json
 openssl pkeyutl -sign -inkey /secure/update-signing-key.pem -rawin \
@@ -97,7 +97,7 @@ python3 scripts/verify-update.py \
   --manifest update-manifest.json \
   --signature update-manifest.json.sig \
   --public-key update-public-key.pem \
-  --asset Skein_0.1.1_windows-x86_64_zh-CN.msi \
+  --asset Skein_0.1.2_windows-x86_64_zh-CN.msi \
   --current-version 0.0.9 \
   --platform windows --arch x86_64
 ```

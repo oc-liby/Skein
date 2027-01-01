@@ -1,12 +1,19 @@
 # 版本记录
 
-## 未发布
+## 0.1.2
 
+- 修复 Linux CI 的 `m2_ssh` 测试临时用户竞态（`support/mod.rs`）。
+- 发布资产命名统一为 `linux-x86_64` / `windows-x86_64`，同步更新发布脚本与安装、更新文档。
+- 刷新 SBOM（`sbom.cdx.json`），清理 `skein-gui`、`skein-network` 的依赖 warning。
+- 重写 README：前置架构说明，修正产品定位为 SSH 管理器、虚拟局域网、P2P 打洞与内网穿透，并减少模板化表述。
+- CI 对纯文档改动跳过重型任务，并正确处理新建分支首次 push 的 merge-base 判定。
+- CLI 自动发现 daemon 发布的 TCP IPC 端点（`run/wsl-ipc.endpoint`）；修复 `exec` 在远端命令转入后台后仍等待至超时的问题；补全 `settings` 等子命令帮助。
 - `--host`/`--hosts` 统一支持主机 ID、name、hostname、tag 与 `tag:<tag>`，歧义时列出候选并提示改用 ID；新增 `skein status`，`health`/`status` 显示实际 IPC endpoint。
 - `exec` 新增 `--detach`（兼容 `--no-wait`）、`-q/--quiet`（别名 `--raw`）、`--shell-escape` 与 `--hosts` 批量执行；同步等待按远端退出状态/operation 错误返回非零退出码，新增 `operation logs` 与 `operation kill` 别名。
 - `--ipc-timeout-ms` 作为 `--timeout-ms` 的推荐名（旧名保留），帮助区分 `--exec-timeout-ms`/`--wait-timeout-ms` 与默认值；常用子命令补充示例，子命令拼写错误显示 did-you-mean 候选。
 - `session read` 新增 `--strip-ansi`，保持 `next_offset` JSON 字段并在人类模式 stderr 提示；`sftp put/get --recursive` 支持目录递归并保留空目录。
 - `settings get` 增加 `show` 别名；`network status` 默认输出文本摘要；`audit list` 不再截断时间戳。
+- 安全：修复 `sftp get --recursive` 的路径穿越漏洞。
 
 ## 0.1.1
 
