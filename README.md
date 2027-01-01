@@ -16,7 +16,7 @@ Skein 是一个支持 Windows 与 Linux 的 SSH 管理器，提供虚拟局域�
 桌面 GUI / 本机 CLI
         │
         │ 本地 IPC：Unix Domain Socket / Windows Named Pipe
-        │ WSL：显式回环 TCP + 令牌 HMAC 双向认证
+        │ WSL：回环 TCP（自动发现端点）+ 令牌 HMAC 双向认证
         ▼
   skein-daemon ── SQLite / 凭据保险库 / 事件总线 / operation
         │
@@ -27,7 +27,7 @@ Skein 是一个支持 Windows 与 Linux 的 SSH 管理器，提供虚拟局域�
                                    协调 / 中继兜底 / 管理面 / 健康与指标
 ```
 
-本地控制面采用常驻 daemon，而不是让 GUI 和 CLI 各自维护状态或直接写数据库。`skein-daemon` 持有单个 SQLite 数据库、凭据保险库、SSH/PTY/SFTP 会话、虚拟网络与转发状态，并通过事件总线向订阅者广播变更。WSL 场景可显式使用回环 TCP IPC，认证方式不变。
+本地控制面采用常驻 daemon，而不是让 GUI 和 CLI 各自维护状态或直接写数据库。`skein-daemon` 持有单个 SQLite 数据库、凭据保险库、SSH/PTY/SFTP 会话、虚拟网络与转发状态，并通过事件总线向订阅者广播变更。WSL 场景使用回环 TCP IPC：daemon 把端点发布到 `<data_dir>/run/wsl-ipc.endpoint`，CLI 未显式指定时自动发现（也可用 `--ipc` 显式指定），认证方式不变。
 
 网络面由用户自建服务器组成。`skein-agent` 主动出站注册并维持连接，节点之间优先尝试 QUIC 直连；直连失败时回退中继，中继路径仍有节点到节点的内层 TLS 1.3 加密。`skein-server` 负责协调、中继兜底、Admin mTLS 管理、健康检查、指标与配额。
 
@@ -241,7 +241,7 @@ Windows 打包可运行：
 ./scripts/package-windows.ps1
 ```
 
-该脚本默认构建前端与 release 二进制、下载并校验 Wintun，并通过 WSL 构建四个 Linux sidecar；可用 `-WintunDll`、`-SkipWintun`、`-SkipLinuxSidecars`、`-SkipBuild` 调整。应用图标可从源图重新生成：
+该脚本默认构建前端与 release 二进制、下载并校验 Wintun，并通过 WSL 构建四个 Linux sidecar；可用 `-WintunDll`、`-SkipLinuxSidecars`、`-SkipBuild` 调整（`-SkipWintun` 只能与 `-SkipBuild` 同用，否则会因 Agent 需要内嵌 Wintun 而报错）。应用图标可从源图重新生成：
 
 ```bash
 python3 scripts/generate-icons.py

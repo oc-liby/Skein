@@ -138,8 +138,8 @@ $XDG_CONFIG_HOME/autostart/skein.desktop（默认 ~/.config/autostart/skein.desk
 .\scripts\package-windows.ps1
 # 离线/自备 Wintun：
 .\scripts\package-windows.ps1 -WintunDll C:\path\to\wintun.dll
-# 或明确跳过 Wintun（仅 SSH/SFTP/转发，无虚拟局域网 TUN）：
-.\scripts\package-windows.ps1 -SkipWintun
+# -SkipWintun 只能与 -SkipBuild 同用（复用已构建的 release 二进制）；Windows release 的 Agent 必须内嵌 Wintun，未同时传 -SkipBuild 时会直接报错：
+.\scripts\package-windows.ps1 -SkipBuild -SkipWintun
 # 仅重新打包已有 Linux sidecar（先运行 staging 脚本）：
 .\scripts\package-windows.ps1 -SkipBuild
 # 明确不携带 Linux sidecar（Windows 端一键部署 Linux 时改用手动路径）：

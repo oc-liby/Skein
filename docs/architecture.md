@@ -155,10 +155,10 @@ skein-types        （无运行时依赖：ID、错误、事件、RPC、操作�
 ### 4.6 `skein-cli`
 
 - 薄客户端，只做参数解析、请求构造、JSON/人类输出渲染与退出码映射；绝不打开 SQLite。
-- 全局参数：`--json`、`--data-dir`、`--ipc`、`--timeout-ms`、`--dry-run`、`--idempotency-key`。
+- 全局参数：`--json`、`--data-dir`、`--ipc`、`--ipc-timeout-ms`（兼容旧名 `--timeout-ms`）、`--dry-run`、`--idempotency-key`。
 - 支持从文件或 stdin 读取 JSON（`--file -`），方便 AI 与脚本调用。
 - `skein events --json` 在 stdout 输出纯 NDJSON，stderr 输出订阅确认，便于程序等待就绪。
-- SSH 与本地控制命令：`skein credential`、`skein session`、`skein exec`、`skein sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`skein host export/import`、`skein settings get/set/list`、`skein audit list/export`、`skein diagnose`、`skein events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
+- SSH 与本地控制命令：`skein credential`、`skein status`、`skein session`、`skein exec`、`skein sftp ls/put/get`（`ls` 别名 `list`/`readdir`）、`skein host export/import`、`skein settings get/set/list`、`skein audit list/export`、`skein diagnose`、`skein events --after-seq`；秘密只从 stdin 单向写入，其余只读元数据或引用。
 - 虚拟局域网命令：`skein network status|connect|disconnect|token create|nodes|group create|list|update|delete`、`skein node list|enroll|deploy|install-command|revoke`、`skein vip list`；注册令牌优先从文件/stdin 读取，`network.connect`/`node.deploy` 默认等待对应异步 operation，`--no-wait` 返回 `operation_id`；多选建网使用可重复 `--node-id` 与可选 `--group`，节点目录与小网组管理必须提供 Admin mTLS 证书/私钥/CA 文件。
 - 服务与转发命令：`skein network direct-mode auto|relay-only`、`skein service list|get|create|update|delete`、`skein forward list|get|create|update|delete|start|stop|status`；支持 `--file -`、dry-run、幂等键、revision 自动读取与结构化错误码。
 
